@@ -186,24 +186,32 @@ export function tafTimeline(periods: TafPeriod[], nowMs: number, horizonH = 24):
   if (base.length === 0) return [];
   base.sort((a, b) => a.from - b.from);
 
+  // TEMPO / PROB overlays fold in worst — but only for THEIR OWN hours. The
+  // base period is cut at each overlay's edges, so "TEMPO 0812 IFR" inside a
+  // 24-h VFR period paints 08–12Z, never the whole period (2026-12-06: a
+  // 4-h dust TEMPO read as IFR for the whole TAF on the card bar).
+  const overlays = periods
+    .filter((o) => /^(TEMPO|PROB)/i.test(o.changeType))
+    .map((o) => ({ from: Date.parse(o.from), to: Date.parse(o.to), cat: o.flightCategory }))
+    .filter((o) => Number.isFinite(o.from) && Number.isFinite(o.to) && o.to > o.from);
   const segs: TafSegment[] = [];
   for (const p of base) {
     const from = Math.max(p.from, nowMs);
     const to = Math.min(p.to, end);
     if (to <= from) continue;
-    // fold overlapping TEMPO/PROB: worst category wins for the overlap window
-    let cat = p.cat;
-    for (const o of periods) {
-      if (!/^(TEMPO|PROB)/i.test(o.changeType)) continue;
-      const of_ = Date.parse(o.from), ot = Date.parse(o.to);
-      if (!Number.isFinite(of_) || !Number.isFinite(ot)) continue;
-      if (of_ < to && ot > from && CAT_RANK[o.flightCategory] > CAT_RANK[cat]) cat = o.flightCategory;
+    const cuts = [from, to];
+    for (const o of overlays) for (const t of [o.from, o.to]) if (t > from && t < to) cuts.push(t);
+    const pts = [...new Set(cuts)].sort((a, b) => a - b);
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const a = pts[i], b = pts[i + 1];
+      let cat = p.cat;
+      for (const o of overlays) if (o.from < b && o.to > a && CAT_RANK[o.cat] > CAT_RANK[cat]) cat = o.cat;
+      const last = segs[segs.length - 1];
+      if (last && last.cat === cat && last.toMs >= a) { last.toMs = Math.max(last.toMs, b); continue; }
+      segs.push({ cat, fromMs: a, toMs: b, label: zHour(a) });
     }
-    const last = segs[segs.length - 1];
-    if (last && last.cat === cat) { last.toMs = to; continue; }
-    segs.push({ cat, fromMs: from, toMs: to, label: zHour(from) });
   }
-  return segs.slice(0, 8);
+  return segs.slice(0, 16);
 }
 
 // ─── Runway wind components ─────────────────────────────────────────────────

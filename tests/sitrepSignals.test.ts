@@ -108,6 +108,11 @@ describe("tafTimeline", () => {
     expect(segs.some((s) => s.cat === "IFR")).toBe(true);
   });
 
+  it("a TEMPO paints only its own hours, never the whole base period", () => {
+    const segs = tafTimeline([P(0, 24, "VFR"), P(8, 12, "IFR", "TEMPO")], T0, 24);
+    expect(segs.map((s) => [s.cat, (s.fromMs - T0) / hr, (s.toMs - T0) / hr])).toEqual([["VFR", 0, 8], ["IFR", 8, 12], ["VFR", 12, 24]]);
+  });
+
   it("returns empty with no usable base periods", () => {
     expect(tafTimeline([], T0)).toEqual([]);
     expect(tafTimeline([P(1, 3, "IFR", "TEMPO")], T0)).toEqual([]);

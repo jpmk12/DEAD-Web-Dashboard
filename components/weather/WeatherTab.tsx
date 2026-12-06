@@ -7,6 +7,7 @@ import LocationCard from "./LocationCard";
 import ThreatBoard, { type ThreatPoint } from "./ThreatBoard";
 import SpaceWeatherCard from "./SpaceWeatherCard";
 import SpaceWxThreatRow from "./SpaceWxThreatRow";
+import type { Aor } from "@/lib/aor";
 import AirfieldsByCommand, { type RegAirfield } from "./AirfieldsByCommand";
 import WeatherSources, { type SourceStatuses } from "./WeatherSources";
 import LunarCard from "./LunarCard";
@@ -65,6 +66,8 @@ export default function WeatherTab() {
   const [trip, setTrip] = useState<TrackedLocation | null>(null);
   const [extras, setExtras] = useState<TrackedLocation[]>([]);
   const [airfields, setAirfields] = useState<RegAirfield[]>([]);
+  // Followed countries (posture / ★) — the command summary names those with no tracked field.
+  const [followed, setFollowed] = useState<{ country: string; aor: Aor }[]>([]);
   const [canEdit, setCanEdit] = useState(false);
   const [stations, setStations] = useState<Record<string, StationWx>>({});
   const [awcDown, setAwcDown] = useState(false);
@@ -95,6 +98,7 @@ export default function WeatherTab() {
         if (!d?.registry) return;
         setCanEdit(!!d.canEdit);
         setAirfields((d.registry.airfields as RegAirfield[]).filter((a) => a.icao));
+        setFollowed(Array.isArray(d.registry.countries) ? (d.registry.countries as { country: string; aor: Aor }[]).filter((c) => c?.country && c.aor !== "UNKNOWN") : []);
       })
       .catch(() => {});
   }, []);
@@ -256,7 +260,7 @@ export default function WeatherTab() {
       {mapSel && <LunarCard lat={mapSel.lat} lon={mapSel.lon} label={mapSel.label} />}
 
       {/* My airfields, by combatant command */}
-      <AirfieldsByCommand airfields={airfields} stations={stations} awcDown={awcDown} loading={metarLoading} hazards={hazards}
+      <AirfieldsByCommand airfields={airfields} countries={followed} stations={stations} awcDown={awcDown} loading={metarLoading} hazards={hazards}
         selectedLabel={mapSel?.label ?? null} onSelect={(p) => setSelected(p)} canEdit={canEdit} />
 
       {/* Threats & disasters, by combatant command */}

@@ -637,6 +637,44 @@ disagreed on the colour of `unknown`.
   (the card too), so the priority and Family menus render over the next
   group. No new npm dep (esbuild `0`).
 
+### Weather tab: a weather summary per combatant command (2026-12-06, "a high level summary of weather in the respective combatant command … just high level trends and major issues"; mockup `docs/mockups/weather-cocom-summary.html` → `docs/weather-cocom-summary.png`, option B built)
+Under each command header in **My airfields by combatant command**, a strip
+(`CommandWxStrip` in `components/weather/AirfieldsByCommand.tsx`) rolled up
+from what the section already reads per field — no model call, no new feed.
+PURE in `lib/commandWx.ts` (tested in `tests/commandWx.test.ts`):
+- `fieldHours` — each field's category per hour for 24 h: hour 0 is the
+  METAR, the rest the TAF through `tafTimeline` (the card bar's own read);
+  nothing covering an hour → UNKNOWN, never VFR.
+- `commandWxSummary(fields, followedCountries, now)` → the band (every
+  field per hour, worst first), the trend from the command's weight below
+  VFR (MVFR 1 · IFR 2 · LIFR 3) now / at worst / at the end: `worsening`
+  (worse, then eases — peak window and the end named), `deteriorating`
+  (worse to the end of the TAF; red when it ends IFR or worse),
+  `improving` (with "N below VFR again HH–HHZ" when it comes back),
+  `quiet`, `steady`, `unknown` (nothing reporting — never quiet); the
+  sentence counts fields below VFR; an unreporting field is named
+  "UNKNOWN, not VFR".
+- `mergeIssues` — one row per kind across the command's fields, with the
+  fields, the sources and the union window: thunderstorms, freezing
+  precipitation / fog, snow, blowing dust / sand (METAR / TAF codes,
+  decoded phrase as fallback), IFR or worse, gusts ≥ `GUST_ISSUE_KT` 30
+  (METAR, TAF, model), an amber / red favoured-runway crosswind, model
+  temperature extremes. **Red only when observed now** (TS, freezing, a
+  heavy +SN / +SS / +DS, IFR / LIFR in the METAR, a red crosswind) **or
+  the kind that made a model hazard severe** (gusts ≥ 50, LIFR vis, TS when
+  nothing else explains it); a forecast is amber at most.
+- **Followed countries** (registry `countries`, posture or ★) in the
+  command with no tracked field are NAMED, never forecast (a country-centre
+  forecast is the Jordan-centroid mistake), with "＋ track a field"; a
+  command with followed countries and no field gets its own line.
+**`tafTimeline` fix found on the way**: a TEMPO / PROB folded its category
+over the WHOLE base period it overlapped, so a 4-h dust TEMPO in a 24-h VFR
+period painted the card bar (and the SITREP's TAF bar, export and
+closure-conflict test) IFR for the whole day. The base period is now cut at
+each overlay's edges; segments cap at 16. Verified in headless Chromium
+with routed fixtures (desktop + phone, no overflow, no errors).
+No new npm dep (esbuild `0`).
+
 ### Docs: running logs and the Append-to command (2026-10-06, `docs/REVIEW-2026-10.md` §9 D1–D6, all four decisions as recommended)
 - **A log is a doc of type `log` (📓)** whose body is dated entries —
   `### YYYY-MM-DD — from <source>` + text + a refs line (`_title_ ·

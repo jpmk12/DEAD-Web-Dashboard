@@ -11,6 +11,7 @@ import { LED_CLASS, FLIGHT_CAT_HEX, worstLedOf } from "@/lib/levelTokens";
 import { relTime } from "@/lib/relTime";
 import { lunarNight, lunarTonightLine, hhmmZ, zoneForLongitude, MOON_USEFUL_ALT_DEG, type LunarNight } from "@/lib/moon";
 import { ymdInZone } from "@/lib/effectiveZone";
+import { commandWxSummary, type CommandWxSummary } from "@/lib/commandWx";
 
 // My airfields, by combatant command (REVIEW-2026-10 W5, W7, W9): the
 // registry's airfields — hub › ★ › spokes › rest, the OSINT board's order —
@@ -106,6 +107,70 @@ function TafBar({ segs, now }: { segs: TafSegment[]; now: number }) {
   );
 }
 
+const NO_COUNTRIES: { country: string; aor: Aor }[] = [];
+
+const TONE_TEXT: Record<CommandWxSummary["tone"], string> = { r: "text-red-300", a: "text-amber-300", g: "text-emerald-300", u: "text-slate-400" };
+const BAND_BG: Record<FlightCategory, string> = { VFR: "#22c55e", MVFR: "#3b82f6", IFR: "#ef4444", LIFR: "#d946ef", UNKNOWN: "#475569" };
+const ISSUE_GLYPH: Record<string, string> = { ts: "↯", freezing: "❄", snow: "❅", dust: "≋", lowvis: "☁", gusts: "≫", xwind: "⟂", temp: "°" };
+
+/** The command's weather in one strip (REVIEW: "high level trends and major
+ *  issues"): the trend sentence, a 24-h band stacking every field by flight
+ *  category per hour, the major issues with fields and window, and the
+ *  followed countries this section cannot read. PURE roll-up in
+ *  lib/commandWx.ts — no model call, no new feed. */
+function CommandWxStrip({ s, loading, awcDown, canEdit }: { s: CommandWxSummary; loading: boolean; awcDown: boolean; canEdit: boolean }) {
+  const cols = s.band;
+  const maxN = Math.max(1, ...cols.map((c) => c.length));
+  const ticks = [0, 6, 12, 18, 24].map((h) => zHour(s.bandStartMs + h * 3600_000));
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] gap-x-4 gap-y-2 px-4 py-2.5 border-b border-dashed border-slate-800 bg-slate-950/25">
+      <div className="min-w-0">
+        <p className="text-[12px] font-semibold text-slate-100 leading-snug">
+          {loading && s.trend === "unknown"
+            ? <span className="text-slate-500 font-normal animate-pulse">Reading METARs and TAFs…</span>
+            : <><span className={TONE_TEXT[s.tone]}>{s.lead}</span> — <span className="font-normal text-slate-300">{s.detail}</span></>}
+          {awcDown && <span className="text-amber-400 font-normal"> · AWC unreachable — blank hours are missing data, not clear weather</span>}
+        </p>
+        <p className="text-[9.5px] text-slate-500 mt-0.5">{s.fields} field{s.fields === 1 ? "" : "s"} · {s.tafs} TAF{s.tafs === 1 ? "" : "s"}{s.newestObsMs ? ` · newest METAR ${String(new Date(s.newestObsMs).getUTCHours()).padStart(2, "0")}${String(new Date(s.newestObsMs).getUTCMinutes()).padStart(2, "0")}Z` : ""}</p>
+        <div className="mt-1.5 flex justify-between text-[8px] uppercase tracking-widest text-slate-600"><span>Fields by category · next 24 h</span><span>{ticks[0]} → {ticks[4]}</span></div>
+        <div className="mt-0.5 grid gap-px items-end" style={{ gridTemplateColumns: `repeat(${cols.length}, minmax(0, 1fr))`, height: `${Math.min(46, 8 + maxN * 7)}px` }}
+          role="img" aria-label={`Fields by flight category for each of the next 24 hours: ${s.lead}`}>
+          {cols.map((col, h) => (
+            <div key={h} className="flex flex-col-reverse gap-px h-full" title={`${zHour(s.bandStartMs + h * 3600_000)} · ${col.join(" ") || "—"}`}>
+              {Array.from({ length: maxN }, (_, k) => (
+                <i key={k} className="block flex-1 rounded-[1px]" style={{ background: k < col.length ? BAND_BG[col[k]] : "transparent" }} />
+              ))}
+            </div>
+          ))}
+        </div>
+        <div className="flex justify-between text-[8px] font-mono text-slate-600 mt-0.5">{ticks.map((t, i) => <span key={i}>{t}</span>)}</div>
+      </div>
+      <div className="min-w-0">
+        <p className="text-[8px] uppercase tracking-widest text-slate-600 mb-1">Major issues</p>
+        {s.issues.length === 0 ? (
+          <p className="text-[10.5px] text-slate-500">{s.trend === "unknown" ? "None read — UNKNOWN, not clear." : "None above advisory in the METARs, TAFs or the model's 30-h hazards."}{s.unknownNow.length > 0 && s.trend !== "unknown" ? ` ${s.unknownNow.join(", ")} not reporting.` : ""}</p>
+        ) : (
+          <ul className="space-y-1">
+            {s.issues.map((i) => (
+              <li key={i.kind} className="grid grid-cols-[14px_minmax(0,1fr)_auto] gap-x-1.5 items-baseline text-[11px]">
+                <span className={`text-center ${i.tone === "r" ? "text-red-300" : "text-amber-300"}`}>{ISSUE_GLYPH[i.kind] ?? "·"}</span>
+                <span className="min-w-0 text-slate-300"><b className={`font-semibold ${i.tone === "r" ? "text-red-300" : "text-amber-300"}`}>{i.label}</b> <span className="text-[9px] text-slate-600">{i.sources.join(" · ")}</span></span>
+                <span className="text-[10px] font-mono text-slate-400 whitespace-nowrap">{i.fields.slice(0, 4).join(" ")}{i.fields.length > 4 ? ` +${i.fields.length - 4}` : ""}{i.when ? ` · ${i.when}` : ""}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {s.unread.length > 0 && (
+        <p className="lg:col-span-2 text-[10.5px] text-slate-500 border-t border-slate-800/60 pt-1.5">
+          <b className="text-slate-400 font-semibold">Also followed:</b> {s.unread.join(" · ")} — no airfield tracked there, so not read here. Their alerts and disasters are under Threats &amp; disasters below.
+          {canEdit && <> <button type="button" onClick={() => openTrackPicker({ kind: "airfield", query: s.unread[0] })} className="text-emerald-400 hover:underline">＋ track a field</button></>}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function openSitrep(icao: string) {
   window.dispatchEvent(new CustomEvent("app:navigate", { detail: "osint" }));
   setTimeout(() => window.dispatchEvent(new CustomEvent("osint:set-pane", { detail: "commands" })), 40);
@@ -171,8 +236,8 @@ function FieldCard({ r, now, selected, onSelect, canEdit }: { r: Read; now: numb
   );
 }
 
-export default function AirfieldsByCommand({ airfields, stations, awcDown, loading, hazards, selectedLabel, onSelect, canEdit }: {
-  airfields: RegAirfield[]; stations: Record<string, StationWx>; awcDown: boolean; loading: boolean; hazards: LocationHazard[];
+export default function AirfieldsByCommand({ airfields, countries = NO_COUNTRIES, stations, awcDown, loading, hazards, selectedLabel, onSelect, canEdit }: {
+  airfields: RegAirfield[]; countries?: { country: string; aor: Aor }[]; stations: Record<string, StationWx>; awcDown: boolean; loading: boolean; hazards: LocationHazard[];
   selectedLabel: string | null; onSelect: (p: { label: string; lat: number; lon: number }) => void; canEdit: boolean;
 }) {
   const [hideGreen, setHideGreen] = useState(false);
@@ -188,10 +253,13 @@ export default function AirfieldsByCommand({ airfields, stations, awcDown, loadi
       const rows = by.get(aor)!.sort((x, y) => ownRank(x.a) - ownRank(y.a) || x.a.label.localeCompare(y.a.label));
       const led = worstLedOf(rows.map((r) => r.led));
       const worst = rows.slice().sort((x, y) => ["r", "a", "u", "g"].indexOf(x.led) - ["r", "a", "u", "g"].indexOf(y.led))[0];
-      return { aor, rows, led, worst };
+      const summary = commandWxSummary(
+        rows.map((r) => ({ icao: r.a.icao, country: r.a.country, wx: r.wx, hazard: r.hazard })),
+        countries.filter((c) => c.aor === aor).map((c) => c.country), now);
+      return { aor, rows, led, worst, summary };
     });
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [airfields, stations, hazards, awcDown, hourKey]);
+  }, [airfields, stations, hazards, awcDown, hourKey, countries]);
   const quiet = AOR_ORDER.filter((a) => a !== "UNKNOWN" && !groups.some((g) => g.aor === a));
 
   return (
@@ -218,6 +286,7 @@ export default function AirfieldsByCommand({ airfields, stations, awcDown, loadi
               <span className="text-[9.5px] font-mono text-slate-500">{g.rows.length} field{g.rows.length === 1 ? "" : "s"} · {g.rows.filter((r) => r.led === "r").length ? `${g.rows.filter((r) => r.led === "r").length} red` : g.rows.filter((r) => r.led === "a").length ? `${g.rows.filter((r) => r.led === "a").length} amber` : g.led === "u" ? "UNKNOWN" : "all VFR"}</span>
               {g.worst && g.led !== "g" && <span className="ml-auto text-[10px] text-slate-400 truncate">worst: <span className="font-mono text-slate-200">{g.worst.a.icao}</span> — {g.worst.why}</span>}
             </div>
+            <CommandWxStrip s={g.summary} loading={loading} awcDown={awcDown} canEdit={canEdit} />
             {rows.length > 0 && (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 p-3">
                 {rows.map((r) => <FieldCard key={r.a.icao} r={r} now={now} selected={selectedLabel === r.a.icao} onSelect={() => onSelect({ label: r.a.icao, lat: r.a.lat, lon: r.a.lon })} canEdit={canEdit} />)}
@@ -227,7 +296,13 @@ export default function AirfieldsByCommand({ airfields, stations, awcDown, loadi
           </div>
         );
       })}
-      {quiet.length > 0 && <p className="px-4 py-2 border-t border-slate-800/70 text-[10.5px] text-slate-600">{quiet.map((a) => COCOM_LABEL[a]).join(" · ")} — no airfield tracked.</p>}
+      {quiet.filter((a) => countries.some((c) => c.aor === a)).map((a) => (
+        <p key={a} className="px-4 py-2 border-t border-slate-800/70 text-[10.5px] text-slate-500">
+          <b className="text-slate-300">{COCOM_LABEL[a]}</b> — you follow {countries.filter((c) => c.aor === a).map((c) => c.country).join(" · ")}, but no airfield is tracked there, so its weather is not read here.
+          {canEdit && <> <button type="button" onClick={() => openTrackPicker({ kind: "airfield", query: countries.find((c) => c.aor === a)?.country })} className="text-emerald-400 hover:underline">＋ track a field</button></>}
+        </p>
+      ))}
+      {quiet.some((a) => !countries.some((c) => c.aor === a)) && <p className="px-4 py-2 border-t border-slate-800/70 text-[10.5px] text-slate-600">{quiet.filter((a) => !countries.some((c) => c.aor === a)).map((a) => COCOM_LABEL[a]).join(" · ")} — no airfield tracked.</p>}
     </div>
   );
 }
