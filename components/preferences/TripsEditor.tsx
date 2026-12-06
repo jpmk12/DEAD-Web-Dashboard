@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { clientCache } from "@/lib/clientCache";
 import { locatedAs } from "@/lib/tripLabel";
+import { latLonLabel, tripsCovering } from "@/lib/tripPlace";
 import { invalidateEffectiveZone } from "@/lib/zoneClient";
 
 // Split out of components/PreferencesDrawer.tsx (housekeeping 2026-11-04).
@@ -10,7 +11,9 @@ import { invalidateEffectiveZone } from "@/lib/zoneClient";
 // ─── TDY / travel trips editor ───────────────────────────────────────────────
 // Self-contained (own /api/trips endpoint, not the main prefs blob). The active
 // trip becomes the effective location — overrides home for weather + the brief.
-interface TripRow { id: string; label: string; location: string; startDate: string; endDate: string; feedKey: string | null; source?: "manual" | "calendar" }
+interface TripRow { id: string; label: string; location: string; lat?: number; lon?: number; startDate: string; endDate: string; feedKey: string | null; source?: "manual" | "calendar" }
+/** What the last save did — said back, so a relabel is never mistaken for a move. */
+interface SaveNote { id: string; text: string; tone: "ok" | "warn" }
 function todayStr() { return new Date().toISOString().slice(0, 10); }
 export default function TripsEditor() {
   const [trips, setTrips] = useState<TripRow[]>([]);
@@ -28,6 +31,7 @@ export default function TripsEditor() {
   const [eEnd, setEEnd] = useState("");
   const [eLabel, setELabel] = useState("");
   const [eLocation, setELocation] = useState("");
+  const [note, setNote] = useState<SaveNote | null>(null);
 
   // A trip change moves the effective location, which feeds the brief + weather;
   // wipe the client caches and re-prime so those reflect it immediately (mirrors
@@ -53,6 +57,14 @@ export default function TripsEditor() {
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) { setErr(d?.error || "Couldn't update the trip."); return; }
+      const loc = d?.located as { display?: string; via?: string; lat?: number; lon?: number } | null | undefined;
+      const before = trips.find((t) => t.id === id);
+      const relabelled = !!before && eLabel.trim() !== before.label;
+      setNote(d?.moved && loc
+        ? { id, tone: "ok", text: `Moved — located at ${loc.display ?? eLocation.trim()} (${latLonLabel(loc.lat, loc.lon)}${loc.via === "airfield" ? ", from the airfield list" : ""}). Weather, zone and the brief now read this place.` }
+        : relabelled
+          ? { id, tone: "warn", text: `Renamed only — the Location was not changed, so weather still reads “${d?.trip?.location ?? before?.location ?? ""}”. To move the trip, change the Location field.` }
+          : null);
       setEditingId(null); reprimeDerived(); load();
     } catch {
       setErr("Network error — try again.");
@@ -83,6 +95,8 @@ export default function TripsEditor() {
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) { setErr(d?.error || "Couldn't add the trip."); return; }
+      const loc = d?.located as { display?: string; via?: string; lat?: number; lon?: number } | undefined;
+      if (d?.trip?.id && loc) setNote({ id: d.trip.id, tone: "ok", text: `Located at ${loc.display ?? location.trim()} (${latLonLabel(loc.lat, loc.lon)}${loc.via === "airfield" ? ", from the airfield list" : ""}).` });
       setLocation(""); setLabel("");
       reprimeDerived(); load();
     } catch {
@@ -114,6 +128,18 @@ export default function TripsEditor() {
         <div className="h-9 bg-slate-900/60 border border-slate-800 rounded-md animate-pulse" />
       ) : (
         <>
+          {(() => {
+            // Two trips covering today: only the latest-starting one drives the
+            // dashboard — editing the other changes nothing anyone sees.
+            const cover = tripsCovering(trips, todayStr());
+            if (cover.length < 2) return null;
+            return (
+              <p className="mb-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[10.5px] text-amber-200 leading-snug">
+                {cover.length} trips cover today. Weather, zone and the brief follow <b>{cover[0].label}</b> (the latest start);
+                {" "}{cover.slice(1).map((t) => `“${t.label}”`).join(", ")} {cover.length === 2 ? "is" : "are"} not used today. End or delete the one you are not on.
+              </p>
+            );
+          })()}
           {trips.length > 0 && (
             <ul className="space-y-1.5 mb-3">
               {trips.map((t) => {
@@ -165,6 +191,7 @@ export default function TripsEditor() {
                     {locatedAs(t.label, t.location) && (
                       <span className="text-[10px] text-amber-300/80 truncate" title="The label is display text; weather, zone and the brief read this location">located: {t.location}</span>
                     )}
+                    <span className="text-slate-500 font-mono text-[10px] flex-shrink-0" title={`Located from “${t.location}” — the coordinates weather, zone and the brief read`}>{latLonLabel(t.lat, t.lon)}</span>
                     <span className="text-slate-600 font-mono flex-shrink-0">{t.startDate}→{t.endDate}</span>
                     {isCalendar
                       ? <span className="text-[9px] font-mono text-slate-500 flex-shrink-0" title="Synced from a calendar event — edit the event's dates to change this">📅 calendar</span>
@@ -181,11 +208,16 @@ export default function TripsEditor() {
             </ul>
           )}
 
+          {note && trips.some((t) => t.id === note.id) && (
+            <p className={`mb-2 text-[10.5px] leading-snug rounded-md px-2.5 py-1.5 border ${note.tone === "ok" ? "border-sky-500/30 bg-sky-500/10 text-sky-200" : "border-amber-500/40 bg-amber-500/10 text-amber-200"}`}>
+              {note.text} <button type="button" onClick={() => setNote(null)} className="ml-1 text-slate-400 hover:text-slate-200" aria-label="Dismiss">✕</button>
+            </p>
+          )}
           <div className="space-y-2">
             <input
               value={location}
               onChange={(e) => setLocation(e.target.value)}
-              placeholder="Location (e.g. Stuttgart, Germany)"
+              placeholder="Location (e.g. Stuttgart, Germany — or an ICAO like ETAD)"
               className="w-full bg-slate-900/60 border border-slate-800 rounded-md px-3 py-2 text-sm text-slate-200 placeholder-slate-600 outline-none focus:border-slate-600"
             />
             <div className="flex items-center gap-2">

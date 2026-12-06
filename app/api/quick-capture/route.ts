@@ -7,7 +7,7 @@ import { createEvent } from "@/lib/calendar";
 import { getUserPrefs } from "@/lib/userPrefs";
 import { getMemory, saveMemory } from "@/lib/userMemory";
 import { normEmail } from "@/lib/allowlist";
-import { geocodePlace } from "@/lib/geocode";
+import { locateTripPlace } from "@/lib/tripLocate";
 import { createTrip } from "@/lib/trips";
 import { createDocument, listDocuments, getDocument, updateDocument, appendToDocument } from "@/lib/documents";
 import { appendEntry } from "@/lib/docAppend";
@@ -268,7 +268,7 @@ async function executePlan(plan: Captured, accessToken: string, userEmail: strin
     }
 
     if (plan.kind === "trip") {
-      const geo = await geocodePlace(plan.location);
+      const geo = await locateTripPlace(plan.location);
       if (!geo) return NextResponse.json({ error: `Couldn't locate "${plan.location}" — add a state or country.` }, { status: 422 });
       const trip = await createTrip(userEmail, {
         label: plan.label || geo.label,

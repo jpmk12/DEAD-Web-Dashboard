@@ -3,7 +3,7 @@ import { normEmail } from "@/lib/allowlist";
 import { auth } from "@/lib/auth";
 import { getUserPrefs } from "@/lib/userPrefs";
 import { todayInTz } from "@/lib/date";
-import { geocodePlace } from "@/lib/geocode";
+import { locateTripPlace } from "@/lib/tripLocate";
 import { labelAfterMove } from "@/lib/tripLabel";
 import { listTrips, getActiveTrip, createTrip, updateTrip, deleteTrip, getTripById } from "@/lib/trips";
 import { syncCalendarTripsThrottled } from "@/lib/calendarTrips";
@@ -15,7 +15,8 @@ export const dynamic = "force-dynamic";
 // (overrides home for weather + local news + the morning brief).
 //   GET    → { trips, active }
 //   POST   → { location, startDate, endDate, label?, notes? } — geocoded server-side
-//   PATCH  → { id, startDate?, endDate?, label? } — edit a manual trip in place
+//   PATCH  → { id, startDate?, endDate?, label?, location? } — edit a manual trip in place;
+//            a changed location is located again (lib/tripLocate)
 //   DELETE → ?id=<id>
 
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
@@ -59,8 +60,8 @@ export async function POST(request: Request) {
   if (!YMD.test(startDate) || !YMD.test(endDate)) return NextResponse.json({ error: "Start and end dates are required (YYYY-MM-DD)" }, { status: 400 });
   if (endDate < startDate) return NextResponse.json({ error: "End date can't be before the start date" }, { status: 400 });
 
-  const geo = await geocodePlace(location);
-  if (!geo) return NextResponse.json({ error: `Couldn't locate "${location}" — try a city + state/country.` }, { status: 422 });
+  const geo = await locateTripPlace(location);
+  if (!geo) return NextResponse.json({ error: `Couldn't locate "${location}" — try a city + state/country, or the airfield's ICAO in capitals.` }, { status: 422 });
 
   const trip = await createTrip(normEmail(session.user?.email), {
     label: label || geo.label,
@@ -72,7 +73,7 @@ export async function POST(request: Request) {
     notes,
   });
   invalidateBrief();
-  return NextResponse.json({ ok: true, trip });
+  return NextResponse.json({ ok: true, trip, located: { display: geo.display, via: geo.via, lat: geo.lat, lon: geo.lon } });
 }
 
 export async function PATCH(request: Request) {
@@ -109,11 +110,13 @@ export async function PATCH(request: Request) {
   const location = body.location !== undefined ? String(body.location).trim().slice(0, 200) : existing.location;
   if (!location) return NextResponse.json({ error: "A location is required" }, { status: 400 });
   let place: { location: string; lat: number; lon: number } | undefined;
+  let located: { display: string; via: string; lat: number; lon: number } | null = null;
   let nextLabel = label;
   if (location.toLowerCase() !== existing.location.trim().toLowerCase()) {
-    const geo = await geocodePlace(location);
-    if (!geo) return NextResponse.json({ error: `Couldn't locate "${location}" — try a city + state/country.` }, { status: 422 });
+    const geo = await locateTripPlace(location);
+    if (!geo) return NextResponse.json({ error: `Couldn't locate "${location}" — try a city + state/country, or the airfield's ICAO in capitals.` }, { status: 422 });
     place = { location, lat: geo.lat, lon: geo.lon };
+    located = { display: geo.display, via: geo.via, lat: geo.lat, lon: geo.lon };
     nextLabel = labelAfterMove(existing.label, existing.location, location, label);
   }
 
@@ -123,7 +126,9 @@ export async function PATCH(request: Request) {
     ...(place ? { place } : {}),
   });
   invalidateBrief();
-  return NextResponse.json({ ok: true, trip });
+  // `located` is said back only when the trip MOVED; `moved: false` with a new
+  // label tells the editor the label changed and the place did not.
+  return NextResponse.json({ ok: true, trip, moved: !!place, located });
 }
 
 export async function DELETE(request: Request) {

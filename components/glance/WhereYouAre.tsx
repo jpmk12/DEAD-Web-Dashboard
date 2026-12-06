@@ -40,9 +40,10 @@ export default function WhereYouAre({ onOpen }: { onOpen: () => void }) {
     // Every 10 min while the window is visible (code review 2026-10-28).
     const t = setInterval(() => { if (document.visibilityState === "visible") load(); }, 10 * 60_000);
     const on = () => load();
-    window.addEventListener("tracking:changed", on);
-    window.addEventListener("dashboard-cache-cleared", on);
-    return () => { alive = false; clearInterval(t); window.removeEventListener("tracking:changed", on); window.removeEventListener("dashboard-cache-cleared", on); };
+    // A TDY edited anywhere (Preferences, Calendar, Weather) moves "here".
+    const evs = ["tracking:changed", "dashboard-cache-cleared", "trips:changed", "zone:changed"];
+    for (const e of evs) window.addEventListener(e, on);
+    return () => { alive = false; clearInterval(t); for (const e of evs) window.removeEventListener(e, on); };
   }, []);
 
   if (d === undefined) return <div className="h-9 rounded-lg border border-slate-800 bg-slate-900/40 animate-pulse" />;

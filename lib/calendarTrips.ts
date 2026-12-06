@@ -1,6 +1,6 @@
 import type { CalendarEvent } from "./types";
 import { getUpcomingEvents } from "./calendar";
-import { geocodePlace } from "./geocode";
+import { locateTripPlace } from "./tripLocate";
 import { detectTripEvents } from "./tripSuggest";
 import { upsertCalendarTrip, listActiveCalendarTrips, deleteTrip } from "./trips";
 
@@ -49,7 +49,7 @@ export async function syncCalendarTrips(email: string, events: CalendarEvent[], 
   const wantIds = new Set<string>();
   for (const q of qualifying) {
     if (!q.eventId) continue;
-    const geo = await geocodePlace(q.location);
+    const geo = await locateTripPlace(q.location);
     if (!geo) continue; // un-geocodable today → just skip; pruning handles removal
     wantIds.add(q.eventId);
     await upsertCalendarTrip(email, {

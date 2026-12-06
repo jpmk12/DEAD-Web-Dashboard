@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth";
 import { normEmail } from "@/lib/allowlist";
 import { getUserPrefs } from "@/lib/userPrefs";
 import { getActiveTrip } from "@/lib/trips";
+import { hereCacheKey } from "@/lib/tripPlace";
 import { pickHereAirfield, tripCountry, hereWhyLabel, type HereField, type HereWhy } from "@/lib/hereAirfield";
 import { todayInTz } from "@/lib/date";
 import { DEFAULT_ZONE } from "@/lib/effectiveZone";
@@ -65,16 +66,17 @@ export async function GET(request: Request) {
   const device = new URL(request.url).searchParams.get("device") ?? "";
   const deviceOk = device && isValidTz(device) ? device : null;
 
-  const key = `${email}|${deviceOk ?? ""}`;
-  const hit = cache.get(key);
-  if (hit && hit.expires > Date.now()) return NextResponse.json(hit.data);
-
+  // WHERE is part of the key (2026-12-06): keyed by user alone, an edited TDY
+  // read the old place's sky for up to ten minutes after the edit.
   const prefs = await getUserPrefs(email).catch(() => null);
   const today = todayInTz(deviceOk ?? prefs?.timezone ?? DEFAULT_ZONE);
   const trip = await getActiveTrip(email, today).catch(() => null);
   const home: Point | null = prefs?.localLat != null && prefs?.localLon != null
     ? { label: prefs.localCity?.trim() || "Home", lat: prefs.localLat, lon: prefs.localLon }
     : null;
+  const key = hereCacheKey(email, deviceOk, trip, home);
+  const hit = cache.get(key);
+  if (hit && hit.expires > Date.now()) return NextResponse.json(hit.data);
   // Name where the trip was LOCATED when its label does not (a relabelled trip
   // reads the old place's sky — say so rather than show it under the new name).
   const tripAt = trip ? locatedAs(trip.label, trip.location) : null;
@@ -133,6 +135,9 @@ export async function GET(request: Request) {
     asOf: new Date().toISOString(),
   };
   // Only a read with something in it is worth caching; a dead feed retries.
-  if (data.here?.current || data.airfield) cache.set(key, { data, expires: Date.now() + TTL_MS });
+  if (data.here?.current || data.airfield) {
+    for (const [k, v] of cache) if (v.expires <= Date.now()) cache.delete(k); // a moved trip leaves its old key behind
+    cache.set(key, { data, expires: Date.now() + TTL_MS });
+  }
   return NextResponse.json(data);
 }

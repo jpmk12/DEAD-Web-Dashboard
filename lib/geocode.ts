@@ -6,7 +6,7 @@ import { fetchWithTimeout } from "./fetchTimeout";
 // every morning. Nominatim's TOS is 1 req/sec — callers that geocode several
 // places in a row should space them (the briefing does).
 
-export interface GeoPoint { lat: number; lon: number; label: string }
+export interface GeoPoint { lat: number; lon: number; label: string; /** What Nominatim matched (its display_name) — said back to the person. */ display?: string }
 
 const cache = new Map<string, GeoPoint | null>();
 
@@ -39,7 +39,8 @@ export async function geocodePlace(query: string): Promise<GeoPoint | null> {
     const lat = parseFloat(String(first?.lat ?? ""));
     const lon = parseFloat(String(first?.lon ?? ""));
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) { cache.set(key, null); return null; }
-    const point: GeoPoint = { lat, lon, label: q };
+    const display = typeof first?.display_name === "string" ? first.display_name.slice(0, 200) : undefined;
+    const point: GeoPoint = { lat, lon, label: q, ...(display ? { display } : {}) };
     cache.set(key, point);
     return point;
   } catch {

@@ -1014,6 +1014,29 @@ the label does not name the geocoded place. The trip editor edits Location
 (what weather and zone read) and Label (display only) side by side, says when a
 save moves the trip, and fires `trips:changed` + `invalidateEffectiveZone()`
 (the Weather tab never heard an edit made there). No new npm dep (esbuild `0`).
+**Second report (2026-12-06, "I updated my TDY location. The name changed but
+the actual location didn't seem to change because the weather doesn't look
+right")** — the edit route was already right (a changed Location is located
+again), so three other ways it could happen were closed: (1) **Glance "Where
+you are" cached per USER for 10 min**, so after any trip edit its immediate
+re-read got the old place back — the cache key is now `hereCacheKey(email,
+device, trip id + coords + label, home coords)` (`lib/tripPlace.ts`, PURE,
+tested in `tests/tripPlace.test.ts`) and the strip also re-reads on
+`trips:changed` / `zone:changed`. (2) **An airfield typed as a TDY location
+went to Nominatim**, a street-address geocoder that can match any place
+sharing the letters: `lib/tripLocate.ts` `locateTripPlace` is now the ONE
+door for every writer of a trip's coordinates (the trips route POST / PATCH,
+quick capture, the calendar sync) — an ICAO written in CAPITALS, alone or as
+the lead token (`icaoToken`: "ETAD", "OJMS – Muwaffaq Salti"; never "Rome"),
+resolves through `resolveAirfield` first; anything else geocodes, and the
+answer carries what it matched (`display` — Nominatim's `display_name`, kept
+on `GeoPoint.display`). (3) **Where a trip landed was never shown**: each row
+in the trip editor shows its coordinates (`latLonLabel`), a save says what it
+did ("Moved — located at … (49.97°N 6.69°E)" or, for a label-only edit,
+"Renamed only — the Location was not changed"; PATCH returns `moved` +
+`located`), and when two trips cover today the editor says which one drives
+the dashboard (`tripsCovering` — the latest start, `getActiveTrip`'s own
+rule) and that the other is not used. No new npm dep (esbuild `0`).
 
 ### Morning brief timezone (Auto-by-device, with optional pin)
 The brief computes "today", schedule day-labels, and travel weather server-side
