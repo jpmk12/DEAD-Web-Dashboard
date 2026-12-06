@@ -58,19 +58,24 @@ export default function LinesStrip({ active = true }: { active?: boolean }) {
     try {
       const r = await fetch("/api/mission-lines?outcomes=1", { cache: "no-store" });
       const j = (await r.json().catch(() => null)) as Outcomes | null;
-      if (j) setOutcomes(j);
+      // An error reply ({error: "Unauthorized"}) is not an outcomes body.
+      if (j && "awaiting" in j) setOutcomes(j);
     } catch { /* the outcome block simply does not render */ }
   }, []);
 
   const load = useCallback(async (refresh = false) => {
     try {
       const r = await fetch(`/api/mission-lines?read=1${refresh ? "&refresh=1" : ""}`, { cache: "no-store" });
-      const j = (await r.json().catch(() => null)) as Body | null;
-      if (!j) { setStatus("error"); return; }
+      const raw = (await r.json().catch(() => null)) as (Partial<Body> & { pending?: boolean; error?: string }) | null;
+      // Only a lines body is a lines body: an error reply ({error: "Unauthorized"}
+      // after a session expires) used to be taken as one and its missing
+      // `unavailable` crashed the whole Glance tab (found 2026-12-06).
+      if (!raw || !("lines" in raw)) { setStatus(r.status === 503 ? "unavailable" : "error"); return; }
+      const j: Body = { today: raw.today ?? "", lastDay: raw.lastDay ?? "", lines: raw.lines ?? null, reads: Array.isArray(raw.reads) ? raw.reads : [], unavailable: Array.isArray(raw.unavailable) ? raw.unavailable : [], atISO: raw.atISO ?? "" };
       // Still assembling (202): keep what is on screen and ask again shortly.
-      if ((j as { pending?: boolean }).pending) {
+      if (raw.pending) {
         if (pendingTries.current < 8) { pendingTries.current += 1; setTimeout(() => load(), 5_000); }
-        if ((j.reads ?? []).length === 0) return;
+        if (j.reads.length === 0) return;
       } else pendingTries.current = 0;
       setBody(j);
       setStatus(j.lines === null ? "unavailable" : "ok");
@@ -136,7 +141,7 @@ export default function LinesStrip({ active = true }: { active?: boolean }) {
       <div className="p-3 space-y-2">
         {adding && <LineForm today={body?.today ?? todayZulu()} busy={busy} onCancel={() => setAdding(false)} onSave={async (d) => { const ok = await post(d); if (ok) setAdding(false); }} />}
         {status === "loading" && <p className="text-[11px] text-slate-500">Reading the lines…</p>}
-        {status === "error" && <p className="text-[11px] text-red-400">Could not read the lines (the reply was not JSON — sign in again?).</p>}
+        {status === "error" && <p className="text-[11px] text-red-400">Could not read the lines — the server refused or did not answer (sign in again?).</p>}
         {status === "unavailable" && <p className="text-[11px] text-amber-300/90 leading-snug">Lines UNAVAILABLE — the store did not answer. There may be lines you cannot see; this is not “no lines”.</p>}
         {status === "ok" && reads.length === 0 && !adding && (
           <p className="text-[11px] text-slate-500 leading-snug">No lines declared for the next {LINE_HORIZON_DAYS} days. ＋ Line — a day, an airframe, the fields. Nothing else goes in: no tails, callsigns, loads or times.</p>

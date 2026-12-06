@@ -54,7 +54,10 @@ const FEED_LABELS: Record<string, string> = {
   san_antonio: "San Antonio", hawaii: "Hawaii", japan: "Okinawa", germany: "Ramstein",
 };
 
-interface Sel { label: string; lat: number; lon: number }
+/** What the map and the lunar card follow. A place card is followed BY ID
+ *  (2026-12-06): copying its coordinates left the map on the old position
+ *  after the TDY was moved, while the card above already showed the new one. */
+interface Sel { label: string; lat: number; lon: number; placeId?: string }
 
 export default function WeatherTab() {
   const [overlay, setOverlay] = useState<Overlay>("radar");
@@ -163,7 +166,13 @@ export default function WeatherTab() {
 
   // The map follows whatever was picked last — a place card or an airfield
   // card; default to where you are.
-  const mapSel: Sel | null = selected ?? (places[0] ? { label: places[0].label, lat: places[0].lat, lon: places[0].lon } : null);
+  const mapSel: Sel | null = (() => {
+    const p = selected?.placeId ? places.find((x) => x.id === selected.placeId) : null;
+    if (p) return { label: p.label, lat: p.lat, lon: p.lon, placeId: p.id };
+    if (selected && !selected.placeId) return selected;
+    // A followed place that is gone (the TDY ended) falls back to where you are.
+    return places[0] ? { label: places[0].label, lat: places[0].lat, lon: places[0].lon, placeId: places[0].id } : null;
+  })();
   const mapSrc = mapSel ? `${buildWindyUrl(mapSel.lat, mapSel.lon, 8, overlay)}${refreshKey > 0 ? `&_r=${refreshKey}` : ""}` : "";
 
   const onCardLoaded = useCallback((r: { nws: boolean; openMeteo: boolean }) => {
@@ -225,8 +234,8 @@ export default function WeatherTab() {
               <LocationCard
                 key={`${loc.id}-${refreshKey}`}
                 location={loc}
-                active={mapSel?.label === loc.label}
-                onSelect={() => setSelected({ label: loc.label, lat: loc.lat, lon: loc.lon })}
+                active={mapSel?.placeId ? mapSel.placeId === loc.id : mapSel?.label === loc.label}
+                onSelect={() => setSelected({ label: loc.label, lat: loc.lat, lon: loc.lon, placeId: loc.id })}
                 tag={loc.id === "home" ? "home" : loc.id === "trip" ? "tdy" : undefined}
                 onRemove={loc.id === "trip" ? endTrip : canEdit && loc.id !== "home" ? () => removePlace(loc) : undefined}
                 onLoaded={onCardLoaded}

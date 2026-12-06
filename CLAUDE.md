@@ -1037,6 +1037,26 @@ did ("Moved — located at … (49.97°N 6.69°E)" or, for a label-only edit,
 `located`), and when two trips cover today the editor says which one drives
 the dashboard (`tripsCovering` — the latest start, `getActiveTrip`'s own
 rule) and that the other is not used. No new npm dep (esbuild `0`).
+**Same day, "the issue was on the main Weather tab"** — two more, both
+fixed: (4) **the map and the lunar card followed a COPY of the selected
+card's coordinates** — clicking the TDY card stored `{label, lat, lon}`, so
+after the trip moved, the card above showed the new place while the map and
+the moon card stayed on the old one. `Sel.placeId` now follows a place card
+BY ID (`mapSel` resolves it against the current places each render; a
+followed place that is gone falls back to where you are; airfield picks
+still copy, they do not move). (5) **A country typed as the location** reads
+the country's CENTRE: `countryOnly(location)` in `lib/tripLabel.ts` (tested)
+and `locatedAs` now say "the centre of Germany — no city given" whenever the
+location is only a country, even when the label contains it ("Spangdahlem,
+Germany" over "Germany" used to pass silently). Found on the way, while
+driving the Weather tab in headless Chromium: **an error body from
+`/api/mission-lines` ({error: "Unauthorized"} after a session expires)
+crashed the whole Glance tab** — `LinesStrip` took it as a lines body and
+read `.unavailable.length` of undefined; it now accepts only a body with
+`lines` (normalising `reads` / `unavailable`) and the outcomes read only one
+with `awaiting`. Verified: select the TDY card, move the trip, fire
+`trips:changed` → card relabelled, map 31.17 → 49.97, current conditions
+fetched for the new point, no page error.
 
 ### Morning brief timezone (Auto-by-device, with optional pin)
 The brief computes "today", schedule day-labels, and travel weather server-side
