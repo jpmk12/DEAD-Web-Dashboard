@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Command weather summary</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #070b16; --panel: #0d1424; --panel2: #0a1120; --line: #1e293b; --line2: #273449;
+    --fg: #e2e8f0; --mute: #94a3b8; --dim: #64748b; --faint: #475569;
+    --sky: #7dd3fc; --amber: #fbbf24; --red: #f87171; --emerald: #6ee7b7; --violet: #c4b5fd;
+    --vfr: #22c55e; --mvfr: #3b82f6; --ifr: #ef4444; --lifr: #d946ef; --unk: #475569;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 13px/1.5 Inter, system-ui, sans-serif; padding-block: 28px 60px; padding-inline: 16px; }
+  .wrap { max-width: 1180px; margin: 0 auto; display: grid; gap: 26px; }
+  h1 { font-size: 20px; margin: 0; text-wrap: balance; }
+  .lede { color: var(--mute); max-width: 80ch; margin: 6px 0 0; }
+  .opt { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 16px; display: grid; gap: 12px; min-width: 0; }
+  .opt-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 12px; }
+  .opt-h b { font-size: 15px; }
+  .tag { font-size: 10px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line2); color: var(--mute); }
+  .tag.rec { color: #052e16; background: var(--emerald); border-color: var(--emerald); }
+  p.why { margin: 0; color: var(--mute); max-width: 86ch; }
+  p.why b { color: var(--fg); font-weight: 600; }
+  .mono { font-family: "JetBrains Mono", ui-monospace, monospace; }
+
+  /* the existing section, reproduced */
+  .af { background: rgba(15,23,42,.6); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .af-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  .af-top h3 { margin: 0; font-size: 10px; letter-spacing: .14em; text-transform: uppercase; color: var(--mute); }
+  .af-top .sub { font-size: 10px; color: var(--faint); }
+  .grp { border-top: 1px solid rgba(30,41,59,.7); }
+  .gh { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 8px 16px; background: rgba(2,6,23,.4); font-size: 11px; }
+  .dot { width: 8px; height: 8px; border-radius: 99px; flex: none; }
+  .d-r { background: var(--red); } .d-a { background: var(--amber); } .d-g { background: var(--emerald); } .d-u { background: var(--unk); }
+  .gh b.cc { color: #f1f5f9; letter-spacing: .03em; }
+  .gh .cnt { font-family: "JetBrains Mono", monospace; font-size: 9.5px; color: var(--dim); }
+  .gh .worst { margin-left: auto; font-size: 10px; color: var(--mute); }
+  .gh .worst .mono { color: #e2e8f0; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; padding: 10px 12px 12px; }
+  .card { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: rgba(2,6,23,.4); font-size: 10.5px; color: var(--dim); }
+  .card.r { border-color: rgba(239,68,68,.4); } .card.a { border-color: rgba(245,158,11,.4); }
+  .card .t { display: flex; gap: 6px; align-items: center; color: var(--fg); }
+  .card .t b { font-family: "JetBrains Mono", monospace; font-size: 12px; }
+  .pill { font-size: 9px; font-weight: 700; letter-spacing: .06em; padding: 1px 5px; border-radius: 4px; border: 1px solid; margin-left: auto; }
+  .p-VFR { color: #86efac; border-color: rgba(34,197,94,.35); background: rgba(34,197,94,.1); }
+  .p-MVFR { color: #93c5fd; border-color: rgba(59,130,246,.35); background: rgba(59,130,246,.1); }
+  .p-IFR { color: #fca5a5; border-color: rgba(239,68,68,.35); background: rgba(239,68,68,.1); }
+  .p-LIFR { color: #f0abfc; border-color: rgba(217,70,239,.35); background: rgba(217,70,239,.1); }
+  .p-UNKNOWN { color: var(--mute); border-color: var(--line2); background: rgba(71,85,105,.2); }
+  .faded { opacity: .45; }
+
+  /* option A: one sentence in the header */
+  .gh .sent { flex-basis: 100%; font-size: 11px; color: #cbd5e1; padding-left: 18px; }
+  .gh .sent .w { color: var(--amber); font-weight: 600; } .gh .sent .r { color: var(--red); font-weight: 600; } .gh .sent .i { color: var(--emerald); font-weight: 600; }
+
+  /* option B: the summary strip */
+  .sum { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 14px; padding: 10px 16px 12px; border-bottom: 1px dashed var(--line); background: rgba(2,6,23,.25); }
+  @media (max-width: 760px) { .sum { grid-template-columns: 1fr; } }
+  .sum .head { font-size: 12.5px; font-weight: 600; color: #f1f5f9; margin: 0 0 2px; text-wrap: balance; }
+  .sum .head .w { color: var(--amber); } .sum .head .r { color: var(--red); } .sum .head .i { color: var(--emerald); } .sum .head .q { color: var(--mute); }
+  .sum .meta { font-size: 10px; color: var(--dim); margin: 0 0 8px; }
+  .lbl { font-size: 8.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); margin: 0 0 3px; display: flex; justify-content: space-between; }
+  .band { display: grid; grid-template-columns: repeat(24, 1fr); gap: 1px; height: 38px; align-items: end; }
+  .band .col { display: flex; flex-direction: column-reverse; height: 100%; gap: 1px; }
+  .band .col i { display: block; flex: 1; border-radius: 1px; }
+  .band .col i.e { background: transparent; }
+  .axis { display: flex; justify-content: space-between; font: 8px "JetBrains Mono", monospace; color: var(--faint); margin-top: 2px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 8px; font-size: 9px; color: var(--dim); margin-top: 4px; }
+  .legend span::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; background: var(--c); }
+  .issues { display: grid; gap: 4px; align-content: start; }
+  .iss { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 6px; align-items: baseline; font-size: 11px; color: #cbd5e1; }
+  .iss .g { text-align: center; }
+  .iss.a .g, .iss.a .k { color: var(--amber); } .iss.r .g, .iss.r .k { color: var(--red); } .iss.n .g { color: var(--dim); }
+  .iss .k { font-weight: 600; }
+  .iss .where { font-family: "JetBrains Mono", monospace; font-size: 10px; color: var(--mute); white-space: nowrap; }
+  .iss .src { color: var(--faint); font-size: 9.5px; }
+  .also { grid-column: 1 / -1; font-size: 10.5px; color: var(--dim); border-top: 1px solid rgba(30,41,59,.6); padding-top: 6px; }
+  .also b { color: var(--mute); font-weight: 600; }
+
+  /* option C: overview table */
+  .ovw { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 11px; min-width: 760px; }
+  th { text-align: left; font-size: 8.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); font-weight: 600; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+  td { padding: 7px 10px; border-bottom: 1px solid rgba(30,41,59,.6); vertical-align: middle; color: #cbd5e1; }
+  td.cc { font-weight: 700; color: #f1f5f9; white-space: nowrap; }
+  .mini { display: grid; grid-template-columns: repeat(24, 1fr); gap: 1px; height: 14px; width: 190px; }
+  .mini i { border-radius: 1px; }
+  .trend { font-weight: 600; white-space: nowrap; }
+  .t-w { color: var(--amber); } .t-r { color: var(--red); } .t-i { color: var(--emerald); } .t-s { color: var(--mute); }
+  .mix { font-family: "JetBrains Mono", monospace; font-size: 10px; white-space: nowrap; }
+
+  .rules { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 16px; display: grid; gap: 8px; }
+  .rules h2 { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--mute); margin: 0; }
+  .rules ul { margin: 0; padding-left: 18px; color: var(--mute); display: grid; gap: 4px; max-width: 96ch; }
+  .rules b { color: var(--fg); font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Weather tab · a weather summary per combatant command</h1>
+    <p class="lede">Built from what the section already reads for each tracked airfield — METAR now, the 24-h TAF, the model's 30-h hazards and the favoured runway's crosswind — rolled up per command. No model call. Sample data, as of <span class="mono">06 Dec 0640Z</span>. Three ways to show it; B is recommended.</p>
+  </header>
+
+  <!-- ===================== OPTION A ===================== -->
+  <section class="opt">
+    <div class="opt-h"><b>A · One sentence in each command header</b><span class="tag">smallest</span></div>
+    <p class="why">The header gains one line: <b>the trend</b> (how many fields are below VFR now, at worst and at +24 h), the window, and the top two issues. Cheap and always visible, but the 24 hours are compressed into words, and countries you follow without an airfield have nowhere to go.</p>
+    <div class="af">
+      <div class="grp">
+        <div class="gh">
+          <span class="dot d-a"></span><b class="cc">USCENTCOM</b><span class="cnt">5 fields · 3 amber</span>
+          <span class="worst">worst: <span class="mono">OKAS</span> — IFR forecast 08Z–14Z</span>
+          <span class="sent"><span class="w">Worsening into midday</span> — 1 below VFR now, 3 at worst 10–14Z, all VFR after 18Z · blowing dust at 3 fields · gusts to 34 kt at OJAQ</span>
+        </div>
+      </div>
+      <div class="grp">
+        <div class="gh">
+          <span class="dot d-r"></span><b class="cc">USEUCOM</b><span class="cnt">4 fields · 2 red</span>
+          <span class="worst">worst: <span class="mono">ETAR</span> — LIFR now</span>
+          <span class="sent"><span class="i">Improving by 12Z</span> — 3 below VFR now, 1 by 14Z · freezing fog at ETAR now · snow showers return at ETAD after 18Z</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== OPTION B ===================== -->
+  <section class="opt">
+    <div class="opt-h"><b>B · A summary strip under each command header</b><span class="tag rec">recommended</span></div>
+    <p class="why">The summary sits <b>in its command</b>, above that command's airfield cards. <b>Left:</b> a one-line read of the trend, then a 24-hour band that stacks every field by flight category for each hour, so you can see when the command gets worse and when it clears. <b>Right:</b> the major issues, each with the fields and the window. Underneath, the countries you follow in that command that have no tracked airfield are named once. They are not given a country-centre forecast, which would be a guess.</p>
+    <div class="af">
+      <div class="af-top"><h3>✈ My airfields</h3><span class="sub">METAR · TAF · 30-h hazards · tonight's moon — by combatant command</span></div>
+
+      <div class="grp">
+        <div class="gh"><span class="dot d-a"></span><b class="cc">USCENTCOM</b><span class="cnt">5 fields · 3 amber</span><span class="worst">worst: <span class="mono">OKAS</span> — IFR forecast 08Z–14Z</span></div>
+        <div class="sum">
+          <div>
+            <p class="head"><span class="w">Worsening into midday</span>, clear by evening — 1 field below VFR now, 3 at worst (10–14Z), none after 18Z.</p>
+            <p class="meta">5 fields · 5 TAFs · METAR 0600Z · model hazards to 12Z tomorrow</p>
+            <p class="lbl"><span>Fields by category · next 24 h</span><span>06Z → 06Z</span></p>
+            <div class="band" data-band="centcom"></div>
+            <div class="axis"><span>06Z</span><span>12Z</span><span>18Z</span><span>00Z</span><span>06Z</span></div>
+          </div>
+          <div class="issues">
+            <p class="lbl"><span>Major issues</span></p>
+            <div class="iss a"><span class="g">≋</span><span><span class="k">Blowing dust / sand</span> · IFR at OKAS in the TAF's TEMPO <span class="src">METAR · TAF</span></span><span class="where">OKAS OTBH OJMS · 08–15Z</span></div>
+            <div class="iss a"><span class="g">↯</span><span><span class="k">Gusts 30–34 kt</span> <span class="src">model</span></span><span class="where">OJAQ OJMS · 10–16Z</span></div>
+            <div class="iss a"><span class="g">⟂</span><span><span class="k">Crosswind 22 kt</span> on the favoured runway <span class="src">METAR</span></span><span class="where">OJAQ RWY 01 · now</span></div>
+            <div class="iss n"><span class="g">·</span><span>Rain showers, MVFR <span class="src">TAF</span></span><span class="where">ORER · 18–24Z</span></div>
+          </div>
+          <p class="also"><b>Also followed:</b> Iran · Syria · Yemen — no airfield tracked there, so not read here. Their alerts and disasters are under <b>Threats &amp; disasters</b> below. <span style="color:var(--emerald)">＋ track a field</span></p>
+        </div>
+        <div class="cards">
+          <div class="card"><div class="t"><b>OJAQ</b> hub<span class="pill p-VFR">VFR</span></div>wind 360@24G34kt · xwind 22 kt</div>
+          <div class="card a"><div class="t"><b>OKAS</b> ★<span class="pill p-MVFR">MVFR</span></div>BLDU · vis 3 mi · IFR 08–14Z</div>
+          <div class="card a"><div class="t"><b>OTBH</b><span class="pill p-VFR">VFR</span></div>IFR forecast 10Z–14Z</div>
+          <div class="card faded"><div class="t"><b>OJMS</b> · ORER</div>…</div>
+        </div>
+      </div>
+
+      <div class="grp">
+        <div class="gh"><span class="dot d-r"></span><b class="cc">USEUCOM</b><span class="cnt">4 fields · 2 red</span><span class="worst">worst: <span class="mono">ETAR</span> — LIFR now</span></div>
+        <div class="sum">
+          <div>
+            <p class="head"><span class="i">Improving by midday</span> — 3 fields below VFR now, 1 by 14Z; snow showers bring ETAD back to MVFR after 18Z.</p>
+            <p class="meta">4 fields · 4 TAFs · METAR 0620Z</p>
+            <p class="lbl"><span>Fields by category · next 24 h</span><span>06Z → 06Z</span></p>
+            <div class="band" data-band="eucom"></div>
+            <div class="axis"><span>06Z</span><span>12Z</span><span>18Z</span><span>00Z</span><span>06Z</span></div>
+          </div>
+          <div class="issues">
+            <p class="lbl"><span>Major issues</span></p>
+            <div class="iss r"><span class="g">❄</span><span><span class="k">Freezing fog</span>, LIFR · rime on surfaces <span class="src">METAR</span></span><span class="where">ETAR · now–10Z</span></div>
+            <div class="iss a"><span class="g">☁</span><span><span class="k">Low stratus</span>, IFR <span class="src">METAR · TAF</span></span><span class="where">ETAD EGUN · to 12Z</span></div>
+            <div class="iss a"><span class="g">❅</span><span><span class="k">Snow showers</span>, MVFR <span class="src">TAF</span></span><span class="where">ETAD · 18Z–02Z</span></div>
+          </div>
+          <p class="also"><b>Also followed:</b> Poland · Ukraine — no airfield tracked there, so not read here.</p>
+        </div>
+      </div>
+
+      <div class="grp">
+        <div class="gh"><span class="dot d-r"></span><b class="cc">USNORTHCOM</b><span class="cnt">2 fields · 2 red</span><span class="worst">worst: <span class="mono">KDOV</span> — IFR forecast 20Z–06Z</span></div>
+        <div class="sum">
+          <div>
+            <p class="head"><span class="r">Deteriorating from this afternoon</span> — both fields VFR now, both IFR in snow from 20Z through the end of the TAF.</p>
+            <p class="meta">2 fields · 2 TAFs · METAR 0555Z</p>
+            <p class="lbl"><span>Fields by category · next 24 h</span><span>06Z → 06Z</span></p>
+            <div class="band" data-band="northcom"></div>
+            <div class="axis"><span>06Z</span><span>12Z</span><span>18Z</span><span>00Z</span><span>06Z</span></div>
+          </div>
+          <div class="issues">
+            <p class="lbl"><span>Major issues</span></p>
+            <div class="iss r"><span class="g">❅</span><span><span class="k">Snow, gusts to 38 kt</span> <span class="src">model · severe</span></span><span class="where">KWRI KDOV · 18Z →</span></div>
+            <div class="iss a"><span class="g">☁</span><span><span class="k">IFR in snow</span> <span class="src">TAF</span></span><span class="where">KWRI KDOV · 20Z →</span></div>
+            <div class="iss a"><span class="g">⚑</span><span><span class="k">NWS Winter Storm Warning</span> <span class="src">NWS</span></span><span class="where">KWRI · 18Z →</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grp">
+        <div class="gh"><span class="dot d-u"></span><b class="cc">USINDOPACOM</b><span class="cnt">4 fields · 1 UNKNOWN</span><span class="worst">worst: <span class="mono">VTBU</span> — no observation</span></div>
+        <div class="sum">
+          <div>
+            <p class="head"><span class="q">Steady and quiet</span> — 3 fields VFR through the TAF; <span style="color:var(--mute)">VTBU has no observation, so it is UNKNOWN (not VFR)</span>.</p>
+            <p class="meta">4 fields · 3 TAFs · METAR 0600Z</p>
+            <p class="lbl"><span>Fields by category · next 24 h</span><span>06Z → 06Z</span></p>
+            <div class="band" data-band="indopacom"></div>
+            <div class="axis"><span>06Z</span><span>12Z</span><span>18Z</span><span>00Z</span><span>06Z</span></div>
+          </div>
+          <div class="issues">
+            <p class="lbl"><span>Major issues</span></p>
+            <div class="iss n"><span class="g">·</span><span>None above advisory. Gusts 28 kt at RODN (NE monsoon) <span class="src">METAR</span></span><span class="where">RODN · now</span></div>
+          </div>
+          <p class="also">No major issue isn't a guarantee of calm: VTBU is not reporting, and the model reaches only 30 h.</p>
+        </div>
+      </div>
+      <div class="legend" style="padding:8px 16px 12px">
+        <span style="--c:var(--vfr)">VFR</span><span style="--c:var(--mvfr)">MVFR</span><span style="--c:var(--ifr)">IFR</span><span style="--c:var(--lifr)">LIFR</span><span style="--c:var(--unk)">UNKNOWN / no TAF</span>
+        <span style="color:var(--faint)">· one block per field per hour · past the TAF a field reads UNKNOWN, never VFR</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== OPTION C ===================== -->
+  <section class="opt">
+    <div class="opt-h"><b>C · One overview table above all the commands</b><span class="tag">add-on</span></div>
+    <p class="why">One row per command at the top of My airfields, so every command can be compared without scrolling; clicking a row jumps to its group. It is the best way to <b>compare</b> commands, but the summary sits away from the fields it describes. It works well <b>with</b> B, as a second step if you follow four or more commands.</p>
+    <div class="af ovw">
+      <table>
+        <thead><tr><th></th><th>Command</th><th>Now</th><th>Next 24 h — worst field each hour</th><th>Trend</th><th>Top issue</th></tr></thead>
+        <tbody>
+          <tr><td><span class="dot d-r" style="display:inline-block"></span></td><td class="cc">USNORTHCOM</td><td class="mix">2 VFR</td><td><div class="mini" data-mini="northcom"></div></td><td class="trend t-r">deteriorating 20Z →</td><td>Snow, gusts to 38 kt · KWRI KDOV</td></tr>
+          <tr><td><span class="dot d-r" style="display:inline-block"></span></td><td class="cc">USEUCOM</td><td class="mix">1 LIFR · 2 IFR · 1 VFR</td><td><div class="mini" data-mini="eucom"></div></td><td class="trend t-i">improving by 12Z</td><td>Freezing fog · ETAR</td></tr>
+          <tr><td><span class="dot d-a" style="display:inline-block"></span></td><td class="cc">USCENTCOM</td><td class="mix">1 MVFR · 4 VFR</td><td><div class="mini" data-mini="centcom"></div></td><td class="trend t-w">worse 10–14Z</td><td>Blowing dust · OKAS OTBH OJMS</td></tr>
+          <tr><td><span class="dot d-u" style="display:inline-block"></span></td><td class="cc">USINDOPACOM</td><td class="mix">3 VFR · 1 UNKNOWN</td><td><div class="mini" data-mini="indopacom"></div></td><td class="trend t-s">steady</td><td>—</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="rules">
+    <h2>How it would be computed (all three options)</h2>
+    <ul>
+      <li><b>Trend</b> counts the fields below VFR now, at their worst within 24 h, and at +24 h, using each field's own TAF (the same <span class="mono">tafTimeline</span> the cards draw). The trend is <i>worsening</i> when the peak is above the count now and <i>improving</i> when it is below. A field with no TAF counts as UNKNOWN past its METAR and is never counted as VFR.</li>
+      <li><b>Major issues</b>: thunderstorms, freezing precipitation or freezing fog, snow, blowing dust or sand, fog / low ceilings (IFR or worse), gusts of 30 kt or more, an amber or red crosswind, and the model's 30-h severe hazards. They are read from the METAR weather, the TAF codes and the existing hazard flags. Each issue is merged across fields into one row that lists the fields and the window. Red only for an issue <b>observed now</b> or a severe model hazard; a forecast is amber at most.</li>
+      <li><b>Countries you follow</b> (posture or ★) in that command that have no tracked airfield are named, not forecast. A country-centre forecast would be a guess, the same mistake as the TDY placed at Jordan's centroid.</li>
+      <li>No model call and no new feed. It is the data already on the page, grouped differently, so it costs nothing extra and loads with the cards.</li>
+    </ul>
+  </section>
+</div>
+
+<script>
+// Sample hourly categories per field (24 h from 06Z). V M I L U.
+const D = {
+  centcom: [
+    "VVVVVVVVVVVVVVVVVVVVVVVV", // OJAQ
+    "MMIIIIIIIIMMVVVVVVVVVVVV", // OKAS
+    "VVVVIIIIMMVVVVVVVVVVVVVV", // OTBH
+    "VVVMMMMMMMVVVVVVVVVVVVVV", // OJMS
+    "VVVVVVVVVVVVMMMMMMVVVVVV", // ORER
+  ],
+  eucom: [
+    "LLLLMMMMVVVVVVVVVVVVVVVV", // ETAR
+    "IIIIIIMMMMVVMMMMMMMMVVVV", // ETAD
+    "IIIIIIMMVVVVVVVVVVVVVVVV", // EGUN
+    "VVVVVVVVVVVVVVVVVVVVVVVV", // LGSA
+  ],
+  northcom: [
+    "VVVVVVVVVMMMMMIIIIIIIIII", // KWRI
+    "VVVVVVVVVVMMMMIIIIIIIIII", // KDOV
+  ],
+  indopacom: [
+    "VVVVVVVVVVVVVVVVVVVVVVVV", "VVVVVVVVVVVVVVVVVVVVVVVV", "VVVVVVVVVVVVVVVVVVVVVVVV",
+    "UUUUUUUUUUUUUUUUUUUUUUUU", // VTBU — no observation, no TAF
+  ],
+};
+const COL = { V: "var(--vfr)", M: "var(--mvfr)", I: "var(--ifr)", L: "var(--lifr)", U: "var(--unk)" };
+const RANK = { V: 0, M: 1, I: 2, L: 3, U: -1 };
+const ORDER = ["L", "I", "M", "U", "V"];   // worst on the bottom
+const maxN = 5;
+document.querySelectorAll("[data-band]").forEach((el) => {
+  const rows = D[el.dataset.band];
+  for (let h = 0; h < 24; h++) {
+    const col = document.createElement("div"); col.className = "col";
+    const cats = rows.map((r) => r[h]).sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
+    for (let k = 0; k < maxN; k++) {
+      const i = document.createElement("i");
+      if (k < cats.length) i.style.background = COL[cats[k]]; else i.className = "e";
+      col.appendChild(i);
+    }
+    el.appendChild(col);
+  }
+});
+document.querySelectorAll("[data-mini]").forEach((el) => {
+  const rows = D[el.dataset.mini];
+  for (let h = 0; h < 24; h++) {
+    let w = "U", wr = -2;
+    for (const r of rows) if (RANK[r[h]] > wr) { wr = RANK[r[h]]; w = r[h]; }
+    const i = document.createElement("i"); i.style.background = COL[w]; el.appendChild(i);
+  }
+});
+</script>
+</body>
+</html>
