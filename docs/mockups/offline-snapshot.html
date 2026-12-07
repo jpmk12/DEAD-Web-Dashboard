@@ -107,13 +107,15 @@
   @media (max-width: 900px) { .ph { grid-template-columns: 1fr; } }
   .ph > div { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 12px; color: var(--mute); }
   .ph > div b { display: block; color: var(--fg); margin-bottom: 4px; }
+  .ovw td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; color: #cbd5e1; }
+  .ovw td.r1 { font-weight: 600; color: #f1f5f9; white-space: nowrap; }
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
     <h1>The dashboard on a computer with email but no Internet</h1>
-    <p class="lede">Ideas and mockups only — nothing here is built. Sample data, as of <span class="mono">07 Dec 2026 0600Z</span>. Four pieces: <b style="color:var(--fg)">A</b> the daily email as it lands, <b style="color:var(--fg)">B</b> the attached snapshot opened from disk, <b style="color:var(--fg)">C</b> where you set it up in the dashboard, <b style="color:var(--fg)">D</b> asking the dashboard a question by email. A plan and the open decisions are at the bottom.</p>
+    <p class="lede">Ideas and mockups only — nothing here is built. Sample data, as of <span class="mono">07 Dec 2026 0600Z</span>. Five pieces: <b style="color:var(--fg)">A</b> the daily email as it lands, <b style="color:var(--fg)">B</b> the attached snapshot opened from disk, <b style="color:var(--fg)">C</b> where you set it up in the dashboard, <b style="color:var(--fg)">D</b> asking the dashboard a question by email, <b style="color:var(--fg)">E</b> the recommended contents. A plan and the open decisions are at the bottom.</p>
   </header>
 
   <!-- ===================== A ===================== -->
@@ -130,7 +132,6 @@
           <span><b>Sent:</b> Mon 07 Dec 2026 0602Z</span>
         </div>
         <span class="att"><span class="ic htm">HTML</span><span>DEAD-snapshot-2026-12-07-0600Z.html<small>412 KB · opens offline · no scripts</small></span></span>
-        <span class="att"><span class="ic">PDF</span><span>DEAD-snapshot-2026-12-07-0600Z.pdf<small>optional · if HTML attachments are blocked</small></span></span>
       </div>
       <div class="mail-b">
         <span class="stamp">SNAPSHOT AS OF 07 DEC 0600Z — NOT LIVE</span>
@@ -225,16 +226,18 @@
         <div class="field"><label>Send to</label><div class="inp">you@work.example</div><span class="note">One address. The first send asks you to confirm a code shown in that mailbox, so a typo cannot send your picture to a stranger.</span></div>
         <div class="field"><label>Include</label>
           <div class="checks">
-            <span>Bottom line &amp; what changed</span><span>Airfields &amp; SITREPs</span>
-            <span>Combatant commands &amp; I&amp;W</span><span>Demand &amp; crews</span>
-            <span>Lines</span><span>Weather by command &amp; 72-h</span>
-            <span>Lunar light data</span><span>Economy board</span>
-            <span class="off">Family &amp; household</span><span class="off">Email triage</span>
+            <span>Bottom line &amp; what changed</span><span>News — threads &amp; top stories</span>
+            <span>OSINT — commands, I&amp;W, events</span><span>Airfields &amp; SITREPs</span>
+            <span>Lines, demand &amp; crews</span><span>Weather by command &amp; 72-h</span>
+            <span>Threats, disasters &amp; space wx</span><span>Map (static picture)</span>
+            <span>Economy — warfare read</span><span>Light data &amp; date tables</span>
+            <span class="off">Newsletter summaries ?</span><span class="off">Work calendar ?</span>
+            <span class="off">Family &amp; household</span><span class="off">Email triage &amp; inbox</span>
             <span class="off">Your docs &amp; logs</span><span class="off">Ask-the-board answers</span>
           </div>
         </div>
-        <div class="field"><label>Format</label><div><span class="seg"><span class="on">HTML file</span><span>HTML + PDF</span><span>Body only</span></span></div></div>
-        <div class="field"><label>Delivery</label><div><span class="seg"><span class="on">When I press Send</span><span>Automatic daily</span></span></div><span class="note">Automatic: <span class="mono">0530Z</span> daily, after the morning brief is built. Needs your Google sign-in kept on the server — off until you turn it on.</span></div>
+        <div class="field"><label>Format</label><div><span class="seg"><span class="on">HTML file (Outlook OK)</span><span>HTML + PDF</span><span>Body only</span></span></div></div>
+        <div class="field"><label>Delivery</label><div><span class="seg"><span>When I press Send</span><span class="on">Automatic daily</span></span> <span class="inp" style="display:inline-block;padding:3px 8px">0530Z</span></div><span class="note">Sent after the morning brief and the threads are built. Your Google sign-in is kept on the server, encrypted, for this alone — "Stop automatic sending" removes it. "Send now" still works any time.</span></div>
         <div class="btns"><span class="btn pri">✉ Send now</span><span class="btn">Preview</span><span class="btn">⇩ Download instead</span></div>
       </div>
       <div class="app">
@@ -293,18 +296,50 @@
     </div>
   </section>
 
+  <!-- ===================== E ===================== -->
+  <section class="opt">
+    <div class="opt-h"><b>E · Recommended contents, in reading order</b><span class="tag rec">your sections</span></div>
+    <p class="why">Built around what you asked for — <b>news, OSINT, weather and operational information</b> — with personal email and family left out. Order follows the way a morning read goes: what changed, what needs you, where, then the detail. The email body carries the first three rows; the attachment carries everything. Estimated size about <b>0.6–1.2 MB</b>.</p>
+    <div class="ovw" style="overflow-x:auto">
+      <table style="width:100%;border-collapse:collapse;font-size:12px;min-width:760px">
+        <tr style="color:var(--dim);font-size:10px;text-transform:uppercase;letter-spacing:.1em"><th style="text-align:left;padding:6px 8px">Section</th><th style="text-align:left;padding:6px 8px">What it holds</th><th style="text-align:left;padding:6px 8px">From</th><th style="text-align:left;padding:6px 8px">Call</th></tr>
+        <tr><td class="r1">1 · Bottom line</td><td>Reds, UNKNOWNs, rising commands, the morning brief's key developments and suggested focus (its schedule and email parts left out)</td><td>OE delta · morning brief</td><td><span class="tag rec">in</span></td></tr>
+        <tr><td class="r1">2 · What changed</td><td>Since yesterday's email: posture, I&amp;W, SITREP LEDs, alerts raised and cleared</td><td>OE delta · alerts</td><td><span class="tag rec">in</span></td></tr>
+        <tr><td class="r1">3 · Where to look first</td><td>The command board's primer — up to six items with why</td><td>OSINT › Commands</td><td><span class="tag rec">in</span></td></tr>
+        <tr><td class="r1">4 · News</td><td>Today's threads (label, trend, summary, the AMC line, sources as text) and the top curated stories with their summaries. Links shown as text — they will not open offline</td><td>News › Threads · Read</td><td><span class="tag rec">in</span></td></tr>
+        <tr><td class="r1">5 · OSINT</td><td>Command rows (I&amp;W · posture · demand · events), I&amp;W boards with drivers and falsifiers, significant events list, posture moves and lift chatter, your themes, chokepoints with UKMTO / MARAD, spectrum (GPS, cyber, counterspace), functional commands</td><td>OSINT tab</td><td><span class="tag rec">in</span></td></tr>
+        <tr><td class="r1">6 · Map</td><td>A static picture: country borders tinted by posture, your fields, events and strait reads as dots. No tiles needed, so it draws offline</td><td>Crisis map data</td><td><span class="tag rec">in</span></td></tr>
+        <tr><td class="r1">7 · Operational</td><td>Every SITREP base: Commander's Read, capability matrix, LIMFACs, NOTAM closures, the 72-h ops timeline and best generation / launch windows; your lines and their reads; demand outlook against crews</td><td>SITREP · Lines · Demand</td><td><span class="tag rec">in</span></td></tr>
+        <tr><td class="r1">8 · Weather</td><td>Weather by command (trend, band, issues), airfield cards with METAR / TAF decoded and raw, threats &amp; disasters by command, space weather in one sentence</td><td>Weather tab</td><td><span class="tag rec">in</span></td></tr>
+        <tr><td class="r1">9 · Country notes</td><td>For ★ countries only: State Dept level, holidays in the next 30 days, health, digital outages</td><td>Country rooms</td><td><span class="tag rec">in</span></td></tr>
+        <tr><td class="r1">10 · Economy</td><td>The Economic Warfare Read and the actor tiles — one screen</td><td>Economy tab</td><td><span class="tag">suggest in</span></td></tr>
+        <tr><td class="r1">11 · Reference</td><td>Lunar light data (7 nights at your hub and TDY), Julian date and DTG table for the week</td><td>Weather · Tools</td><td><span class="tag">suggest in</span></td></tr>
+        <tr><td class="r1">12 · Sources</td><td>Every feed that answered and every one that did not — UNKNOWN, not clear</td><td>All</td><td><span class="tag rec">in</span></td></tr>
+        <tr><td class="r1">? Newsletters</td><td>The summarised bullets of your newsletter subscriptions. They are news, but they come from your Gmail</td><td>News › Newsletters</td><td><span class="tag later">your call</span></td></tr>
+        <tr><td class="r1">? Work calendar</td><td>Today and tomorrow's events — useful at work, but it is your calendar</td><td>Calendar</td><td><span class="tag later">your call</span></td></tr>
+        <tr style="color:var(--dim)"><td class="r1">Out</td><td>Family &amp; household, email triage and inbox, tasks and keep-in-touch, your docs and logs, assistant and Ask answers</td><td>—</td><td><span class="tag">out</span></td></tr>
+      </table>
+    </div>
+  </section>
+
   <!-- ===================== PLAN ===================== -->
   <section class="plan">
     <h2>Plan (not started)</h2>
     <div class="ph">
-      <div><b>Phase 1 — the snapshot and "Send now"</b>One composer that assembles the existing export renderers (OE brief, SITREPs, weather by command, lines, demand, light data) into one file, a "⇩ Download snapshot" button, and "✉ Send now" through your Gmail while you are signed in. Includes "Send a test". No stored sign-in, no new outside service.</div>
-      <div><b>Phase 2 — automatic daily send</b>Keep an encrypted Google refresh token on the server (opt-in, one switch, revocable). The 6-hourly heartbeat that already runs sends once a day after the brief is built. The send log names every failure. Needs the Google consent screen in Production, or the sign-in lapses weekly.</div>
+      <div><b>Phase 1 — the snapshot file</b>One composer that assembles the export renderers the app already has (OE brief, SITREPs, threads, command board, weather by command, lines, demand, light data) plus the new static map into one HTML file. "⇩ Download snapshot" and "✉ Send now" first, so the file can be checked in Outlook before anything runs on its own.</div>
+      <div><b>Phase 2 — automatic daily send (your choice)</b>An encrypted Google refresh token kept on the server for this alone; a daily send time; a send log that names every failure. Two prerequisites: the Google consent screen must be in Production (in Testing the sign-in lapses after 7 days and sending would stop weekly), and something must wake the server at the send time — see below.</div>
       <div><b>Phase 3 — ask by email</b>Check your inbox for the command subject every few minutes, reply with a read-only answer. Allowed sender + code word, a daily cap on replies, Ask-the-board calls counted like any other model call.</div>
     </div>
+    <h2 style="margin-top:6px">Waking the server for an automatic send</h2>
+    <ul>
+      <li>The host has <b>no scheduler</b>. Today the daily background work runs only when something calls the dashboard — the capture extension's 15-minute poll or an open tab — so a send at 0530Z would happen only if your browser happened to be open.</li>
+      <li><b>Recommended:</b> a timer inside the running server that fires at the send time, re-armed every time the server starts, with a catch-up rule — if the day's send was missed (the server was restarted or asleep), the first request after the send time sends it, marked late. One send per day, never two.</li>
+      <li><b>Backup if the host puts the app to sleep:</b> a free outside "ping" service that calls a secret send address once a day. That adds an outside service holding one secret URL — only if the timer proves unreliable.</li>
+    </ul>
     <h2 style="margin-top:6px">Things that shape the design</h2>
     <ul>
       <li><b>No ordinary mail server from this host.</b> The hosting platform only allows web connections (ports 80 and 443), so mail has to go through Gmail's web API — already connected — or a paid sending service.</li>
-      <li><b>Work mail gateways</b> often quarantine HTML attachments and zips, strip links and cap size (often 10–20 MB). The snapshot stays well under 1 MB and has no scripts; a PDF is the fallback. Generating a PDF on the server needs a new library, which is why it is optional.</li>
+      <li><b>Outlook takes HTML attachments</b> (confirmed), so no PDF is needed. Outlook opens them in the default browser, where the file works offline. The email body uses only simple tables, because Outlook's own renderer ignores most styling.</li>
       <li><b>Policy.</b> Moving content from a personal Gmail into a work or government mailbox may be governed by local rules. The content is open-source and unclassified, but the dashboard's own notes flag that putting it all in one picture is itself sensitive. Check with your security office before turning it on. Personal sections stay off by default.</li>
       <li><b>Staleness.</b> It is a picture of 0600Z. Every page says so, and the email says what was not read that pass.</li>
     </ul>
@@ -315,12 +350,19 @@
       <li><b>Alert emails</b> — the push alerts that already exist (a field going red, a board reaching warning) also sent as one-line emails to the work address.</li>
       <li><b>Weekly roll-up</b> — a Friday email with the week's changes, the demand forecast's hit rate and what stayed UNKNOWN all week.</li>
     </ul>
-    <h2 style="margin-top:6px">Decisions needed before building</h2>
+    <h2 style="margin-top:6px">Decided</h2>
+    <ul>
+      <li>Work email is <b>Outlook</b> and accepts <b>HTML attachments</b> — HTML only, no PDF.</li>
+      <li>Delivery is <b>automatic daily</b>.</li>
+      <li><b>Personal email and family</b> are left out. In: news, OSINT, weather, operational.</li>
+    </ul>
+    <h2 style="margin-top:6px">Still open</h2>
     <ol>
-      <li>What is the work email system, and does it accept HTML attachments, PDFs, or neither? ("Send a test" answers this once built.)</li>
-      <li>Press "Send now" each morning, or automatic (storing your Google sign-in on the server)?</li>
-      <li>Which sections go in, and should anything personal ever be allowed?</li>
-      <li>Is ask-by-email (D) wanted, and is your security office comfortable with it?</li>
+      <li>Newsletters and your work calendar — in or out? (Both come from your Google account.)</li>
+      <li>Economy read and the reference tables (light data, Julian / DTG) — in?</li>
+      <li>Send time — 0530Z, or a local time at your work location?</li>
+      <li>Ask-by-email (D) — later, or not at all?</li>
+      <li>Is the Google consent screen in Production? If not, that is a five-minute change in Google Cloud Console, and automatic sending depends on it.</li>
     </ol>
   </section>
 </div>
