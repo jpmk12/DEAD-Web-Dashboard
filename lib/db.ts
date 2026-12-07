@@ -155,6 +155,35 @@ const SCHEMA_STATEMENTS = [
     INDEX idx_ml_day (day)
   ) ENGINE=InnoDB`,
 
+  // The daily snapshot by email (lib/snapshotStore): one work address per
+  // user, confirmed by a code sent to it (only the code's SHA-256 is kept),
+  // the chosen sections; and a log of every send with its outcome.
+  `CREATE TABLE IF NOT EXISTS snapshot_settings (
+    user_email    VARCHAR(255) NOT NULL,
+    to_address    VARCHAR(254) NULL,
+    confirmed_at  DATETIME(3)  NULL,
+    code_hash     CHAR(64)     NULL,
+    code_expires  DATETIME(3)  NULL,
+    code_tries    INT          NOT NULL DEFAULT 0,
+    sections      JSON         NULL,
+    updated_at    DATETIME(3)  NOT NULL,
+    PRIMARY KEY (user_email)
+  ) ENGINE=InnoDB`,
+
+  `CREATE TABLE IF NOT EXISTS snapshot_sends (
+    id          BIGINT       NOT NULL AUTO_INCREMENT,
+    user_email  VARCHAR(255) NOT NULL,
+    sent_at     DATETIME(3)  NOT NULL,
+    kind        VARCHAR(12)  NOT NULL,
+    ok          TINYINT(1)   NOT NULL,
+    bytes       INT          NULL,
+    to_address  VARCHAR(254) NULL,
+    subject     VARCHAR(255) NULL,
+    error       VARCHAR(255) NULL,
+    PRIMARY KEY (id),
+    INDEX idx_ss_user (user_email, sent_at)
+  ) ENGINE=InnoDB`,
+
   // How each line READ on each day it was inside the horizon (lib/lineVerify):
   // the worst LED that day and the amber / red driver kinds behind it — the
   // forecast the one-tap outcome scores. Day-peak per (line, observed day).

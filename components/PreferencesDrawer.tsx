@@ -20,6 +20,7 @@ import MemoryPanel from "@/components/preferences/MemoryPanel";
 import ThemeSelector from "@/components/preferences/ThemeSelector";
 import HomeLocationEditor from "@/components/preferences/HomeLocationEditor";
 import AcledCredentialsEditor from "@/components/preferences/AcledCredentialsEditor";
+import SnapshotPanel from "@/components/preferences/SnapshotPanel";
 import TripsEditor from "@/components/preferences/TripsEditor";
 import { LOCAL_FEED_OPTIONS, TIMEZONE_OPTIONS } from "@/components/preferences/prefsOptions";
 
@@ -686,6 +687,8 @@ export default function PreferencesDrawer({ open, onClose, onSaved }: Preference
                 </div>
 
                 <CalendarSubscription />
+
+                <SnapshotPanel />
 
                 <div>
                   <label className="block text-xs font-bold uppercase tracking-widest text-slate-400 mb-1">

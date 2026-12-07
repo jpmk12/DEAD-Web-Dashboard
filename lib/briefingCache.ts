@@ -84,3 +84,20 @@ export async function clearBriefingCache(): Promise<void> {
   const pool = await getDb();
   await pool.execute("DELETE FROM briefing_cache");
 }
+
+/** The newest brief this user has today or yesterday, in any zone — the daily
+ *  snapshot reads the brief the dashboard already wrote and never pays for
+ *  one. null = none written yet. */
+export async function getLatestBriefingFor(email: string): Promise<{ briefing: CachedBriefing; generatedAt: number } | null> {
+  const pool = await getDb();
+  const today = new Date().toISOString().slice(0, 10);
+  const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  const [rows] = await pool.query<(CacheRow & { user_email: string })[]>(
+    "SELECT briefing, generated_at, tz, user_email FROM briefing_cache WHERE date IN (?, ?) AND user_email IN (?, '') ORDER BY generated_at DESC LIMIT 6",
+    [today, yesterday, email]
+  );
+  const own = rows.filter((r) => r.user_email === email);
+  const row = own[0] ?? pickUserRow(rows, email);
+  if (!row) return null;
+  return { briefing: row.briefing, generatedAt: Number(row.generated_at) || 0 };
+}

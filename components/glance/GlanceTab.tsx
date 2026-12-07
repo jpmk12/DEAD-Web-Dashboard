@@ -1051,6 +1051,13 @@ export default function GlanceTab({
           >
             ⇩ {exporting ? "Building…" : "OE brief"}
           </button>
+          <button
+            onClick={() => window.dispatchEvent(new CustomEvent("prefs:open", { detail: "connections" }))}
+            title="Daily snapshot by email — one HTML file of the dashboard for a computer with email but no Internet"
+            className="flex items-center gap-1 px-2 py-1 rounded-md border border-slate-700 text-slate-400 hover:text-emerald-400 hover:border-emerald-500/50 transition-colors"
+          >
+            ✉ Snapshot
+          </button>
           {onOpenCapture && (
             <button
               onClick={onOpenCapture}

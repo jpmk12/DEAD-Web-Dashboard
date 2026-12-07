@@ -313,14 +313,14 @@ function getShared(): Promise<Shared> {
  *  of the previous one is the same visit and keeps its baseline, so a poll
  *  mid-session keeps the same anchor; `sinceOverride` is no longer needed
  *  for that and is used only when no look is stored yet. */
-async function userDelta(email: string, sinceOverride?: number): Promise<{ sinceMs: number; delta: CbDelta[] | null; shared: Shared | null }> {
+async function userDelta(email: string, sinceOverride?: number, write = true): Promise<{ sinceMs: number; delta: CbDelta[] | null; shared: Shared | null }> {
   const [lastSeen, series] = await Promise.all([
     settle(getAllLastSeen(email)),
     settle(buildOeSeries()),
   ]);
   const legacySince = sinceOverride ?? ((lastSeen as Record<string, number> | null)?.osint ?? 0);
   if (!series) return { sinceMs: legacySince, delta: null, shared: null };
-  const d = await lookDelta(email, "osint", series, { write: true, max: 40 });
+  const d = await lookDelta(email, "osint", series, { write, max: 40 });
   return { sinceMs: d.sinceMs ?? legacySince, delta: [...d.worse, ...d.better, ...d.fresh].map((t) => ({
     kind: t.kind, id: t.id, label: t.label, axis: t.axis, from: t.from, to: t.to, direction: t.direction, aor: null,
   })), shared: null };
@@ -390,9 +390,9 @@ function stub(sinceMs: number, note: string, error?: string): CommandsBody {
 /** Bounded: a warm shared cache + this user's delta instantly; a cold shared
  *  assembly is started and whatever settles within `maxWaitMs` is returned;
  *  else the last body flagged `pending`; else a pending stub. */
-export async function getCommandBoardBounded(email: string, opts: { maxWaitMs?: number; since?: number } = {}): Promise<CommandsBody> {
+export async function getCommandBoardBounded(email: string, opts: { maxWaitMs?: number; since?: number; /** false = read without moving the user's OSINT look (the daily snapshot is not a look). */ writeLook?: boolean } = {}): Promise<CommandsBody> {
   const maxWaitMs = opts.maxWaitMs ?? DEFAULT_WAIT_MS;
-  const deltaP = userDelta(email, opts.since);
+  const deltaP = userDelta(email, opts.since, opts.writeLook ?? true);
   if (cache && Date.now() - cache.at < TTL) {
     const u = await deltaP;
     return bodyFrom(cache, u.sinceMs, u.delta);

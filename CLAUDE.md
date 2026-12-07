@@ -675,6 +675,77 @@ each overlay's edges; segments cap at 16. Verified in headless Chromium
 with routed fixtures (desktop + phone, no overflow, no errors).
 No new npm dep (esbuild `0`).
 
+### Daily snapshot by email — step 1 (2026-12-07, "access to the daily generated information … on a computer that has email access but not Internet access"; mockup `docs/mockups/offline-snapshot.html`)
+ONE self-contained HTML file of the dashboard, emailed through the user's
+OWN Gmail to a confirmed work address (Outlook), opened offline. Decisions:
+HTML only (no PDF); **personal email and family information are never in
+it**; in: bottom line, what changed, primer, news threads + top stories,
+newsletter summaries, the WORK calendar (today + tomorrow), OSINT
+(commands, I&W, events, chokepoints, posture moves / chatter / themes), a
+static map, airfields + full SITREPs, lines / demand / crews, weather by
+command + threats + space weather, the economy read, light-data and Julian
+tables, sources. Step 1 = Send now / Send a test / Download; **step 2 (the
+automatic daily send, 0530Z default, changeable) is NOT built** — it needs a
+stored refresh token and a timer + catch-up (and the consent screen in
+Production so the token does not lapse weekly). Ask-by-email and a second
+daily send are parked.
+- **Pure** (tested in `tests/snapshotExport.test.ts`): `lib/snapshotExport.ts`
+  — `SNAPSHOT_SECTIONS` / `sanitizeSections` (junk or empty → all),
+  `SnapshotInput`, `snapshotCounts` (with `postureBlind` / `changesBlind` /
+  `alertsBlind` — **a read that did not answer is said, never counted as
+  zero**, in the file, the subject and the email body), `snapshotSubject`
+  ("DEAD daily · Mon 07 Dec · JD 341 · 2 red · 2 UNKNOWN · 2 changes · 1
+  source down · as of 0600Z"), `snapshotFilename`, `renderSnapshotHtml`
+  (`<details>` sections + a TOC, `ss-` classes, ZERO JavaScript, zero
+  external resources, every string through `esc`, "SNAPSHOT AS OF …Z — NOT
+  LIVE"), `snapshotEmailHtml` (the Outlook body: tables and inline styles
+  only — no details / grid / flex), `snapshotEmailText`, `confirmEmail`.
+  `lib/mime.ts` — `buildMime` (multipart/mixed › alternative, base64 76-col,
+  RFC 2047 headers, refuses CR/LF in a header and a bad address),
+  `isEmailAddress`, `toBase64Url`. `lib/snapshotMap.ts` — `snapshotMapSvg`
+  (Natural Earth borders tinted by posture — unwatched = plain land, not
+  green — squares for your fields, dots for events; `fitView`).
+- **SITREPs embed without iframes**: `lib/sitrepExport.ts` is split into
+  `SITREP_CSS` + `sitrepBodyHtml(p, read)`; `renderSitrepHtml` wraps them.
+- **Server** `lib/snapshotAssemble.ts` `assembleSnapshot({email, sections,
+  accessToken})` — every surface bounded (`withTimeout`), UNAVAILABLE when
+  it does not answer; **no model call**: it reuses reads already made —
+  `lib/readMemo.ts` remembers the last Commander's Read per base and the last
+  Economic Warfare Read (hooked into `/api/sitrep/read` and
+  `/api/markets/brief`), else a deterministic read; the brief is
+  `getLatestBriefingFor` (today or yesterday, its schedule / email parts left
+  out). The command board is read with **`writeLook: false`**
+  (`getCommandBoardBounded` / `userDelta` gained it) — building a snapshot is
+  not looking and must not move the OSINT baseline; a pending STUB board
+  (no rows, no functional rows, not the quick tier) is UNAVAILABLE, never
+  "nothing needs you". Station weather moved into `lib/stationWx.ts`
+  (`getStationWx`, the METAR route calls it too).
+- **Store** `lib/snapshotStore.ts`: `snapshot_settings` (work address,
+  `confirmed_at`, the pending code as SHA-256 of email|address|code only,
+  30-min expiry, 5 tries, sections JSON) and `snapshot_sends` (the log,
+  newest 60 per user). **A changed address is unconfirmed until its own code
+  is typed** — a typo can never send the picture to a stranger; the
+  signed-in address itself is refused; a new code at most once a minute.
+- **Route** `/api/snapshot`: GET (settings, log, `available`, sending /
+  building); GET `?download=1` (the file as an attachment; 202 while it
+  builds; a failed build held 60 s); POST `address` · `confirm` · `forget` ·
+  `sections` · `test` (a tiny message with an HTML and a text attachment —
+  shows what the work mailbox lets through) · `send` (202; builds in the
+  BACKGROUND, one per user, coalesced; the outcome lands in the log). Sends
+  go through `sendMimeMessage` (Gmail media upload, `gmail.modify` scope),
+  refused above 20 MB with "turn off some sections". A built file is reused
+  for 10 min.
+- **UI** `components/preferences/SnapshotPanel.tsx` in Preferences →
+  Connections (address + code, sections saved as you tick, Send now / Send a
+  test / ⇩ Download, recent sends); Glance header door "✉ Snapshot" →
+  `prefs:open connections`. Verified: the route built a 158 KB file with
+  every database surface down (all UNAVAILABLE, no script, no external
+  link); the panel driven in headless Chromium at desktop and phone widths
+  with a fixture (confirm → test → section toggle, no overflow, no errors).
+  Not verified: a real send (no Gmail token in the sandbox) and how the work
+  Outlook renders the attachment — "Send a test" is that check.
+No new npm dep (esbuild `0`).
+
 ### Docs: running logs and the Append-to command (2026-10-06, `docs/REVIEW-2026-10.md` §9 D1–D6, all four decisions as recommended)
 - **A log is a doc of type `log` (📓)** whose body is dated entries —
   `### YYYY-MM-DD — from <source>` + text + a refs line (`_title_ ·

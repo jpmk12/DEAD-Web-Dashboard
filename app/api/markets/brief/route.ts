@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { rememberMarketsRead } from "@/lib/readMemo";
 import { auth } from "@/lib/auth";
 import { normEmail } from "@/lib/allowlist";
 import { anthropic } from "@/lib/claude";
@@ -189,7 +190,7 @@ export async function POST(request: Request) {
   }
 
   const gen = generate(prefs, articles as NewsItem[], articleSummary, normEmail(session.user?.email))
-    .then((brief) => { cache.set(cacheKey, { data: brief, expires: Date.now() + (brief.fallback ? FALLBACK_TTL_MS : TTL_MS) }); lastFailure.delete(cacheKey); return brief; })
+    .then((brief) => { cache.set(cacheKey, { data: brief, expires: Date.now() + (brief.fallback ? FALLBACK_TTL_MS : TTL_MS) }); lastFailure.delete(cacheKey); rememberMarketsRead({ read: brief.read, actors: brief.actors.map((x) => ({ actor: x.actor, level: x.level, call: x.call })), fuelLogistics: brief.fuelLogistics, fallback: !!brief.fallback }); return brief; })
     .catch((e) => { lastFailure.set(cacheKey, { at: Date.now(), message: e instanceof Error ? e.message : "Markets brief generation failed" }); throw e; })
     .finally(() => { inflight.delete(cacheKey); });
   gen.catch(() => {}); // the failure is recorded above; nobody may be awaiting it

@@ -11,6 +11,7 @@ import { parseModelJson } from "@/lib/aiJson";
 import { fieldGpsLine, prnLine } from "@/lib/gpsNotams";
 import { planView } from "@/lib/opsTimeline";
 import { timelineClosures } from "@/lib/sitrepSignals";
+import { rememberSitrepRead } from "@/lib/readMemo";
 
 export const dynamic = "force-dynamic";
 
@@ -220,6 +221,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ ...fallbackCommanderRead(s.mission, base.icao), ai: false, reason: "model-empty" });
     }
     cache.set(cacheKey, { bluf, watch, asks, expires: Date.now() + TTL });
+    rememberSitrepRead(base.icao, { bluf, watch, asks });
     return NextResponse.json({ bluf, watch, asks, ai: true });
   } catch (err) {
     console.error("sitrep read — model call failed:", err);

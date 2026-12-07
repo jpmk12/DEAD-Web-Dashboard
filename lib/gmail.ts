@@ -530,3 +530,17 @@ export async function markAsRead(
   if (failed.length > 0) console.error(`markAsRead: ${failed.length}/${ids.length} messages refused`);
   return failed;
 }
+
+/** Sends one RFC 5322 message (built by lib/mime) as the signed-in user —
+ *  the daily snapshot. Uses the media upload so a message with a large
+ *  attachment is not held to the plain request-body limit. Returns Gmail's
+ *  message id. The gmail.modify scope the app already holds permits sending. */
+export async function sendMimeMessage(accessToken: string, mime: string): Promise<string | null> {
+  const gmail = buildClient(accessToken);
+  const res = await gmail.users.messages.send({
+    userId: "me",
+    requestBody: {},
+    media: { mimeType: "message/rfc822", body: mime },
+  });
+  return res.data.id ?? null;
+}
