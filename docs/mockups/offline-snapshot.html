@@ -231,13 +231,13 @@
             <span>Lines, demand &amp; crews</span><span>Weather by command &amp; 72-h</span>
             <span>Threats, disasters &amp; space wx</span><span>Map (static picture)</span>
             <span>Economy — warfare read</span><span>Light data &amp; date tables</span>
-            <span class="off">Newsletter summaries ?</span><span class="off">Work calendar ?</span>
+            <span>Newsletter summaries</span><span>Work calendar (today &amp; tomorrow)</span>
             <span class="off">Family &amp; household</span><span class="off">Email triage &amp; inbox</span>
             <span class="off">Your docs &amp; logs</span><span class="off">Ask-the-board answers</span>
           </div>
         </div>
         <div class="field"><label>Format</label><div><span class="seg"><span class="on">HTML file (Outlook OK)</span><span>HTML + PDF</span><span>Body only</span></span></div></div>
-        <div class="field"><label>Delivery</label><div><span class="seg"><span>When I press Send</span><span class="on">Automatic daily</span></span> <span class="inp" style="display:inline-block;padding:3px 8px">0530Z</span></div><span class="note">Sent after the morning brief and the threads are built. Your Google sign-in is kept on the server, encrypted, for this alone — "Stop automatic sending" removes it. "Send now" still works any time.</span></div>
+        <div class="field"><label>Delivery</label><div><span class="seg"><span>When I press Send</span><span class="on">Automatic daily</span></span> <span class="inp" style="display:inline-block;padding:3px 8px">0530 ▾</span> <span class="seg"><span class="on">Zulu</span><span>Local (work)</span></span></div><span class="note">Sent after the morning brief and the threads are built. Your Google sign-in is kept on the server, encrypted, for this alone — "Stop automatic sending" removes it. "Send now" still works any time.</span></div>
         <div class="btns"><span class="btn pri">✉ Send now</span><span class="btn">Preview</span><span class="btn">⇩ Download instead</span></div>
       </div>
       <div class="app">
@@ -312,11 +312,11 @@
         <tr><td class="r1">7 · Operational</td><td>Every SITREP base: Commander's Read, capability matrix, LIMFACs, NOTAM closures, the 72-h ops timeline and best generation / launch windows; your lines and their reads; demand outlook against crews</td><td>SITREP · Lines · Demand</td><td><span class="tag rec">in</span></td></tr>
         <tr><td class="r1">8 · Weather</td><td>Weather by command (trend, band, issues), airfield cards with METAR / TAF decoded and raw, threats &amp; disasters by command, space weather in one sentence</td><td>Weather tab</td><td><span class="tag rec">in</span></td></tr>
         <tr><td class="r1">9 · Country notes</td><td>For ★ countries only: State Dept level, holidays in the next 30 days, health, digital outages</td><td>Country rooms</td><td><span class="tag rec">in</span></td></tr>
-        <tr><td class="r1">10 · Economy</td><td>The Economic Warfare Read and the actor tiles — one screen</td><td>Economy tab</td><td><span class="tag">suggest in</span></td></tr>
-        <tr><td class="r1">11 · Reference</td><td>Lunar light data (7 nights at your hub and TDY), Julian date and DTG table for the week</td><td>Weather · Tools</td><td><span class="tag">suggest in</span></td></tr>
-        <tr><td class="r1">12 · Sources</td><td>Every feed that answered and every one that did not — UNKNOWN, not clear</td><td>All</td><td><span class="tag rec">in</span></td></tr>
-        <tr><td class="r1">? Newsletters</td><td>The summarised bullets of your newsletter subscriptions. They are news, but they come from your Gmail</td><td>News › Newsletters</td><td><span class="tag later">your call</span></td></tr>
-        <tr><td class="r1">? Work calendar</td><td>Today and tomorrow's events — useful at work, but it is your calendar</td><td>Calendar</td><td><span class="tag later">your call</span></td></tr>
+        <tr><td class="r1">10 · Economy</td><td>The Economic Warfare Read and the actor tiles — one screen</td><td>Economy tab</td><td><span class="tag rec">in</span></td></tr>
+        <tr><td class="r1">11 · Reference</td><td>Lunar light data (7 nights at your hub and TDY), Julian date and DTG table for the week</td><td>Weather · Tools</td><td><span class="tag rec">in</span></td></tr>
+        <tr><td class="r1">14 · Sources</td><td>Every feed that answered and every one that did not — UNKNOWN, not clear</td><td>All</td><td><span class="tag rec">in</span></td></tr>
+        <tr><td class="r1">12 · Newsletters</td><td>The summarised bullets of your newsletter subscriptions. They are news, but they come from your Gmail</td><td>News › Newsletters</td><td><span class="tag rec">in</span></td></tr>
+        <tr><td class="r1">13 · Work calendar</td><td>Today and tomorrow's events — useful at work, but it is your calendar</td><td>Calendar</td><td><span class="tag rec">in</span></td></tr>
         <tr style="color:var(--dim)"><td class="r1">Out</td><td>Family &amp; household, email triage and inbox, tasks and keep-in-touch, your docs and logs, assistant and Ask answers</td><td>—</td><td><span class="tag">out</span></td></tr>
       </table>
     </div>
@@ -354,15 +354,14 @@
     <ul>
       <li>Work email is <b>Outlook</b> and accepts <b>HTML attachments</b> — HTML only, no PDF.</li>
       <li>Delivery is <b>automatic daily</b>.</li>
-      <li><b>Personal email and family</b> are left out. In: news, OSINT, weather, operational.</li>
+      <li><b>Personal email and family</b> are left out. In: news, OSINT, weather, operational, newsletters, work calendar, economy, reference tables.</li>
+      <li>Send time <b>0530Z by default, changeable</b> any time in the panel, in Zulu or your work location's local time (local follows daylight saving).</li>
+      <li><b>Ask-by-email: not now.</b> Instead, an optional <b>second daily send</b> (e.g. midday) and the existing "Send now" button cover a fresh picture during the day.</li>
     </ul>
     <h2 style="margin-top:6px">Still open</h2>
     <ol>
-      <li>Newsletters and your work calendar — in or out? (Both come from your Google account.)</li>
-      <li>Economy read and the reference tables (light data, Julian / DTG) — in?</li>
-      <li>Send time — 0530Z, or a local time at your work location?</li>
-      <li>Ask-by-email (D) — later, or not at all?</li>
-      <li>Is the Google consent screen in Production? If not, that is a five-minute change in Google Cloud Console, and automatic sending depends on it.</li>
+      <li>Confirm the Google consent screen is <b>In production</b> (Google Cloud Console → Google Auth Platform → Audience → Publishing status), then sign out and back in once.</li>
+      <li>Want the optional second daily send? If so, at what time?</li>
     </ol>
   </section>
 </div>
