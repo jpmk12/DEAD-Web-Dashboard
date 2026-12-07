@@ -4,6 +4,7 @@ import { verifyXUploadToken } from "@/lib/xUploadToken";
 import { computeAlertsBounded } from "@/lib/alerts";
 import { dispatchPush } from "@/lib/pushDispatch";
 import { touchDailySeries } from "@/lib/dailyHeartbeat";
+import { runSnapshotSchedule } from "@/lib/snapshotScheduler";
 
 export const dynamic = "force-dynamic";
 
@@ -33,5 +34,7 @@ export async function GET(req: Request) {
   // The same poll keeps the daily series observed on days nobody opens the
   // dashboard (lib/dailyHeartbeat — rate-limited, background, no model call).
   touchDailySeries();
+  // The extension's poll is one of the wakes for the daily snapshot send.
+  runSnapshotSchedule().catch(() => {});
   return NextResponse.json(body, { status: body.pending && body.alerts.length === 0 ? 202 : 200 });
 }

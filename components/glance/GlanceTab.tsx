@@ -962,6 +962,7 @@ export default function GlanceTab({
   // command palette via the `oebrief:export` event.
   const [pushOpen, setPushOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [publishing, setPublishing] = useState(false);
   const exportOeBrief = useCallback(async () => {
     if (exporting) return;
     setExporting(true);
@@ -1052,11 +1053,12 @@ export default function GlanceTab({
             ⇩ {exporting ? "Building…" : "OE brief"}
           </button>
           <button
-            onClick={() => window.dispatchEvent(new CustomEvent("prefs:open", { detail: "connections" }))}
-            title="Daily snapshot by email — one HTML file of the dashboard for a computer with email but no Internet"
-            className="flex items-center gap-1 px-2 py-1 rounded-md border border-slate-700 text-slate-400 hover:text-emerald-400 hover:border-emerald-500/50 transition-colors"
+            onClick={async () => { setPublishing(true); const { publishSnapshot } = await import("@/lib/snapshotClient"); await publishSnapshot(); setPublishing(false); }}
+            disabled={publishing}
+            title="Send the snapshot to your work address now — one HTML file of the dashboard for a computer with email but no Internet (set up in Preferences → Connections)"
+            className="flex items-center gap-1 px-2 py-1 rounded-md border border-slate-700 text-slate-400 hover:text-emerald-400 hover:border-emerald-500/50 transition-colors disabled:opacity-50"
           >
-            ✉ Snapshot
+            ✉ {publishing ? "Sending…" : "Send snapshot"}
           </button>
           {onOpenCapture && (
             <button

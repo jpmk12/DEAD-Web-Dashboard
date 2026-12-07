@@ -38,6 +38,7 @@ const STATIC: Command[] = [
   { id: "act:askboard", group: "act", label: "Ask the board", hint: "a question answered from the I&W boards, posture, straits, economy — no bare probability", keywords: ["ask", "board", "likely", "indicators", "warning", "iran", "russia", "china", "question"] },
   { id: "act:alerts", group: "act", label: "Alerts on this device", hint: "push notifications setup", keywords: ["push", "notifications", "install"] },
   { id: "act:oebrief", group: "act", label: "Export OE brief", hint: "one-page standalone HTML, no scripts", keywords: ["export", "brief", "download", "print", "oe"] },
+  { id: "act:snapshot", group: "act", label: "Send snapshot to work email", hint: "the daily snapshot, now", keywords: ["snapshot", "email", "send", "publish", "offline", "outlook"] },
   { id: "act:track", group: "act", label: "Track a country or airfield", hint: "posture · METAR · SITREP · ★ — one dialog", keywords: ["track", "watch", "add", "base", "airfield", "country", "icao", "untrack", "remove"] },
   { id: "act:append", group: "act", label: "Append to a log", hint: "a dated entry in a running log (China references, …)", keywords: ["append", "log", "running", "notes", "add to", "references"] },
   { id: "prefs:mission", group: "prefs", label: "Preferences — Mission Profile", keywords: ["hub", "spoke", "aoi", "theater", "airfields"] },
@@ -67,6 +68,7 @@ function run(cmd: Command) {
       else if (key === "assistant") emit("assistant:open", { prompt: "" });
       else if (key === "askboard") emit("assistant:open", { prompt: "", askBoard: true });
       else if (key === "alerts") emit("prefs:open", "you");
+      else if (key === "snapshot") { import("@/lib/snapshotClient").then((m) => m.publishSnapshot()).catch(() => {}); }
       else if (key === "oebrief") { emit("app:navigate", "glance"); later(60, () => emit("oebrief:export")); }
       else if (key === "track") emit("track:open", {});
       else if (key === "append") emit("docs:append", { text: typeof window !== "undefined" ? (window.getSelection()?.toString().trim() ?? "") : "", source: "note" });

@@ -1,15 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { scheduleLine, DEFAULT_SEND_TIME, DEFAULT_SEND_ZONE, AUTO_MAX_TRIES } from "@/lib/snapshotSchedule";
 
 // The daily snapshot by email (Preferences → Connections). A self-contained
 // HTML file of the dashboard — news, OSINT, weather, operations, economy,
 // newsletters, the work calendar, reference tables — sent through your own
 // Gmail to a work address you confirm with a code. Personal email and family
-// information are never in it. Step 1: Send now / Send a test / Download.
-// The automatic daily send is the next step.
+// information are never in it. Send now / Send a test / Download, and the
+// automatic daily send (lib/snapshotScheduler.ts).
 
-interface Settings { toAddress: string | null; confirmed: boolean; confirmedAt: string | null; pending: boolean; sections: string[] }
+interface AutoSettings { enabled: boolean; time: string; zone: string; hasToken: boolean; day: string | null; ok: boolean; tries: number; attemptAt: string | null; error: string | null }
+interface Settings { toAddress: string | null; confirmed: boolean; confirmedAt: string | null; pending: boolean; sections: string[]; auto?: AutoSettings }
 interface LogRow { at: string; kind: string; ok: boolean; bytes: number | null; to: string | null; subject: string | null; error: string | null }
 interface Body { settings: Settings; log: LogRow[]; available: { key: string; label: string }[]; sending: boolean; building: boolean }
 
@@ -17,7 +19,7 @@ const BTN = "text-[11px] font-mono px-2.5 py-1 rounded-lg border transition-colo
 const BTN_GO = `${BTN} border-emerald-500/40 text-emerald-400 hover:border-emerald-500/70`;
 const BTN_MUTED = `${BTN} border-slate-700 text-slate-400 hover:text-slate-200`;
 
-const KIND_LABEL: Record<string, string> = { snapshot: "snapshot", test: "test", confirm: "code" };
+const KIND_LABEL: Record<string, string> = { snapshot: "snapshot", auto: "daily", test: "test", confirm: "code" };
 
 function when(iso: string): string {
   const d = new Date(iso);
@@ -252,7 +254,7 @@ export default function SnapshotPanel() {
               ⇩ {busy === "download" ? "Building…" : "Download"}
             </button>
           </div>
-          <p className="text-[10px] text-slate-500">Automatic daily sending is coming next; for now send it when you want it.</p>
+          <DailySend settings={s} disabled={busy !== null} onSaved={(next) => setBody((b) => (b ? { ...b, settings: next } : b))} />
 
           {msg && (
             <p className={`text-[11px] ${msg.tone === "ok" ? "text-emerald-400" : msg.tone === "warn" ? "text-amber-400" : "text-red-400"}`}>{msg.text}</p>
@@ -286,4 +288,89 @@ export default function SnapshotPanel() {
     setMsg({ tone: ok ? "ok" : "err", text: j.note ?? j.error ?? `HTTP ${status}` });
     load();
   }
+}
+
+const ZONE_CHOICES = ["UTC", "America/New_York", "America/Chicago", "America/Los_Angeles", "Europe/London", "Europe/Berlin", "Asia/Amman", "Asia/Tokyo"];
+
+/** The automatic daily send: on/off, the time and its zone, what happened
+ *  last, and what wakes the check. */
+function DailySend({ settings, disabled, onSaved }: { settings: Settings; disabled: boolean; onSaved: (s: Settings) => void }) {
+  const a = settings.auto;
+  const [time, setTime] = useState(a?.time ?? DEFAULT_SEND_TIME);
+  const [zone, setZone] = useState(a?.zone ?? DEFAULT_SEND_ZONE);
+  const [saving, setSaving] = useState(false);
+  const [note, setNote] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const [copied, setCopied] = useState(false);
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 60_000); return () => clearInterval(t); }, []);
+  useEffect(() => { if (a) { setTime(a.time); setZone(a.zone); } }, [a?.time, a?.zone]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const device = typeof Intl !== "undefined" ? Intl.DateTimeFormat().resolvedOptions().timeZone : "";
+  const zones = Array.from(new Set([...ZONE_CHOICES, device].filter(Boolean)));
+  const enabled = !!a?.enabled;
+  const dirty = !!a && (time !== a.time || zone !== a.zone);
+
+  const save = async (nextEnabled: boolean) => {
+    setSaving(true); setNote(null);
+    try {
+      const r = await fetch("/api/snapshot", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ op: "schedule", enabled: nextEnabled, time, zone }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.settings) { setNote({ tone: "err", text: j.error ?? `HTTP ${r.status}` }); return; }
+      onSaved(j.settings as Settings);
+      setNote({ tone: "ok", text: nextEnabled ? "Daily send is on." : "Daily send is off — the held sending permission was deleted." });
+    } catch {
+      setNote({ tone: "err", text: "The dashboard did not answer." });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const tickUrl = typeof window !== "undefined" ? `${window.location.origin}/api/snapshot/tick` : "/api/snapshot/tick";
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(tickUrl); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* select it by hand */ }
+  };
+
+  let last: { tone: string; text: string } | null = null;
+  if (a?.day) {
+    if (a.ok) last = { tone: "text-emerald-400", text: `Last daily send: ${a.day} — sent.` };
+    else if (a.tries >= AUTO_MAX_TRIES) last = { tone: "text-red-400", text: `Last daily send: ${a.day} — gave up after ${a.tries} tries: ${a.error ?? "unknown reason"}` };
+    else if (a.error) last = { tone: "text-amber-400", text: `Last daily send: ${a.day} — failed (try ${a.tries} of ${AUTO_MAX_TRIES}, will retry): ${a.error}` };
+    else last = { tone: "text-slate-400", text: `Last daily send: ${a.day} — sending…` };
+  }
+
+  return (
+    <div className="bg-slate-800/50 border border-slate-700/60 rounded-xl p-3 space-y-2">
+      <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Daily send</p>
+      <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+        <input type="checkbox" className="accent-sky-500" checked={enabled} disabled={!settings.confirmed || saving || disabled} onChange={(e) => save(e.target.checked)} />
+        Send the snapshot automatically every day
+      </label>
+      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+        <span>at</span>
+        <input value={time} onChange={(e) => setTime(e.target.value)} placeholder="05:30" className="w-20 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 font-mono text-slate-200" aria-label="Send time (24-hour)" />
+        <input value={zone} onChange={(e) => setZone(e.target.value)} list="snapshot-zones" className="w-48 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-slate-200" aria-label="Time zone" />
+        <datalist id="snapshot-zones">{zones.map((z) => <option key={z} value={z} />)}</datalist>
+        {enabled && dirty && <button type="button" onClick={() => save(true)} disabled={saving} className={BTN_GO}>{saving ? "Saving…" : "Save time"}</button>}
+      </div>
+      <p className="text-[10px] text-slate-500">
+        {!settings.confirmed ? "Confirm the work address first." : enabled ? scheduleLine(now, a!.time, a!.zone) : `Off. Default 05:30 UTC (0530Z); any zone works and follows its daylight-saving changes.`}
+      </p>
+      {last && <p className={`text-[11px] ${last.tone}`}>{last.text}</p>}
+      {note && <p className={`text-[11px] ${note.tone === "ok" ? "text-emerald-400" : "text-red-400"}`}>{note.text}</p>}
+      <details className="text-[10px] text-slate-500">
+        <summary className="cursor-pointer text-slate-400">What wakes it ▾</summary>
+        <div className="mt-1.5 space-y-1.5">
+          <p>The host has no scheduler, so three things check whether a send is due. Any one is enough; a day is never sent twice. A send that runs more than 30 minutes after its time is marked LATE in the subject.</p>
+          <p><b className="text-slate-300">1 · The dashboard itself</b> checks every 5 minutes while the server is running.</p>
+          <p><b className="text-slate-300">2 · Your capture extension</b> checks each time it polls for alerts (about every 15 minutes while that browser is open).</p>
+          <p><b className="text-slate-300">3 · An outside timer.</b> Have a free cron service (for example cron-job.org) call this address every 15 minutes with the header <code className="text-slate-300">Authorization: Bearer &lt;your capture token&gt;</code> — the token from OSINT › Sources › Auto-capture:</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <code className="text-slate-300 break-all select-all">{tickUrl}</code>
+            <button type="button" onClick={copy} className={BTN_MUTED}>{copied ? "Copied" : "Copy"}</button>
+          </div>
+          <p>The sending permission is your Google sign-in, held encrypted on the server only while the daily send is on. If Google refuses it later, the log says so — sign in again and turn the daily send off and on.</p>
+        </div>
+      </details>
+    </div>
+  );
 }

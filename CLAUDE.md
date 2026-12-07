@@ -684,11 +684,10 @@ newsletter summaries, the WORK calendar (today + tomorrow), OSINT
 (commands, I&W, events, chokepoints, posture moves / chatter / themes), a
 static map, airfields + full SITREPs, lines / demand / crews, weather by
 command + threats + space weather, the economy read, light-data and Julian
-tables, sources. Step 1 = Send now / Send a test / Download; **step 2 (the
-automatic daily send, 0530Z default, changeable) is NOT built** — it needs a
-stored refresh token and a timer + catch-up (and the consent screen in
-Production so the token does not lapse weekly). Ask-by-email and a second
-daily send are parked.
+tables, sources. Send now / Send a test / Download, a one-tap **✉ Send
+snapshot** on the Glance header and in ⌘K, and the **automatic daily send**
+(step 2, built the same day — see "Daily send" below). Ask-by-email and a
+second daily send are parked.
 - **Pure** (tested in `tests/snapshotExport.test.ts`): `lib/snapshotExport.ts`
   — `SNAPSHOT_SECTIONS` / `sanitizeSections` (junk or empty → all),
   `SnapshotInput`, `snapshotCounts` (with `postureBlind` / `changesBlind` /
@@ -744,6 +743,60 @@ daily send are parked.
   with a fixture (confirm → test → section toggle, no overflow, no errors).
   Not verified: a real send (no Gmail token in the sandbox) and how the work
   Outlook renders the attachment — "Send a test" is that check.
+- **Daily send (step 2, 2026-12-07, "let's do both" — the extension and an
+  outside timer — "and a publish button on the site").** The send runs with
+  NO browser session, so turning it on (POST `{op:"schedule", enabled, time,
+  zone}`) reads the signed-in Google refresh token from THIS request's
+  session cookie (`readRefreshToken` in `lib/auth.ts` — `getToken`, secure
+  cookie name then plain; the session object never carries it) and stores it
+  SEALED (`lib/tokenVault.ts`: JWE, key HKDF-derived from the auth secret for
+  this purpose only, bound to the account's email) in
+  `snapshot_settings.refresh_enc`. **Turning the send off, or removing the
+  address, deletes it** — a credential is never kept unused. The consent
+  screen is in Production (confirmed by the operator), so the token does not
+  lapse weekly; `invalid_grant` gives the day up with "sign in, then turn the
+  daily send off and on" in the log and the panel.
+  - **When** (`lib/snapshotSchedule.ts`, PURE, tested in
+    `tests/snapshotSchedule.test.ts`): a wall time in a named zone (default
+    05:30 UTC = 0530Z; any IANA zone, following its own DST; Z / Zulu / GMT
+    read as UTC), the DAY is the zone's calendar day; not due before the
+    time; once a day; a failed attempt retried after `AUTO_RETRY_GAP_MS` 10
+    min up to `AUTO_MAX_TRIES` 3; more than `LATE_AFTER_MS` 30 min after its
+    time the subject carries " · LATE (due 0530Z)"; a missed day is not
+    chased into the next.
+  - **Who wakes it** (`lib/snapshotScheduler.ts` `runSnapshotSchedule`, one
+    pass per ~45 s per process; a due user is CLAIMED by one atomic UPDATE
+    (`claimAutoSend`) so no two wakes or processes send twice; the build and
+    send run in the background, always fresh): (1) an **in-process timer**
+    started from `instrumentation.ts` (first check 2 min after boot, then
+    every 5 min — verified firing on the built server); (2) the **capture
+    extension's alert poll** — `/api/alerts/check` calls it; (3) an **outside
+    timer** — `GET|POST /api/snapshot/tick` with `Authorization: Bearer
+    xcap_…` (the capture token) answers counts only and can send nothing that
+    is not already due and confirmed; the panel shows the URL to give a free
+    cron service.
+  - **Middleware fix found on the way**: `lib/auth.config.ts` `authorized`
+    redirected EVERY request without a session cookie to /login — including
+    the bearer-token routes (x-import, the four captures, alerts/check),
+    which worked only because the extension runs in the signed-in browser
+    and carries the cookie too. `BEARER_ROUTES` now let a request whose
+    header is shaped `Bearer xcap_…` through to those routes and the tick;
+    each still verifies the token itself (an unverifiable one is 401; any
+    other request still redirects; GET / DELETE on them still need a
+    session).
+  - `lib/snapshotSend.ts` holds the build / send shared by the route, the
+    Glance button and the scheduler (`sendSnapshot(email, token, to, {kind:
+    "snapshot"|"auto", subjectSuffix, fresh})`, one per user, logged);
+    `snapshot_sends.kind` gains `auto` (shown as "daily" in the log).
+  - UI: the panel's **Daily send** block (on/off, time, zone with a
+    datalist, the next send in Zulu, the last day's outcome — sent / failed
+    try n of 3 / gave up with the reason — and a "What wakes it" fold);
+    `lib/snapshotClient.ts` `publishSnapshot()` (Glance **✉ Send snapshot**
+    and ⌘K "Send snapshot to work email"): one POST, then polls the log ≤3
+    min and toasts the outcome; with no confirmed address it opens
+    Preferences → Connections. Verified in headless Chromium with routed
+    fixtures. Not verified: a real scheduled send (no database or Google
+    token in the sandbox).
 No new npm dep (esbuild `0`).
 
 ### Docs: running logs and the Append-to command (2026-10-06, `docs/REVIEW-2026-10.md` §9 D1–D6, all four decisions as recommended)

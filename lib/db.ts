@@ -896,6 +896,18 @@ const SCHEMA_STATEMENTS = [
 // doesn't leave the schema half-applied with no recovery path. Repeated boots
 // of the same version are no-ops.
 const COLUMN_MIGRATIONS: { table: string; column: string; ddl: string }[] = [
+  // Daily snapshot automatic send (2026-12-07, step 2). refresh_enc holds the
+  // signed-in Google refresh token ENCRYPTED (lib/tokenVault.ts), kept only
+  // while the daily send is on.
+  { table: "snapshot_settings", column: "auto_enabled", ddl: "ALTER TABLE snapshot_settings ADD COLUMN auto_enabled TINYINT NOT NULL DEFAULT 0" },
+  { table: "snapshot_settings", column: "auto_time",    ddl: "ALTER TABLE snapshot_settings ADD COLUMN auto_time VARCHAR(5) NOT NULL DEFAULT '05:30'" },
+  { table: "snapshot_settings", column: "auto_zone",    ddl: "ALTER TABLE snapshot_settings ADD COLUMN auto_zone VARCHAR(64) NOT NULL DEFAULT 'UTC'" },
+  { table: "snapshot_settings", column: "refresh_enc",  ddl: "ALTER TABLE snapshot_settings ADD COLUMN refresh_enc TEXT NULL" },
+  { table: "snapshot_settings", column: "auto_day",     ddl: "ALTER TABLE snapshot_settings ADD COLUMN auto_day CHAR(10) NULL" },
+  { table: "snapshot_settings", column: "auto_ok",      ddl: "ALTER TABLE snapshot_settings ADD COLUMN auto_ok TINYINT NOT NULL DEFAULT 0" },
+  { table: "snapshot_settings", column: "auto_tries",   ddl: "ALTER TABLE snapshot_settings ADD COLUMN auto_tries INT NOT NULL DEFAULT 0" },
+  { table: "snapshot_settings", column: "auto_at",      ddl: "ALTER TABLE snapshot_settings ADD COLUMN auto_at DATETIME(3) NULL" },
+  { table: "snapshot_settings", column: "auto_error",   ddl: "ALTER TABLE snapshot_settings ADD COLUMN auto_error VARCHAR(255) NULL" },
   { table: "user_prefs",  column: "vip_senders",               ddl: "ALTER TABLE user_prefs ADD COLUMN vip_senders                JSON NULL" },
   { table: "user_prefs",  column: "mute_senders",              ddl: "ALTER TABLE user_prefs ADD COLUMN mute_senders               JSON NULL" },
   { table: "user_prefs",  column: "dismissed_vip_suggestions", ddl: "ALTER TABLE user_prefs ADD COLUMN dismissed_vip_suggestions  JSON NULL" },

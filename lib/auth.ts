@@ -41,6 +41,32 @@ async function refreshAccessToken(refreshToken: string) {
 // the result is reused until 5 min before it expires (lib/sharedRefresh.ts).
 const sharedRefresh = createSharedRefresher(refreshAccessToken);
 
+/** A fresh Google access token from a stored refresh token (the daily
+ *  snapshot's scheduled send, which runs with no browser session). Throws
+ *  Google's own error — "invalid_grant: …" means the sign-in was revoked or
+ *  expired and the user must sign in again. */
+export function refreshGoogleToken(refreshToken: string) {
+  return sharedRefresh(refreshToken);
+}
+
+/** The signed-in user's Google refresh token, read from the session cookie
+ *  of THIS request (the session object never carries it to route code).
+ *  Tries the secure cookie name first (production, https), then the plain
+ *  one. Null when absent. Server-only; never send it to a client. */
+export async function readRefreshToken(req: Request): Promise<string | null> {
+  const secret = process.env.AUTH_SECRET ?? process.env.NEXTAUTH_SECRET;
+  if (!secret) return null;
+  const { getToken } = await import("@auth/core/jwt");
+  for (const secureCookie of [true, false]) {
+    try {
+      const t = await getToken({ req, secret, secureCookie });
+      const r = (t as { refreshToken?: unknown } | null)?.refreshToken;
+      if (typeof r === "string" && r) return r;
+    } catch { /* try the other cookie name */ }
+  }
+  return null;
+}
+
 export const { auth, handlers, signIn, signOut } = NextAuth({
   // Required in production behind a managed proxy (GoDaddy): Auth.js otherwise
   // rejects the forwarded host with UntrustedHost and 500s every auth route.
