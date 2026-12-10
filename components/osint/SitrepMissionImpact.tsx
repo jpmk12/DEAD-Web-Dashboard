@@ -91,7 +91,7 @@ export default function SitrepMissionImpact({
         const isAuto = Boolean(read && read.ai === false);
         const showRetry = Boolean(onRetryRead && !readLoading && (readError || isAuto));
         return (
-        <div className="border border-amber-500/30 bg-amber-500/[0.04] rounded-xl px-3.5 py-2.5">
+        <div data-level-read="airfield" className="border border-amber-500/30 bg-amber-500/[0.04] rounded-xl px-3.5 py-2.5">
           <div className="flex items-start gap-2 mb-1.5">
             <p className="text-[10px] font-bold uppercase tracking-widest text-amber-300/90">
               ✦ Commander&apos;s Read — for leadership {readLoading ? <span className="font-normal normal-case text-slate-500">— generating…</span> : isAuto ? <span className="font-normal normal-case text-slate-500">— auto summary (AI unavailable)</span> : readError ? <span className="font-normal normal-case text-slate-500">— unavailable</span> : null}

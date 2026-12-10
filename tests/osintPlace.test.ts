@@ -230,3 +230,39 @@ describe("the levels above, one line each", () => {
     expect(levelBands(crumbsFor(P("CENTCOM", "Narnia")), cb, { items: [] })[0].text).toBe("nothing to drill into first");
   });
 });
+
+// ── Gap step 3: the world summary and the primer's level tags ──
+import { worldSummary, primerLevelTag, type SummaryRow } from "../lib/osintPlace";
+describe("worldSummary", () => {
+  const row = (aor: SummaryRow["aor"], o: Partial<SummaryRow> = {}): SummaryRow => ({
+    aor, label: aor, quiet: false, star: false, why: "",
+    posture: { worst: "green", red: 0, amber: 0, unknown: 0 }, iw: null, bases: { worst: null }, delta: { worse: 0, better: 0 }, ...o,
+  });
+  it("names the commands that need a look, worst first, with the primer's lead", () => {
+    const s = worldSummary([
+      row("EUCOM", { bases: { worst: "a" } }),
+      row("CENTCOM", { posture: { worst: "red", red: 1, amber: 0, unknown: 0 } }),
+      row("AFRICOM", { quiet: true }),
+    ], { subject: "Yemen", text: "escalated to RED today." });
+    expect(s.hot).toEqual(["CENTCOM", "EUCOM"]);
+    expect(s.sentence).toBe("2 of 3 commands need a look — CENTCOM, EUCOM. Lead: Yemen escalated to RED today. 1 quiet — absence of signal, not calm.");
+  });
+  it("never calls UNKNOWN posture calm", () => {
+    const s = worldSummary([row("EUCOM", { posture: { worst: "unknown", red: 0, amber: 0, unknown: 2 } })], null);
+    expect(s.sentence).toContain("UNKNOWN posture (not clear)");
+  });
+  it("says when nothing is watched", () => {
+    expect(worldSummary([row("EUCOM", { quiet: true })], null).sentence).toMatch(/Nothing is watched yet/);
+  });
+  it("sums what moved since the last look, naming the commands", () => {
+    const s = worldSummary([row("EUCOM", { delta: { worse: 2, better: 0 } }), row("CENTCOM", { delta: { worse: 1, better: 3 } }), row("AFRICOM")], null);
+    expect(s.delta).toBe("3 worse · 3 better across 2 commands (EUCOM, CENTCOM)");
+    expect(worldSummary([row("AFRICOM")], null).delta).toBeNull();
+  });
+  it("tags a primer door by the level it opens", () => {
+    expect(primerLevelTag({ aor: "EUCOM", country: "Germany", icao: "ETAD" })).toBe("Airfield");
+    expect(primerLevelTag({ aor: "CENTCOM", problemId: "mp-iran" })).toBe("Area");
+    expect(primerLevelTag({ aor: "CENTCOM", country: "Yemen" })).toBe("Country");
+    expect(primerLevelTag({ aor: "CENTCOM" })).toBe("Command");
+  });
+});

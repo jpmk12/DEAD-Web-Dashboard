@@ -7288,6 +7288,44 @@ map, one "✦ Read this ‹level›" button.
     panel 440 / map 770 × 806, six tags with no overlap, diamonds, a diamond
     opening its field, both rings, no page errors); steps 1 / phases 2–5,
     map-check, lazy-check and the sweep clean; 2,120 unit tests.
+- **Step 3 — the high-level summary.**
+  - **World header** (`data-world-header`): one deterministic sentence from
+    the board's own rows and the primer's first item (`worldSummary` in
+    `lib/osintPlace.ts`, PURE, tested — "2 of 6 commands need a look —
+    CENTCOM, EUCOM. Lead: Yemen escalated to RED today. 4 quiet — absence of
+    signal, not calm."; UNKNOWN posture is named, never calm; nothing watched
+    says so) and "since your last look (3h ago): N worse · M better across K
+    commands (…)" or "nothing moved". No model call.
+  - **Your airfields is a chip row on EVERY level** (`data-field-chips`, under
+    the breadcrumb): own-force + ★ fields in `shortcutOrder` (worst first),
+    ★ · ICAO · role · LEDs, the current field highlighted (`aria-current`),
+    ＋ Track… for the owner, sideways scroll. The world-page cards
+    (`FieldCard`, `commands.mineOpen`) are gone; the 72-h bands stay in the
+    All-airfields register.
+  - **One "✦ Read this ‹level›" button** (`data-level-read-btn`) replaces ✦
+    Demand read, ✦ Mobility read and ✦ Read this world: world → `/api/
+    commands/read`; command → `/api/crisis-read?aor=` + `/api/force-read?aor=`
+    in parallel (both routes now take `aor`: every line kept only when its
+    command is that one — an event's command from its COUNTRY first — the
+    prompt says it is scoped, caches keyed per command; a command with
+    nothing watched reads "UNKNOWN, not clear", no model call); country /
+    airfield → the read is ALREADY on the page (the AI SITREP /
+    the Commander's Read, `data-level-read`), so the button fires
+    `osint:level-read` (RoomBody brings the overview / sitrep tab forward)
+    and scrolls to it with a ring — no second call. Board / strait / domain
+    have no read. The answer renders under the breadcrumb
+    (`data-level-read-out`, Demand and Mobility as two parts) and is dropped
+    when the place changes.
+  - **Primer**: each row carries its level tag (`primerLevelTag`: Airfield ·
+    Area · Country · Command) and the list folds after `PRIMER_SHOWN` 4
+    ("N more ▾" naming the rest).
+  - Verified in headless Chromium (`s3`: the sentence, the delta, chips at
+    world / command / airfield with the current one lit, a chip opening its
+    field, the one button per level, the world read landing, the command read
+    calling both routes with `aor=CENTCOM`, the airfield read making no
+    request, no page errors, phone no overflow); earlier checks updated for
+    the retired buttons and cards, all clean; map-check, lazy-check, the sweep
+    (known artefacts); 2,125 unit tests.
 
 ### OSINT page loads in tiers; the SITREP first (2026-11-24, "the entire page is useless until the whole thing loads … at least enhance how quickly the SITREP section loads")
 The command board was all-or-nothing: `/api/commands` waited 8 s for the

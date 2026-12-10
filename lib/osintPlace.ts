@@ -360,3 +360,74 @@ export function levelBands(
   }
   return out;
 }
+
+// ── The world's own summary (gap step 3) — deterministic, from the rows and
+// the primer the board already computed; no model call. ──
+
+/** A command row as the world summary reads it (structural). */
+export interface SummaryRow {
+  aor: Aor;
+  label: string;
+  quiet: boolean;
+  star: boolean;
+  why: string;
+  posture: { worst: "green" | "unknown" | "amber" | "red" | null; red: number; amber: number; unknown: number };
+  iw: { level: "calm" | "watch" | "warning" | "alert" } | null;
+  bases: { worst: "g" | "u" | "a" | "r" | null };
+  delta: { worse: number; better: number };
+}
+export interface WorldSummary {
+  /** One sentence: what needs a look and where, the quiet ones counted. */
+  sentence: string;
+  /** "since your last look: …" — null when no row moved. */
+  delta: string | null;
+  /** Commands that need a look (red / amber), worst first. */
+  hot: Aor[];
+}
+const short = (a: Aor) => a.replace(/^US/, "");
+function summaryTone(r: SummaryRow): 2 | 1 | 0 {
+  if (r.posture.worst === "red" || r.iw?.level === "alert" || r.bases.worst === "r") return 2;
+  if (r.posture.worst === "amber" || r.iw?.level === "warning" || r.iw?.level === "watch" || r.bases.worst === "a") return 1;
+  return 0;
+}
+/**
+ * The world in one sentence: how many commands need a look and the lead
+ * (the primer's first item — the board's own ranking, never re-ranked here),
+ * the rest named, the quiet ones counted ("absence of signal, not calm").
+ * A board with nothing watched says so; UNKNOWN is never folded into calm.
+ */
+export function worldSummary(rows: SummaryRow[], lead: { subject: string; text: string } | null): WorldSummary {
+  const hot = rows.filter((r) => summaryTone(r) > 0).sort((a, b) => summaryTone(b) - summaryTone(a) || Number(b.star) - Number(a.star));
+  const unknownOnly = rows.filter((r) => summaryTone(r) === 0 && !r.quiet && r.posture.unknown > 0);
+  const quiet = rows.length - hot.length;
+  let sentence: string;
+  if (rows.length === 0) sentence = "Nothing on the board yet.";
+  else if (hot.length === 0) {
+    sentence = rows.every((r) => r.quiet)
+      ? `Nothing is watched yet across ${rows.length} commands — declare a hub, spokes or an AOI and the picture fills in.`
+      : `No command needs a look right now — ${rows.length} read quiet${unknownOnly.length ? `, ${unknownOnly.length} with UNKNOWN posture (not clear)` : ""}.`;
+  } else {
+    const names = hot.map((r) => short(r.aor));
+    const list = names.length <= 3 ? names.join(", ") : `${names.slice(0, 3).join(", ")} +${names.length - 3}`;
+    const leadTxt = lead ? ` Lead: ${lead.subject} ${lead.text.replace(/\.$/, "")}.` : "";
+    sentence = `${hot.length} of ${rows.length} command${rows.length === 1 ? "" : "s"} need${hot.length === 1 ? "s" : ""} a look — ${list}.${leadTxt}${quiet ? ` ${quiet} quiet — absence of signal, not calm.` : ""}`;
+  }
+  const moved = rows.filter((r) => r.delta.worse > 0 || r.delta.better > 0);
+  const worse = rows.reduce((s, r) => s + r.delta.worse, 0);
+  const better = rows.reduce((s, r) => s + r.delta.better, 0);
+  const delta = moved.length
+    ? `${worse} worse · ${better} better across ${moved.length} command${moved.length === 1 ? "" : "s"} (${moved.map((r) => short(r.aor)).join(", ")})`
+    : null;
+  return { sentence, delta, hot: hot.map((r) => r.aor) };
+}
+
+/** The level a primer item opens — the tag the "Where to look first" row carries. */
+export function primerLevelTag(door: PrimerDoor): "Airfield" | "Area" | "Country" | "Command" {
+  if (door.icao) return "Airfield";
+  if (door.problemId) return "Area";
+  if (door.country) return "Country";
+  return "Command";
+}
+
+/** How many primer items show before "N more ▾". */
+export const PRIMER_SHOWN = 4;

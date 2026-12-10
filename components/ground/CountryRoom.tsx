@@ -176,10 +176,10 @@ export default function CountryRoom({ country, sel, base, active = true, section
         </Card>
       )}
 
-      {show("overview") && <Card title="✦ AI SITREP" meta={sLoading ? "reading…" : undefined}>
+      {show("overview") && <div data-level-read="country"><Card title="✦ AI SITREP" meta={sLoading ? "reading…" : undefined}>
         {sLoading && <p className="text-[12px] text-slate-500">Generating ground situation read…</p>}
         {!sLoading && sitrep && <pre className="text-[12.5px] text-slate-300 whitespace-pre-wrap font-sans leading-relaxed">{sitrep}</pre>}
-      </Card>}
+      </Card></div>}
 
       {/* Overview: the incidents in one line — the full list and the map are the Incidents tab. */}
       {!all && show("overview") && !dLoading && dossier && (

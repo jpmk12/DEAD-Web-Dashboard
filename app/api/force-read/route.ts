@@ -16,9 +16,12 @@ export const dynamic = "force-dynamic";
 // Same data as /api/force-protection; cached 10 min. Sibling of crisis-read
 // (which is demand-focused); this one is threat-to-our-forces-focused.
 const TTL = 10 * 60 * 1000;
-let cache: { key: string; text: string; expires: number } | null = null;
+const cache = new Map<string, { text: string; expires: number }>();
 
-export async function GET() {
+// `?aor=CENTCOM` scopes the read to the watch entries in that command.
+export async function GET(req: Request) {
+  const rawAor = new URL(req.url).searchParams.get("aor");
+  const aor: Aor | null = rawAor && rawAor !== "UNKNOWN" && rawAor in AOR_LABELS ? (rawAor as Aor) : null;
   const session = await auth();
   if (!session?.accessToken) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!process.env.ANTHROPIC_API_KEY) return NextResponse.json({ text: "", disabled: true });
@@ -29,11 +32,17 @@ export async function GET() {
   const countries = prefs?.countriesOfInterest ?? [];
   const bases = prefs?.forceLocations ?? [];
   if (countries.length === 0 && bases.length === 0) return NextResponse.json({ text: "Nothing is being watched yet. Add bases/airfields or countries under Force posture (Preferences → Content sources).", empty: true });
-  const key = [...countries.map((c) => `c:${c.id}:${c.country}`), ...bases.map((l) => `b:${l.id}:${l.lat},${l.lon}:${l.icao ?? ""}`)].join("|");
-  if (cache && cache.key === key && cache.expires > Date.now()) return NextResponse.json({ text: cache.text, cached: true });
+  const key = `${aor ?? "ALL"}#` + [...countries.map((c) => `c:${c.id}:${c.country}`), ...bases.map((l) => `b:${l.id}:${l.lat},${l.lon}:${l.icao ?? ""}`)].join("|");
+  const hit = cache.get(key);
+  if (hit && hit.expires > Date.now()) return NextResponse.json({ text: hit.text, cached: true, aor });
 
   try {
-    const { assessments } = await getForceProtectionCached(countries, bases);
+    const { assessments: all } = await getForceProtectionCached(countries, bases);
+    const assessments = aor ? all.filter((a) => a.cocom === aor) : all;
+    if (assessments.length === 0) {
+      const text = aor ? `Nothing in ${AOR_LABELS[aor]} is in the posture watch — its posture is UNKNOWN, not clear. Track a base or country there to get a read.` : "Nothing in the posture watch answered.";
+      return NextResponse.json({ text, aor, empty: true });
+    }
 
     // Compact signal board: one block per watch entry, worst categories first.
     const lines: string[] = [];
@@ -45,7 +54,7 @@ export async function GET() {
       lines.push(`${a.composite.toUpperCase()} ${a.kind === "country" ? "COUNTRY" : "BASE"} ${a.label}${a.icao ? ` [${a.icao}]` : ""} — ${cocomLabel} — ${a.country}${a.note ? ` — ${a.note}` : ""}${cats.length ? ` :: ${cats.join(" | ")}` : " :: no elevated categories"}`);
     }
 
-    const prompt = `You are a force-protection / antiterrorism officer briefing a senior air-mobility commander on threats to OUR forces and aircraft at the watched locations below. Each line is one location with its fused threat posture (RED/AMBER/GREEN/UNKNOWN) across categories: Conflict, Aviation Wx, GPS/Comms, Airspace/NOTAM (runway closures, approach outages), Civil/Diplomatic, Hazard. Tell the commander WHERE TO FOCUS to protect people and tails. No preamble. <=160 words. Format EXACTLY:
+    const prompt = `You are a force-protection / antiterrorism officer briefing a senior air-mobility commander on threats to OUR forces and aircraft at the watched locations below. Each line is one location with its fused threat posture (RED/AMBER/GREEN/UNKNOWN) across categories: Conflict, Aviation Wx, GPS/Comms, Airspace/NOTAM (runway closures, approach outages), Civil/Diplomatic, Hazard. ${aor ? `This read is SCOPED to ${AOR_LABELS[aor]} only. ` : ""}Tell the commander WHERE TO FOCUS to protect people and tails. No preamble. <=160 words. Format EXACTLY:
 
 FOCUS: <the single location needing attention first — where, why, what to do>
 <one line per other notable location: LOCATION (COCOM) — driver — recommended attention>
@@ -60,8 +69,9 @@ ${lines.join("\n")}`;
     const resp = await anthropic.messages.create({ model: "claude-sonnet-4-6", max_tokens: 520, messages: [{ role: "user", content: prompt }] });
     logCall({ route: "force_read", model: "claude-sonnet-4-6", usage: resp.usage, durationMs: Date.now() - modelStart, user: normEmail(session.user?.email) }).catch(() => {});
     const text = resp.content[0].type === "text" ? resp.content[0].text.trim() : "";
-    cache = { key, text, expires: Date.now() + TTL };
-    return NextResponse.json({ text });
+    if (cache.size > 20) cache.clear();
+    cache.set(key, { text, expires: Date.now() + TTL });
+    return NextResponse.json({ text, aor });
   } catch {
     return NextResponse.json({ error: "read failed" }, { status: 502 });
   }

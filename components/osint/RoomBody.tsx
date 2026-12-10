@@ -1,7 +1,7 @@
 "use client";
 
 import { SITREP_MAX } from "@/lib/missionProfile";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import CountryRoom, { type CountrySection } from "@/components/ground/CountryRoom";
 import SitrepPanel, { type SitrepSection } from "@/components/osint/SitrepPanel";
 import WarningBoard from "@/components/osint/WarningBoard";
@@ -49,6 +49,14 @@ export interface RoomBodyProps {
 export default function RoomBody({ room, board, forces, active, onOpen, star, mtBusy, edit }: RoomBodyProps) {
   const [countryTab, setCountryTab] = useState<CountrySection | "airfields">("overview");
   const [fieldTab, setFieldTab] = useState<SitrepSection>("sitrep");
+  // "✦ Read this country / airfield" on the board's breadcrumb: the read is
+  // already on the page (the AI SITREP / the Commander's Read) — bring its
+  // tab forward; the board scrolls to it. No second model call.
+  useEffect(() => {
+    const on = () => { setCountryTab("overview"); setFieldTab("sitrep"); };
+    window.addEventListener("osint:level-read", on);
+    return () => window.removeEventListener("osint:level-read", on);
+  }, []);
 
   const siblings = useMemo(() => roomSiblings(board, room), [board, room]);
   const ix = siblings.findIndex((s) => sameRoom(s, room));

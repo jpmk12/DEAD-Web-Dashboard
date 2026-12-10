@@ -8,7 +8,7 @@ import { getWeatherThreats, type NamedPoint } from "@/lib/severeWeather";
 import { getStateAdvisories } from "@/lib/stateAdvisories";
 import { getConflictPoints } from "@/lib/conflictEvents";
 import { getAcledEvents } from "@/lib/acled";
-import { aorFromCoords } from "@/lib/aor";
+import { aorFromCoords, classifyAor, AOR_LABELS, type Aor } from "@/lib/aor";
 import { nearestAirfields } from "@/lib/airfields";
 import { nearestOurAirports, airfieldCapabilities, capTag, type RunwayCap } from "@/lib/ourAirports";
 
@@ -37,14 +37,22 @@ export const dynamic = "force-dynamic";
 // tropical, NEO, conflict), AOR-tagged: where air-mobility demand is emerging,
 // the likely tasking (HADR/aeromed/NEO/security-coop/strategic), and airfield-
 // access implications. Cached 10 min. Same data as the map; no new feeds.
+// `?aor=CENTCOM` scopes the read to one command (the OSINT board's "Read this
+// command") — every line is kept only when its command is that one; an
+// event's command comes from its COUNTRY first, coordinates second.
 const TTL = 10 * 60 * 1000;
-let cache: { text: string; expires: number } | null = null;
+const cache = new Map<string, { text: string; expires: number }>();
 
-export async function GET() {
+export async function GET(req: Request) {
+  const rawAor = new URL(req.url).searchParams.get("aor");
+  const aor: Aor | null = rawAor && rawAor !== "UNKNOWN" && rawAor in AOR_LABELS ? (rawAor as Aor) : null;
+  const ck = aor ?? "ALL";
+  const keep = (a: Aor) => !aor || a === aor;
   const session = await auth();
   if (!session?.accessToken) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!process.env.ANTHROPIC_API_KEY) return NextResponse.json({ text: "", disabled: true });
-  if (cache && cache.expires > Date.now()) return NextResponse.json({ text: cache.text, cached: true });
+  const hit = cache.get(ck);
+  if (hit && hit.expires > Date.now()) return NextResponse.json({ text: hit.text, cached: true, aor });
 
   try {
     const prefs = await getUserPrefs().catch(() => null);
@@ -55,18 +63,20 @@ export async function GET() {
     const [threats, advisories, conflict, acled] = await Promise.all([getWeatherThreats(locations), getStateAdvisories(), getConflictPoints().catch(() => []), getAcledEvents().catch(() => [])]);
 
     const lines: string[] = [];
-    for (const d of threats.disasters.slice(0, 16)) lines.push(`DISASTER ${d.severity} ${d.type} "${d.title}"${d.country ? ` (${d.country})` : ""} [${d.aor}]${d.nearLocations.length ? ` near ${d.nearLocations.join("/")}` : ""} hadr=${d.hadrScore}` + await accessHint(d.lat, d.lon));
-    for (const z of threats.hazards) lines.push(`HUB-WX ${z.severity} ${z.label}: ${z.flags.join(", ")}`);
-    for (const t of threats.tropical) lines.push(`TROPICAL ${t.category} ${t.name} ${t.intensityKt ?? "?"}kt moving ${t.movement}`);
-    for (const a of advisories.filter((x) => x.orderedDeparture || x.authorizedDeparture)) lines.push(`NEO ${a.country} [${a.aor}] ${a.orderedDeparture ? "ordered" : "authorized"} departure`);
+    for (const d of threats.disasters.filter((x) => keep(x.aor as Aor)).slice(0, 16)) lines.push(`DISASTER ${d.severity} ${d.type} "${d.title}"${d.country ? ` (${d.country})` : ""} [${d.aor}]${d.nearLocations.length ? ` near ${d.nearLocations.join("/")}` : ""} hadr=${d.hadrScore}` + await accessHint(d.lat, d.lon));
+    for (const z of threats.hazards.filter((x) => keep(aorFromCoords(x.lat, x.lon)))) lines.push(`HUB-WX ${z.severity} ${z.label}: ${z.flags.join(", ")}`);
+    for (const t of threats.tropical.filter((x) => !aor || (x.lat != null && x.lon != null && aorFromCoords(x.lat, x.lon) === aor))) lines.push(`TROPICAL ${t.category} ${t.name} ${t.intensityKt ?? "?"}kt moving ${t.movement}`);
+    for (const a of advisories.filter((x) => (x.orderedDeparture || x.authorizedDeparture) && keep(x.aor as Aor))) lines.push(`NEO ${a.country} [${a.aor}] ${a.orderedDeparture ? "ordered" : "authorized"} departure`);
     // Kinetic / conflict picture. Prefer ACLED's structured strikes (precise
     // type/actors/fatalities) when configured; otherwise the conflict layer
     // (UCDP precise events, or the keyless ReliefWeb country-level fallback).
-    if (acled.length > 0) {
-      const top = [...acled].sort((a, b) => (b.fatalities - a.fatalities) || b.date.localeCompare(a.date)).slice(0, 10);
+    const acledIn = acled.filter((e) => keep(classifyAor({ name: e.country, lat: e.lat, lon: e.lon })));
+    const conflictIn = conflict.filter((c) => keep(classifyAor({ name: c.country, lat: c.lat, lon: c.lon })));
+    if (acledIn.length > 0) {
+      const top = [...acledIn].sort((a, b) => (b.fatalities - a.fatalities) || b.date.localeCompare(a.date)).slice(0, 10);
       for (const e of top) lines.push(`STRIKE [${aorFromCoords(e.lat, e.lon)}] ${e.subType} ${[e.location, e.country].filter(Boolean).join(", ")}${e.actors ? ` (${e.actors})` : ""}${e.fatalities > 0 ? ` ${e.fatalities} killed` : ""} [ACLED]`);
     } else {
-      for (const c of conflict.slice(0, 10)) {
+      for (const c of conflictIn.slice(0, 10)) {
         lines.push((c.src === "reliefweb"
           ? `CONFLICT/EMERGENCY [${aorFromCoords(c.lat, c.lon)}] "${c.title || c.name}" (${c.name})`
           : `KINETIC [${aorFromCoords(c.lat, c.lon)}] "${c.title || c.name}"${c.title && c.name ? ` (${c.name})` : ""}${c.count > 1 ? ` ${c.count} fatalities` : ""}`) + await accessHint(c.lat, c.lon));
@@ -74,12 +84,14 @@ export async function GET() {
     }
 
     if (lines.length === 0) {
-      const text = "No active demand signals on the board — quiet across the tracked AORs and hub network.";
-      cache = { text, expires: Date.now() + TTL };
-      return NextResponse.json({ text });
+      const text = aor
+        ? `No active demand signals in ${AOR_LABELS[aor]} — absence of signal on the board, not evidence of calm.`
+        : "No active demand signals on the board — quiet across the tracked AORs and hub network.";
+      cache.set(ck, { text, expires: Date.now() + TTL });
+      return NextResponse.json({ text, aor });
     }
 
-    const prompt = `You are an Air Mobility Command (AMC) plans officer preparing an anticipatory MOBILITY-DEMAND read for a senior planner. From this AOR-tagged signal board, identify where air-mobility demand is emerging or likely and the implication for airlift / tanker / aeromedical and AIRFIELD ACCESS (where we may need to open or reopen a field). No preamble. <=150 words. Format EXACTLY:
+    const prompt = `You are an Air Mobility Command (AMC) plans officer preparing an anticipatory MOBILITY-DEMAND read for a senior planner. ${aor ? `This read is SCOPED to ${AOR_LABELS[aor]} only — every signal below is in that command. ` : ""}From this AOR-tagged signal board, identify where air-mobility demand is emerging or likely and the implication for airlift / tanker / aeromedical and AIRFIELD ACCESS (where we may need to open or reopen a field). No preamble. <=150 words. Format EXACTLY:
 
 LEAD: <the single highest-priority emerging mobility demand — where, why, likely tasking>
 <up to 4 lines, each formatted: AOR — location — driver — TASKING(HADR airlift | aeromedical | NEO/evacuation | security cooperation | strategic) — access note (terrain/airfield/weather limiting reach, if any)>
@@ -93,8 +105,8 @@ ${lines.join("\n")}`;
     const resp = await anthropic.messages.create({ model: "claude-sonnet-4-6", max_tokens: 500, messages: [{ role: "user", content: prompt }] });
     logCall({ route: "crisis_read", model: "claude-sonnet-4-6", usage: resp.usage, durationMs: Date.now() - modelStart, user: normEmail(session.user?.email) }).catch(() => {});
     const text = resp.content[0].type === "text" ? resp.content[0].text.trim() : "";
-    cache = { text, expires: Date.now() + TTL };
-    return NextResponse.json({ text });
+    cache.set(ck, { text, expires: Date.now() + TTL });
+    return NextResponse.json({ text, aor });
   } catch {
     return NextResponse.json({ error: "read failed" }, { status: 502 });
   }

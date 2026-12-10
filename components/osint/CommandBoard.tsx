@@ -8,11 +8,11 @@ import ErrorBoundary from "@/components/ErrorBoundary";
 import RoomBody from "@/components/osint/RoomBody";
 import ChokepointBoard from "@/components/markets/ChokepointBoard";
 import CommandAirfields from "@/components/osint/CommandAirfields";
-import { Leds, Dot, Star, Untrack, Band72, LVL_CHIP, TRAJ, type EditOps } from "@/components/osint/boardBits";
+import { Leds, Dot, Star, Untrack, LVL_CHIP, TRAJ, type EditOps } from "@/components/osint/boardBits";
 import { getForceProtectionData } from "@/lib/forceProtectionClient";
 import type { ForceAssessment } from "@/lib/forceProtection";
 import type { CommandsBody } from "@/lib/commandsAssemble";
-import type { CommandRow, CountryRow, CbBoard, FieldRow, Led } from "@/lib/commandBoard";
+import type { CommandRow, CountryRow, CbBoard } from "@/lib/commandBoard";
 import EventsPanel from "@/components/osint/EventsPanel";
 import type { MapEvents, MapPick } from "@/components/osint/CrisisMap";
 import type { EventRow, EventScope } from "@/lib/eventGroups";
@@ -22,7 +22,8 @@ import type { PrimerDoor, PrimerItem } from "@/lib/primer";
 import { toggleMustTrack, SITREP_MAX, type MustTrack } from "@/lib/missionProfile";
 import { AOR_LABELS, type Aor } from "@/lib/aor";
 import { roomSiblings, sameRoom, findField, findCountry, fieldWorst, type RoomRef } from "@/lib/room";
-import { WORLD, parseAtParam, atParam, placeFromRoomParam, placeFromRoom, placeRoom, placeFromDoor, resolvePlace, placeCrumbs, placeLevel, samePlace, upPlace, domainPlace, straitsIn, straitName, straitAor, shortcutStrip, levelBands, type Place } from "@/lib/osintPlace";
+import { WORLD, parseAtParam, atParam, placeFromRoomParam, placeFromRoom, placeRoom, placeFromDoor, resolvePlace, placeCrumbs, placeLevel, samePlace, upPlace, domainPlace, straitsIn, straitName, straitAor, shortcutOrder, levelBands, worldSummary, primerLevelTag, PRIMER_SHOWN, type Place } from "@/lib/osintPlace";
+import { relTime } from "@/lib/relTime";
 import FunctionalCommands from "./FunctionalCommands";
 import { FC_LABELS, type FcDoor, type FunctionalCommand } from "@/lib/functionalCommands";
 import { noteOpen } from "@/lib/noteOpenClient";
@@ -76,7 +77,6 @@ const short = (aor: Aor) => AOR_LABELS[aor].replace(/^US/, "");
 const lc = (s: string) => s.trim().toLowerCase();
 const AF_KEY = "commands.allAirfieldsOpen";
 /** How many of your airfields the shortcut strip shows before "+N ▾". */
-const STRIP_CAP = 8;
 
 /** The URL half of the place: `?at=` (removed at the world); the old `?room=` is dropped once read. */
 function writePlaceParam(p: Place) {
@@ -116,13 +116,10 @@ export default function CommandBoard({ active }: { active: boolean }) {
   // Below xl the map is a strip on TOP of the panel; it can be folded away (per browser).
   const [mapFolded, setMapFolded] = useState(false);
   const [allAfOpen, setAllAfOpen] = useState(false);
-  const [stripMore, setStripMore] = useState(false);
   const panelTop = useRef<HTMLElement | null>(null);
   const [mtPanel, setMtPanel] = useState(false);
   const [primerOpen, setPrimerOpen] = useState(true);
-  const [mineOpen, setMineOpen] = useState(true);
-  const [aiText, setAiText] = useState<string | null>(null);
-  const [aiBusy, setAiBusy] = useState(false);
+  const [primerAll, setPrimerAll] = useState(false);
   const [forces, setForces] = useState<ForceAssessment[]>([]);
   const [mtBusy, setMtBusy] = useState(false);
   const [trkBusy, setTrkBusy] = useState(false);
@@ -134,13 +131,11 @@ export default function CommandBoard({ active }: { active: boolean }) {
   useEffect(() => {
     try {
       setPrimerOpen(localStorage.getItem("commands.primerOpen") !== "0");
-      setMineOpen(localStorage.getItem("commands.mineOpen") !== "0");
       setAllAfOpen(localStorage.getItem(AF_KEY) === "1");
       setMapFolded(localStorage.getItem("commands.mapFolded") === "1");
     } catch { /* ignore */ }
   }, []);
   useEffect(() => { try { localStorage.setItem("commands.primerOpen", primerOpen ? "1" : "0"); } catch { /* ignore */ } }, [primerOpen]);
-  useEffect(() => { try { localStorage.setItem("commands.mineOpen", mineOpen ? "1" : "0"); } catch { /* ignore */ } }, [mineOpen]);
   useEffect(() => { try { localStorage.setItem(AF_KEY, allAfOpen ? "1" : "0"); } catch { /* ignore */ } }, [allAfOpen]);
   const toggleMapFold = () => {
     setMapFolded((v) => {
@@ -363,15 +358,6 @@ export default function CommandBoard({ active }: { active: boolean }) {
   const untrackCountry = (country: string) => track(untrackCountryBody(country), `${country} untracked`);
   const editOps: EditOps | null = data?.canEdit ? { busy: trkBusy, setRole, untrackField, untrackCountry } : null;
 
-  const runRead = () => {
-    setAiBusy(true); setAiText(null);
-    fetch("/api/commands/read", { method: "POST" })
-      .then(async (r) => ({ ok: r.ok, status: r.status, d: (await r.json().catch(() => null)) as { text?: string; disabled?: boolean; error?: string } | null }))
-      .then(({ ok, status, d }) => setAiText(d?.disabled ? "AI is off (no API key or the chat feature is disabled)." : ok && d?.text ? d.text : `Read failed (HTTP ${status}${d?.error ? ` — ${d.error}` : ""}).`))
-      .catch(() => setAiText("Read failed — the board may be assembling."))
-      .finally(() => setAiBusy(false));
-  };
-
   // ── Derived ──
   const rows = data?.board.rows ?? [];
   const shownRows = rows.filter((r) => !r.quiet);
@@ -384,7 +370,7 @@ export default function CommandBoard({ active }: { active: boolean }) {
     const lat = p?.lat ?? o?.lat; const lon = p?.lon ?? o?.lon;
     return lat != null && lon != null && !(lat === 0 && lon === 0) ? [{ icao: f.icao, label: f.label, lat, lon, worst: fieldWorst(f), role: f.role, star: f.star }] : [];
   }), [data]);
-  const strip = useMemo(() => shortcutStrip(data?.board.myFields ?? [], STRIP_CAP), [data]);
+  const chips = useMemo(() => shortcutOrder(data?.board.myFields ?? []), [data]);
   // The open airfield's position — the map's extent at the airfield level.
   // Posture or the declared own-force coordinates; none known → the map
   // falls back to the country, never a guessed point.
@@ -411,21 +397,50 @@ export default function CommandBoard({ active }: { active: boolean }) {
     if (c) { openRoom({ kind: "country", id: c.country }); return true; }
     return false;
   };
-  // The mobility-DEMAND read (one model call, on tap — where airlift / HADR /
-  // NEO demand is emerging). It moved off the map's toolbar to the board.
-  // …and the MOBILITY read (where to focus to protect your jets and crews —
-  // it was the posture rail's button beside the map; phase 4 moved it here).
-  // One strip, whichever read was asked last; each is one model call, on tap.
-  const [readStrip, setReadStrip] = useState<{ kind: "demand" | "mobility"; text: string } | null>(null);
-  const [readBusy, setReadBusy] = useState<"demand" | "mobility" | null>(null);
-  const runBoardRead = (kind: "demand" | "mobility") => {
-    setReadBusy(kind); setReadStrip({ kind, text: "Reading the board…" });
-    fetch(kind === "demand" ? "/api/crisis-read" : "/api/force-read")
-      .then(async (r) => ({ ok: r.ok, status: r.status, d: (await r.json().catch(() => null)) as { text?: string; disabled?: boolean } | null }))
-      .then(({ ok, status, d }) => setReadStrip({ kind, text: d?.disabled ? "AI features are off (no API key configured)." : ok && d?.text ? d.text : `Read failed (HTTP ${status}).` }))
-      .catch(() => setReadStrip({ kind, text: "Read failed — a data feed may be unavailable." }))
-      .finally(() => setReadBusy(null));
+  // ── One "✦ Read this ‹level›" (gap step 3) ──
+  // world → the world read over the board + primer; command → the demand and
+  // mobility reads SCOPED to that command (two calls, on tap); country /
+  // airfield → the read is already on the page (the AI SITREP / the
+  // Commander's Read) — the button brings it into view, no second call.
+  type LevelRead = { title: string; parts: { title: string; text: string; tone: "emerald" | "violet" }[]; busy: boolean };
+  const [levelRead, setLevelRead] = useState<LevelRead | null>(null);
+  const readKey = useRef(0);
+  const getText = async (url: string, init?: RequestInit): Promise<string> => {
+    try {
+      const r = await fetch(url, init);
+      const d = (await r.json().catch(() => null)) as { text?: string; disabled?: boolean; error?: string } | null;
+      if (d?.disabled) return "AI is off (no API key, or the chat feature is disabled).";
+      if (r.ok && d?.text) return d.text;
+      return `Read failed (HTTP ${r.status}${d?.error ? ` — ${d.error}` : ""}).`;
+    } catch { return "Read failed — a feed may be unavailable or the board is assembling."; }
   };
+  const runLevelRead = () => {
+    const my = ++readKey.current;
+    if (level === "world") {
+      setLevelRead({ title: "Read · the world", parts: [{ title: "World", text: "Reading the board…", tone: "emerald" }], busy: true });
+      getText("/api/commands/read", { method: "POST" }).then((t) => { if (my === readKey.current) setLevelRead({ title: "Read · the world", parts: [{ title: "World", text: t, tone: "emerald" }], busy: false }); });
+      return;
+    }
+    if (level === "command" && place.aor) {
+      const a = place.aor; const title = `Read · ${AOR_LABELS[a]}`;
+      setLevelRead({ title, parts: [{ title: "Demand", text: "Reading…", tone: "emerald" }, { title: "Mobility", text: "Reading…", tone: "violet" }], busy: true });
+      Promise.all([getText(`/api/crisis-read?aor=${encodeURIComponent(a)}`), getText(`/api/force-read?aor=${encodeURIComponent(a)}`)])
+        .then(([dem, mob]) => { if (my === readKey.current) setLevelRead({ title, parts: [{ title: "Demand", text: dem, tone: "emerald" }, { title: "Mobility", text: mob, tone: "violet" }], busy: false }); });
+      return;
+    }
+    if (level === "country" || level === "airfield") {
+      window.dispatchEvent(new Event("osint:level-read"));
+      setTimeout(() => {
+        const el = document.querySelector<HTMLElement>(`[data-level-read="${level}"]`);
+        if (el) { el.scrollIntoView({ behavior: "smooth", block: "center" }); el.classList.add("ring-2", "ring-sky-400/70"); setTimeout(() => el.classList.remove("ring-2", "ring-sky-400/70"), 1600); }
+        else toast.ok("The read is assembling", level === "airfield" ? "The Commander's Read appears at the top of the SITREP once the field has loaded." : "The AI SITREP appears on the Overview once the dossier has loaded.");
+      }, 80);
+    }
+  };
+  const readLabel = level === "world" ? "world" : level === "command" ? "command" : level === "country" ? "country" : level === "airfield" ? "airfield" : null;
+  // A read belongs to the level it was asked at.
+  const placeAt = atParam(place);
+  useEffect(() => { readKey.current++; setLevelRead(null); }, [placeAt]);
 
   // ── Events (phase 4): the map reports them, the panel lists them by place ──
   const [mapEvents, setMapEvents] = useState<MapEvents | null>(null);
@@ -524,6 +539,7 @@ export default function CommandBoard({ active }: { active: boolean }) {
     <div key={it.key} className="grid grid-cols-[26px_1fr] gap-3 items-start px-3.5 py-2 border-t border-slate-800/70 first:border-t-0">
       <span className={`w-[22px] h-[22px] rounded-md border flex items-center justify-center text-[11px] font-extrabold font-mono ${TONE_RING[it.tone]}`}>{i + 1}</span>
       <div className="min-w-0 text-[12.5px] text-slate-300 leading-snug">
+        <span className="mr-1.5 align-[1px] text-[8px] font-bold uppercase tracking-widest border border-slate-700 text-slate-400 rounded px-1 py-px" data-primer-tag>{primerLevelTag(it.door)}</span>
         <b className="text-slate-100">{it.subject}</b> {it.text}
         <span className="flex items-center gap-2 flex-wrap mt-1">
           <button onClick={() => go(it.door)} className="text-[9.5px] font-bold uppercase tracking-wider px-2 py-0.5 rounded border border-sky-500/40 text-sky-300 hover:bg-sky-500/10 max-w-full truncate" title="Open exactly this level">{it.doorLabel}</button>
@@ -569,8 +585,22 @@ export default function CommandBoard({ active }: { active: boolean }) {
   ) : null;
 
   // ── World: where to look first → your airfields → commands → domains → all airfields ──
+  const summary = data && !partial ? worldSummary(rows, data.primer.items[0] ?? null) : null;
   const worldPage = (
     <>
+      <section aria-label="The world" data-world-header className="rounded-xl border border-slate-800 bg-slate-900/40 px-3.5 py-2.5">
+        <p className="text-[9px] font-bold uppercase tracking-[0.18em] text-slate-500">◉ The world · {rows.length} combatant commands</p>
+        <p className="mt-1 text-[13px] leading-snug text-slate-200" data-world-sentence>
+          {!data ? "Assembling the picture…" : partial ? "Assembling the posture, boards and demand — your airfields and their SITREPs are ready." : summary!.sentence}
+        </p>
+        {data && !partial && (
+          <p className="mt-1 text-[11px] text-slate-400" data-world-delta>
+            <span className="text-slate-500">since your last look{data.sinceMs ? ` (${relTime(data.sinceMs)})` : ""}: </span>
+            {summary!.delta ?? "nothing moved"}
+          </p>
+        )}
+      </section>
+
       <section className="border border-emerald-500/30 rounded-xl bg-slate-900/40 overflow-hidden">
         <div className="px-3.5 py-2 border-b border-slate-800 flex items-center gap-2 flex-wrap">
           <span className="text-xs font-bold uppercase tracking-widest text-emerald-300">⌖ Where to look first</span>
@@ -579,7 +609,7 @@ export default function CommandBoard({ active }: { active: boolean }) {
           <button onClick={() => setPrimerOpen((v) => !v)} className="text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-slate-700 text-slate-400 hover:text-slate-200">{primerOpen ? "fold ▴" : "unfold ▾"}</button>
         </div>
         {!data && !error && <p className="px-3.5 py-3 text-[11px] text-slate-500">Assembling…</p>}
-        {partial && <p className="px-3.5 py-3 text-[11px] text-slate-500">Ranking needs the posture, boards and demand — still assembling. Your airfields and their SITREPs are ready below.</p>}
+        {partial && <p className="px-3.5 py-3 text-[11px] text-slate-500">Ranking needs the posture, boards and demand — still assembling. Your airfields (the row above) and their SITREPs are ready.</p>}
         {data && !partial && !primerOpen && (
           <p className="px-3.5 py-2 text-[11px] text-slate-400 truncate">
             {data.primer.items.length ? `${data.primer.items.length} to look at — ${data.primer.items[0].subject} ${data.primer.items[0].text}` : data.primer.footer}
@@ -588,66 +618,17 @@ export default function CommandBoard({ active }: { active: boolean }) {
         {data && !partial && primerOpen && (
           <>
             {data.primer.items.length === 0 && <p className="px-3.5 py-3 text-[11.5px] text-slate-400">Nothing to drill into first. {data.primer.footer}</p>}
-            {data.primer.items.map(primerRow)}
-            {aiText !== null && (
-              <div className="px-3.5 py-2.5 border-t border-emerald-500/20 bg-emerald-500/[0.04]">
-                <p className="text-[9px] font-bold uppercase tracking-wider text-emerald-400 mb-1">✦ AI read · one call, cached 15 min</p>
-                <pre className="text-[12px] text-slate-300 whitespace-pre-wrap font-sans leading-relaxed">{aiText}</pre>
-              </div>
+            {(primerAll ? data.primer.items : data.primer.items.slice(0, PRIMER_SHOWN)).map(primerRow)}
+            {data.primer.items.length > PRIMER_SHOWN && (
+              <button onClick={() => setPrimerAll((v) => !v)} aria-expanded={primerAll} data-primer-more className="w-full text-left px-3.5 py-1.5 border-t border-slate-800 text-[11px] text-slate-400 hover:bg-slate-800/40">
+                {primerAll ? "show fewer ▴" : <><b className="text-slate-300">{data.primer.items.length - PRIMER_SHOWN} more</b> ▾ <span className="text-slate-500">{data.primer.items.slice(PRIMER_SHOWN).map((x) => x.subject).join(" · ")}</span></>}
+              </button>
             )}
             <p className="px-3.5 py-1.5 border-t border-slate-800 text-[10px] text-slate-500">{data.primer.footer}</p>
           </>
         )}
       </section>
 
-
-      {/* ── Your airfields: the shortcut strip (own force + ★), worst first, scales with "+N ▾" ── */}
-      {data && (data.board.myFields.length > 0 || canEdit) && (
-        <section aria-label="Your airfields" className="border border-slate-800 rounded-xl bg-slate-900/40 overflow-hidden">
-          <div className="px-3.5 py-2 border-b border-slate-800 flex items-center gap-2 flex-wrap">
-            <span className="text-xs font-bold uppercase tracking-widest text-slate-300">✈ Your airfields</span>
-            <span className="text-[10px] text-slate-500">hubs · spokes · ★ fields — worst first · a SITREP one click away</span>
-            <span className="flex-1" />
-            {canEdit && (
-              <button onClick={() => openTrackPicker({ kind: "airfield" })} title="Track an airfield (search by ICAO, name or country); then set hub / spoke on its page" className="text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10">＋ Track…</button>
-            )}
-            <button onClick={() => setMineOpen((v) => !v)} className="text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-slate-700 text-slate-400 hover:text-slate-200">{mineOpen ? "fold ▴" : "unfold ▾"}</button>
-          </div>
-          {data.board.myFields.length === 0 && (
-            <p className="px-3.5 py-3 text-[11px] text-slate-500">No own-force airfield declared. <button type="button" onClick={() => openTrackPicker({ kind: "airfield" })} className="text-emerald-400 hover:underline">＋ Track…</button> a field, then mark it <b>hub</b> or <b>spoke</b> on its page — or declare them in Preferences → Mission Profile.</p>
-          )}
-          {!mineOpen && data.board.myFields.length > 0 && (
-            <p className="px-3.5 py-2 text-[11px] text-slate-400 flex flex-wrap gap-x-3 gap-y-1">
-              {strip.shown.concat(strip.more.flatMap((g) => g.fields)).map((f) => <button key={f.icao} onClick={() => openRoom({ kind: "field", id: f.icao })} className="flex items-center gap-1.5 hover:text-sky-200"><span className="font-mono font-bold text-slate-200">{f.icao}</span>{f.sitrep ? <Leds status={f.sitrep.status} /> : <Dot sev={f.posture?.composite ?? null} />}</button>)}
-            </p>
-          )}
-          {mineOpen && data.board.myFields.length > 0 && (
-            <>
-              {/* Sideways on a phone, wrapping on a wide screen. */}
-              <div className="px-3.5 py-2.5 flex gap-2 overflow-x-auto sm:flex-wrap sm:overflow-visible">
-                {strip.shown.map((f) => <FieldCard key={f.icao} f={f} partial={partial} onOpen={() => openRoom({ kind: "field", id: f.icao })} star={() => star("icao", f.icao)} mtBusy={mtBusy} />)}
-              </div>
-              {strip.moreCount > 0 && (
-                <div className="border-t border-slate-800">
-                  <button onClick={() => setStripMore((v) => !v)} aria-expanded={stripMore} className="w-full text-left px-3.5 py-1.5 text-[11px] text-slate-400 hover:bg-slate-800/40 flex items-center gap-2">
-                    <b className="text-slate-300">+{strip.moreCount} more</b>
-                    <span className="text-slate-500 truncate">{strip.more.map((g) => `${g.aor === "UNKNOWN" ? "—" : short(g.aor)} ${g.fields.length}`).join(" · ")}</span>
-                    <span className="ml-auto text-[9.5px] font-bold uppercase tracking-wider">{stripMore ? "▴" : "▾"}</span>
-                  </button>
-                  {stripMore && strip.more.map((g) => (
-                    <div key={g.aor} className="px-3.5 pb-2">
-                      <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-slate-500 mb-1">{g.aor === "UNKNOWN" ? "No command" : AOR_LABELS[g.aor]} · {g.fields.length}</p>
-                      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px]">
-                        {g.fields.map((f) => <button key={f.icao} onClick={() => openRoom({ kind: "field", id: f.icao })} className="flex items-center gap-1.5 text-slate-300 hover:text-sky-200"><span className="font-mono font-bold">{f.icao}</span>{f.role && <span className="text-[8px] uppercase tracking-widest text-slate-500">{f.role}</span>}{f.sitrep ? <Leds status={f.sitrep.status} /> : <Dot sev={f.posture?.composite ?? null} />}</button>)}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </>
-          )}
-        </section>
-      )}
 
       {/* ── Combatant commands: one row each; a row is the door to the command's page ── */}
       <section aria-label="Combatant commands" className="border border-slate-800 rounded-xl bg-slate-900/40 overflow-hidden">
@@ -826,26 +807,53 @@ export default function CommandBoard({ active }: { active: boolean }) {
         {level !== "world" && <span className="hidden sm:inline text-[9.5px] text-slate-600">Esc ↑ a level</span>}
         <span className="flex-1" />
         {data && <span className="text-[9.5px] font-mono text-slate-500">as of {data.generatedAt.slice(11, 16)}Z</span>}
-        {(level === "world" || level === "command") && (
-          <button onClick={() => runBoardRead("demand")} disabled={!!readBusy} title="Mobility-DEMAND read — one model call, on tap: where airlift / HADR / NEO demand is emerging" className="text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-50">{readBusy === "demand" ? "Reading…" : "✦ Demand read"}</button>
-        )}
-        {(level === "world" || level === "command" || level === "country") && (
-          <button onClick={() => runBoardRead("mobility")} disabled={!!readBusy} title="Mobility read — one model call, on tap: where to focus to protect your jets and crews across the watched bases and countries" className="text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-violet-500/40 text-violet-200 hover:bg-violet-500/10 disabled:opacity-50">{readBusy === "mobility" ? "Reading…" : "✦ Mobility read"}</button>
+        {readLabel && (
+          <button onClick={runLevelRead} disabled={!!levelRead?.busy} data-level-read-btn
+            title={level === "world" ? "One model call, on tap, over the deterministic board + primer" : level === "command" ? "The demand and mobility reads scoped to this command — two model calls, on tap" : level === "country" ? "Bring the country's AI SITREP into view (it is already on the page)" : "Bring the field's Commander's Read into view (it is already on the page)"}
+            className="text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-50">{levelRead?.busy ? "Reading…" : `✦ Read this ${readLabel}`}</button>
         )}
         <button onClick={refreshAll} title="Refresh the board and the map's feeds" aria-label="Refresh the board" className="text-[11px] text-slate-500 hover:text-slate-300 border border-slate-700 hover:border-slate-500 rounded-md px-2 py-0.5">↻</button>
         {airfieldLevel && (
           <button onClick={() => setMapWide((v) => !v)} title={mapWide ? "Make the SITREP wide again" : "Make the map wide (the SITREP narrows)"} className="hidden xl:inline-block text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-slate-700 text-slate-400 hover:text-slate-200">⇄ {mapWide ? "wide SITREP" : "wide map"}</button>
         )}
-        {level === "world" && (
-          <button onClick={() => { setPrimerOpen(true); runRead(); }} disabled={aiBusy} className="text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-50" title="One model call, on tap, over the deterministic board + primer">{aiBusy ? "Reading…" : "✦ Read this world"}</button>
-        )}
       </nav>
 
-      {readStrip && (
-        <div className={`${readStrip.kind === "demand" ? "bg-emerald-500/[0.06] border-emerald-500/30" : "bg-violet-500/[0.06] border-violet-500/30"} border rounded-md px-3 py-2 text-[12px] text-slate-200 leading-relaxed flex items-start gap-2`} data-board-read={readStrip.kind}>
-          <span className={`${readStrip.kind === "demand" ? "text-emerald-400" : "text-violet-300"} text-[10px] font-bold uppercase tracking-widest flex-shrink-0 mt-0.5`}>{readStrip.kind === "demand" ? <>Mobility<br />demand</> : <>Mobility<br />read</>}</span>
-          <p className="flex-1 min-w-0 whitespace-pre-line">{readStrip.text}</p>
-          <button onClick={() => setReadStrip(null)} aria-label="Dismiss the read" className="text-slate-500 hover:text-slate-300 flex-shrink-0">✕</button>
+      {/* ── Your airfields: one chip row on EVERY level (own force + ★), worst first ── */}
+      {data && (chips.length > 0 || canEdit) && (
+        <div aria-label="Your airfields" data-field-chips className="flex items-center gap-1.5 overflow-x-auto rounded-lg border border-slate-800 bg-slate-900/40 px-2.5 py-1.5">
+          <span className="text-[9px] font-bold uppercase tracking-[0.16em] text-slate-500 whitespace-nowrap pr-1">✈ Yours</span>
+          {chips.length === 0 && <span className="text-[10.5px] text-slate-500 whitespace-nowrap">no own-force field declared —</span>}
+          {chips.map((f) => {
+            const cur = place.leaf?.kind === "field" && place.leaf.id === f.icao;
+            return (
+              <button key={f.icao} onClick={() => openRoom({ kind: "field", id: f.icao })} aria-current={cur ? "location" : undefined}
+                title={`${f.label} — ${f.sitrep ? f.sitrep.driver : f.posture ? f.posture.topDriver : "posture UNKNOWN"}${f.role ? ` · ${f.role}` : ""}${f.star ? " · ★" : ""}`}
+                className={`shrink-0 inline-flex items-center gap-1.5 rounded-md border px-1.5 py-0.5 text-[10.5px] ${cur ? "border-sky-400 bg-sky-500/15 text-sky-100" : "border-slate-700 bg-slate-950/50 text-slate-300 hover:border-sky-400/60 hover:text-sky-200"}`}>
+                {f.star && <span className="text-amber-300 text-[9px]">★</span>}
+                <span className="font-mono font-bold">{f.icao}</span>
+                {f.role && <span className={`text-[7.5px] font-bold uppercase tracking-widest ${f.role === "hub" ? "text-sky-300" : "text-slate-500"}`}>{f.role}</span>}
+                {f.sitrep ? <Leds status={f.sitrep.status} /> : <Dot sev={f.posture?.composite ?? null} />}
+              </button>
+            );
+          })}
+          {canEdit && <button onClick={() => openTrackPicker({ kind: "airfield" })} title="Track an airfield; set hub / spoke on its page" className="shrink-0 text-[9.5px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10">＋ Track…</button>}
+        </div>
+      )}
+
+      {levelRead && (
+        <div className="rounded-md border border-slate-700 bg-slate-900/60 px-3 py-2 space-y-2" data-level-read-out>
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-300">✦ {levelRead.title}</span>
+            <span className="text-[9.5px] text-slate-500">on tap · cached on the server</span>
+            <span className="flex-1" />
+            <button onClick={() => { readKey.current++; setLevelRead(null); }} aria-label="Dismiss the read" className="text-slate-500 hover:text-slate-300">✕</button>
+          </div>
+          {levelRead.parts.map((p) => (
+            <div key={p.title} className={`border-l-2 pl-2.5 ${p.tone === "emerald" ? "border-emerald-500/50" : "border-violet-500/50"}`}>
+              {levelRead.parts.length > 1 && <p className={`text-[9px] font-bold uppercase tracking-widest ${p.tone === "emerald" ? "text-emerald-400" : "text-violet-300"}`}>{p.title}</p>}
+              <p className="text-[12px] text-slate-200 leading-relaxed whitespace-pre-line">{p.text}</p>
+            </div>
+          ))}
         </div>
       )}
 
@@ -981,26 +989,6 @@ function CommandHeader({ aor, row: r, partial, star, mtBusy }: {
         </div>
       )}
     </section>
-  );
-}
-
-// ── Your airfields: one card in the shortcut strip ──
-
-function FieldCard({ f, partial, onOpen, star, mtBusy }: { f: FieldRow; partial: boolean; onOpen: () => void; star: () => void; mtBusy: boolean }) {
-  const worst = f.sitrep ? (["r", "a", "u", "g"] as Led[]).find((l) => Object.values(f.sitrep!.status).includes(l)) ?? "u" : null;
-  return (
-    <button id={`cb-mine-${f.icao}`} onClick={onOpen} title="Open the airfield — its SITREP" className={`text-left shrink-0 w-[210px] sm:w-auto sm:min-w-[190px] sm:flex-1 sm:max-w-[300px] rounded-xl border px-3 pt-2 pb-1.5 hover:bg-slate-800/40 ${worst === "r" ? "border-red-500/50" : worst === "a" ? "border-amber-500/40" : "border-slate-800"}`}>
-      <span className="flex items-center gap-1.5">
-        <Star on={f.star} label={f.icao} onClick={star} disabled={mtBusy} />
-        <span className="text-[13px] font-extrabold font-mono text-slate-100">{f.icao}</span>
-        {f.role && <span className={`text-[8px] font-bold uppercase tracking-widest border rounded px-1 py-px ${f.role === "hub" ? "border-sky-500/50 text-sky-300" : "border-slate-700 text-slate-400"}`}>{f.role}</span>}
-        <span className="ml-auto">{f.sitrep ? <Leds status={f.sitrep.status} size="w-2 h-2" /> : <Dot sev={f.posture?.composite ?? null} />}</span>
-        {f.sitrep && f.sitrep.worse.length > 0 && <span className="text-[9px] font-bold text-amber-400" title={`worse than yesterday: ${f.sitrep.worse.join(", ")}`}>▲</span>}
-      </span>
-      <span className={`block text-[10.5px] mt-1 truncate ${worst === "r" ? "text-red-300" : worst === "a" ? "text-amber-300" : "text-slate-400"}`}>{f.sitrep ? f.sitrep.driver : f.posture ? f.posture.topDriver : partial ? "posture assembling…" : "not watched — posture UNKNOWN"}</span>
-      {f.sitrep?.band72 && <Band72 band={f.sitrep.band72} className="mt-1" />}
-      <span className="block text-[9px] font-mono text-slate-600 mt-0.5 truncate">{f.aor !== "UNKNOWN" ? short(f.aor) : "—"} · {f.country || "—"} · {f.hasSitrep ? "SITREP →" : "★ to get a SITREP"}</span>
-    </button>
   );
 }
 
