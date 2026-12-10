@@ -111,7 +111,7 @@ function MustTrackEditor({ profile, canEdit, patch }: { profile: MissionProfile;
     <div className="border border-slate-800 rounded-lg p-3 space-y-2.5 bg-slate-950/40">
       <div>
         <label className="block text-xs font-bold uppercase tracking-widest text-slate-400">★ Must-tracks</label>
-        <p className="text-[10px] text-slate-600 mt-0.5">What matters most. A ★ orders and pins on the OSINT command board (★ rows first, never folded; the primer breaks ties toward ★; ★ airfields take the {SITREP_MAX} full-SITREP slots, hubs first; ★ commands always have a map chip). It never adds tracking by itself.</p>
+        <p className="text-[10px] text-slate-600 mt-0.5">What matters most. A ★ orders and pins on the OSINT command board (★ rows first, never folded; the primer breaks ties toward ★; ★ airfields take the {SITREP_MAX} full-SITREP slots, hubs first). It never adds tracking by itself.</p>
       </div>
       <div className="flex flex-wrap items-center gap-1.5"><span className="text-[10.5px] text-slate-400 w-24">Commands</span>{AORS.map((a) => chip(mt.aors.includes(a), a, () => set("aor", a)))}</div>
       <div className="flex flex-wrap items-center gap-1.5">

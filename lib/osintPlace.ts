@@ -307,3 +307,56 @@ export function shortcutStrip(fields: FieldRow[], cap = 8): ShortcutStrip {
   return { shown, more: [...groups.entries()].map(([aor, fs]) => ({ aor, fields: fs })), moreCount: rest.length };
 }
 
+
+// ── The levels above, one line each (phase 5, the phone) ──
+// On a phone the breadcrumb truncates and the panel shows one level, so each
+// level ABOVE the current one is a folded line that says what it is doing and
+// is a door back to it. The words come from the board's own rows; this adds
+// no judgement. A level the board does not hold says so, never "quiet".
+
+export type BandTone = "r" | "a" | "u" | "g" | null;
+
+export interface LevelBand {
+  level: PlaceLevel;
+  label: string;
+  text: string;
+  tone: BandTone;
+  place: Place;
+}
+
+const SEV_TONE: Record<string, BandTone> = { red: "r", amber: "a", unknown: "u", green: "g" };
+
+export function levelBands(
+  crumbs: Crumb[],
+  board: CommandBoard | null,
+  primer: { items: { subject: string; text: string }[] } | null = null,
+): LevelBand[] {
+  const out: LevelBand[] = [];
+  for (const c of crumbs.slice(0, -1)) {
+    if (c.level === "world") {
+      const n = primer?.items.length ?? null;
+      out.push({
+        level: "world", label: c.label, place: c.place, tone: null,
+        text: n === null ? "assembling the board" : n === 0 ? "nothing to drill into first"
+          : `${n} to look at — ${primer!.items[0].subject} ${primer!.items[0].text}`,
+      });
+    } else if (c.level === "command") {
+      const row = board?.rows.find((r) => r.aor === c.place.aor) ?? null;
+      out.push({
+        level: "command", label: c.label, place: c.place,
+        tone: row?.posture.worst ? SEV_TONE[row.posture.worst] ?? null : null,
+        text: row ? row.why : board ? "not on the board" : "assembling",
+      });
+    } else if (c.level === "country") {
+      const cr = board && c.place.country ? findCountry(board, c.place.country) : null;
+      out.push({
+        level: "country", label: c.label, place: c.place,
+        tone: cr?.worst ? SEV_TONE[cr.worst] ?? null : cr ? "u" : null,
+        text: !cr ? (board ? "not on the board" : "assembling")
+          : cr.unwatched ? "not in the posture watch — UNKNOWN, not clear"
+          : [cr.worst ? cr.worst.toUpperCase() : "UNKNOWN", cr.chronicity, cr.topDriver].filter(Boolean).join(" · "),
+      });
+    }
+  }
+  return out;
+}

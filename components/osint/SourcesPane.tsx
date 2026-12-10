@@ -146,7 +146,7 @@ function FeedsEditor({ health, onChanged }: { health: Map<string, FeedSummary>; 
           )}
         </div>
       )}
-      <p className="text-[9px] text-slate-600">Edits here save to the shared feed set — same as Preferences → Sources &amp; feeds, which also has a per-feed Test.</p>
+      <p className="text-[9px] text-slate-600">Edits here save to the shared feed set every tab reads. A feed that fails to fetch is marked on its row.</p>
     </div>
   );
 }

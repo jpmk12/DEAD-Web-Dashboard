@@ -7175,6 +7175,47 @@ the level panel, grouped the way the board reads — by place.
   phase 5 (phone: the map on top; Back on the board → Feeds; stale text).
   No new npm dep (esbuild `0`).
 
+### OSINT reorganization — phase 5: the phone, Back on the board → Feeds, stale text (2026-12-10, "keep going")
+The last phase of option A. Nothing new is computed; the board reads on a phone
+and the leftovers of the old layout are gone.
+- **Phone / tablet (below `xl`)**: the board is a flex column with the MAP
+  COLUMN FIRST (`order-1`, the panel `order-2`; `xl:order-none` restores the
+  side-by-side grid). The map is a **300-px strip** on a phone,
+  `sm:h-[46vh]` on a tablet, unchanged at `xl` (`CrisisMap column` height
+  classes). **"hide map ▴ / show map ▾"** (`data-map-fold`, `xl:hidden`) folds
+  it, remembered per browser in `localStorage commands.mapFolded`; unfolding
+  dispatches a window `resize` so Leaflet re-measures the once-hidden box.
+- **The levels above, one line each** (`levelBands(crumbs, board, primer)` in
+  `lib/osintPlace.ts`, PURE, tested): at the top of the level panel, `xl:hidden`
+  (`data-level-bands`), one button per level ABOVE the current one — World
+  ("N to look at — <first primer item>" / "nothing to drill into first"),
+  the command (its row's `why`, border = its worst posture), the country
+  (worst · chronicity · driver; "not in the posture watch — UNKNOWN, not
+  clear" for an unwatched one). Each is a door back to that level. No board
+  yet → "assembling"; a level the board does not hold → "not on the board" —
+  never quiet. Desktop keeps the breadcrumb only.
+- **Back on the board → OSINT › Feeds** (`ReactivationCard`, lazy, under the
+  Themes card): it is memory — saved items and docs that just became live —
+  not the current picture, so it no longer sits under the primer.
+- **Stale text removed**: the OSINT header subtitle is per pane ("world ›
+  command › country › airfield or area · the map follows" / "N feeds · N
+  items" / "captures · live feeds · watchlist" — it said "live aircraft &
+  maritime", panes retired months ago); the Feeds empty states pointed at
+  "Preferences → OSINT Feeds" and its Test button / 💡 Suggested feeds, all
+  deleted in the 2026-10-07 settings move — they now open the Sources pane;
+  the Sources feed editor no longer claims a per-feed Test in Preferences;
+  "★ commands always have a map chip" (the chips left in phase 3) is gone
+  from the Must-tracks note and the Mission Profile editor.
+- Keyboard (Esc up a level, ← → siblings) shipped in phase 2.
+- Verified in headless Chromium against the build: 21 phase-5 checks (the
+  map strip above the panel at 390 px, no horizontal overflow at the world
+  and airfield levels, three bands at an airfield, a band opening its level,
+  the fold and its memory, the desktop column unchanged, Back on the board
+  on Feeds and not on Commands, the subtitles, no stale Preferences text, no
+  page errors); the phase 2 / 3 / 4 checks, map-check, lazy-check and the
+  sweep clean (known artefacts only); 2,111 unit tests. No new npm dep
+  (esbuild `0`).
+
 ### OSINT page loads in tiers; the SITREP first (2026-11-24, "the entire page is useless until the whole thing loads … at least enhance how quickly the SITREP section loads")
 The command board was all-or-nothing: `/api/commands` waited 8 s for the
 shared gather (posture for every base, every I&W board, demand, events,

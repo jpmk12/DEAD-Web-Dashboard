@@ -5,7 +5,6 @@ import { openTrackPicker, postTrack, roleBody, untrackAirfieldBody, untrackCount
 import { lazyClient } from "@/lib/lazyClient";
 import { takeDoor } from "@/lib/doorBuffer";
 import ErrorBoundary from "@/components/ErrorBoundary";
-import ReactivationCard from "@/components/osint/ReactivationCard";
 import RoomBody from "@/components/osint/RoomBody";
 import ChokepointBoard from "@/components/markets/ChokepointBoard";
 import CommandAirfields from "@/components/osint/CommandAirfields";
@@ -23,7 +22,7 @@ import type { PrimerDoor, PrimerItem } from "@/lib/primer";
 import { toggleMustTrack, SITREP_MAX, type MustTrack } from "@/lib/missionProfile";
 import { AOR_LABELS, type Aor } from "@/lib/aor";
 import { roomSiblings, sameRoom, findField, findCountry, type RoomRef } from "@/lib/room";
-import { WORLD, parseAtParam, atParam, placeFromRoomParam, placeFromRoom, placeRoom, placeFromDoor, resolvePlace, placeCrumbs, placeLevel, samePlace, upPlace, domainPlace, straitsIn, straitName, straitAor, shortcutStrip, type Place } from "@/lib/osintPlace";
+import { WORLD, parseAtParam, atParam, placeFromRoomParam, placeFromRoom, placeRoom, placeFromDoor, resolvePlace, placeCrumbs, placeLevel, samePlace, upPlace, domainPlace, straitsIn, straitName, straitAor, shortcutStrip, levelBands, type Place } from "@/lib/osintPlace";
 import FunctionalCommands from "./FunctionalCommands";
 import { FC_LABELS, type FcDoor, type FunctionalCommand } from "@/lib/functionalCommands";
 import { noteOpen } from "@/lib/noteOpenClient";
@@ -114,6 +113,8 @@ export default function CommandBoard({ active }: { active: boolean }) {
   const [othersOpen, setOthersOpen] = useState(false);
   // The airfield level: the panel goes wide, the map narrows — swap flips it.
   const [mapWide, setMapWide] = useState(false);
+  // Below xl the map is a strip on TOP of the panel; it can be folded away (per browser).
+  const [mapFolded, setMapFolded] = useState(false);
   const [allAfOpen, setAllAfOpen] = useState(false);
   const [stripMore, setStripMore] = useState(false);
   const panelTop = useRef<HTMLElement | null>(null);
@@ -135,11 +136,21 @@ export default function CommandBoard({ active }: { active: boolean }) {
       setPrimerOpen(localStorage.getItem("commands.primerOpen") !== "0");
       setMineOpen(localStorage.getItem("commands.mineOpen") !== "0");
       setAllAfOpen(localStorage.getItem(AF_KEY) === "1");
+      setMapFolded(localStorage.getItem("commands.mapFolded") === "1");
     } catch { /* ignore */ }
   }, []);
   useEffect(() => { try { localStorage.setItem("commands.primerOpen", primerOpen ? "1" : "0"); } catch { /* ignore */ } }, [primerOpen]);
   useEffect(() => { try { localStorage.setItem("commands.mineOpen", mineOpen ? "1" : "0"); } catch { /* ignore */ } }, [mineOpen]);
   useEffect(() => { try { localStorage.setItem(AF_KEY, allAfOpen ? "1" : "0"); } catch { /* ignore */ } }, [allAfOpen]);
+  const toggleMapFold = () => {
+    setMapFolded((v) => {
+      const next = !v;
+      try { localStorage.setItem("commands.mapFolded", next ? "1" : "0"); } catch { /* ignore */ }
+      // Leaflet measured a hidden container as 0×0 — make it look again.
+      if (!next) setTimeout(() => window.dispatchEvent(new Event("resize")), 30);
+      return next;
+    });
+  };
 
   // ── Load (bounded; a 202 means the shared assembly is still cold → poll) ──
   const load = useCallback(() => {
@@ -496,6 +507,7 @@ export default function CommandBoard({ active }: { active: boolean }) {
     strait: straitName,
     domain: (id) => FC_LABELS[id as FunctionalCommand],
   });
+  const bands = levelBands(crumbs, data && !partial ? data.board : null, data && !partial ? data.primer : null);
   const detail = place.aor && data ? data.board.details[place.aor] ?? null : null;
   const cmdRow = place.aor ? rows.find((r) => r.aor === place.aor) ?? null : null;
   const grid = airfieldLevel
@@ -585,7 +597,6 @@ export default function CommandBoard({ active }: { active: boolean }) {
         )}
       </section>
 
-      <ReactivationCard active={armed} />
 
       {/* ── Your airfields: the shortcut strip (own force + ★), worst first, scales with "+N ▾" ── */}
       {data && (data.board.myFields.length > 0 || canEdit) && (
@@ -646,7 +657,7 @@ export default function CommandBoard({ active }: { active: boolean }) {
 
         {mtPanel && data && (
           <div className="px-3.5 py-2.5 border-b border-slate-800 bg-slate-950/40 text-[11px] space-y-1.5">
-            <p className="text-[10px] text-slate-500">A ★ orders and pins — it never adds tracking. ★ commands sort first and always have a map chip; ★ countries lead their command; ★ airfields take the full-SITREP slots ({SITREP_MAX}, hubs first). {canEdit ? "Saved to the Mission Profile." : "Owner-set team config — read-only for crew."}</p>
+            <p className="text-[10px] text-slate-500">A ★ orders and pins — it never adds tracking. ★ commands sort first; ★ countries lead their command; ★ airfields take the full-SITREP slots ({SITREP_MAX}, hubs first). {canEdit ? "Saved to the Mission Profile." : "Owner-set team config — read-only for crew."}</p>
             <div className="flex flex-wrap items-center gap-1.5"><span className="text-[9px] font-bold uppercase tracking-wider text-slate-500 w-20">Commands</span>
               {rows.map((r) => <button key={r.aor} onClick={() => star("aor", r.aor)} disabled={mtBusy} className={`text-[10px] font-mono rounded px-1.5 py-0.5 border ${r.star ? "border-amber-500/50 text-amber-300 bg-amber-500/10" : "border-slate-700 text-slate-400 hover:text-slate-200"}`}>{r.star ? "★" : "☆"} {r.aor}</button>)}
             </div>
@@ -845,16 +856,35 @@ export default function CommandBoard({ active }: { active: boolean }) {
         </div>
       )}
 
-      {/* ── The level panel beside the map (a sticky column on a wide screen) ── */}
-      <div className={`space-y-4 xl:space-y-0 xl:grid xl:gap-4 xl:items-start ${grid}`}>
-        <div className="min-w-0 space-y-4" data-level={level}>
+      {/* ── The level panel beside the map (a sticky column on a wide screen;
+          below xl the map is a strip ON TOP and the panel follows it) ── */}
+      <div className={`flex flex-col gap-4 xl:grid xl:items-start ${grid}`}>
+        <div className="min-w-0 space-y-4 order-2 xl:order-none" data-level={level}>
+          {bands.length > 0 && (
+            <div className="xl:hidden space-y-1" aria-label="The levels above" data-level-bands>
+              {bands.map((b) => (
+                <button key={b.level} onClick={() => setPlace(b.place)} title={`Back to ${b.label}`}
+                  className={`w-full grid grid-cols-[auto_minmax(0,1fr)_auto] gap-2.5 items-center rounded-lg border bg-slate-900/40 px-3 py-1.5 text-left hover:bg-slate-800/40 ${BAND_BORDER[b.tone ?? "n"]}`}>
+                  <span className="text-[10.5px] font-bold text-sky-300 whitespace-nowrap">{b.level === "world" ? "◉ " : ""}{b.label}</span>
+                  <span className="text-[11.5px] text-slate-400 truncate">{b.text}</span>
+                  <span aria-hidden className="text-slate-600 text-[11px]">↑</span>
+                </button>
+              ))}
+            </div>
+          )}
           {page}
         </div>
-        <div className="min-w-0 space-y-1.5 xl:sticky xl:top-2 xl:max-h-[calc(100dvh-1rem)] xl:overflow-y-auto xl:pr-1">
-          <p className="text-[9px] font-bold uppercase tracking-[0.18em] text-slate-600">Picture{mapAor ? ` — following ${short(mapAor)}` : openFc ? ` — ${FC_LABELS[openFc]} layers on` : " — the world"}</p>
-          <ErrorBoundary label="Crisis map" minHeight="420px">
+        <div className="min-w-0 space-y-1.5 order-1 xl:order-none xl:sticky xl:top-2 xl:max-h-[calc(100dvh-1rem)] xl:overflow-y-auto xl:pr-1">
+          <div className="flex items-center gap-2">
+            <p className="text-[9px] font-bold uppercase tracking-[0.18em] text-slate-600">Picture{mapAor ? ` — following ${short(mapAor)}` : openFc ? ` — ${FC_LABELS[openFc]} layers on` : " — the world"}</p>
+            <span className="flex-1" />
+            <button onClick={toggleMapFold} aria-expanded={!mapFolded} data-map-fold className="xl:hidden text-[9.5px] font-bold uppercase tracking-wider px-2 py-0.5 rounded border border-slate-700 text-slate-400 hover:text-slate-200">{mapFolded ? "show map ▾" : "hide map ▴"}</button>
+          </div>
+          <div className={mapFolded ? "hidden xl:block" : ""}>
+          <ErrorBoundary label="Crisis map" minHeight="300px">
             <CrisisMap column place={place} onEvents={setMapEvents} onPick={onMapPick} focusEvent={focusEvt} hoverEvent={hoverEvt} hoverCountry={hoverCountry} onSelectEvent={setSelEvent} fieldAt={fieldAt} refreshTick={mapTick} onSearch={onMapSearch} boardAor={mapAor} onPickAor={setOpenAor} domain={openFc} starAors={starAors} myFields={myFieldsForMap} sinceMs={data?.sinceMs ?? 0} active={active} commandRows={commandRowsForMap} onOpenRoom={openRoom} iwBoards={iwBoardsForMap} />
           </ErrorBoundary>
+          </div>
         </div>
       </div>
     </div>
@@ -973,6 +1003,10 @@ function FieldCard({ f, partial, onOpen, star, mtBusy }: { f: FieldRow; partial:
 
 // ── A country on the command page; the field chips open the airfield ──
 // Columns follow the PANEL width (container query) — beside the map the panel is half a screen.
+
+const BAND_BORDER: Record<string, string> = {
+  r: "border-red-500/40", a: "border-amber-500/35", u: "border-slate-600", g: "border-emerald-500/25", n: "border-slate-800",
+};
 
 const CQ_ROW = "[@container_panel_(min-width:720px)]:grid-cols-[22px_12px_1.4fr_1fr_1fr_.8fr_.8fr_20px]";
 

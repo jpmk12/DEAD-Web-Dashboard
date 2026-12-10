@@ -1411,7 +1411,7 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
           FIRST via col-reverse — "what I'm watching" above the map; on desktop
           it's a normal row (map left, panel right). */}
       <div className={`flex gap-2 ${column && !fullscreen ? "flex-col" : "flex-col-reverse lg:flex-row"} ${fullscreen ? "flex-1 min-h-0" : ""}`}>
-        <div className={`relative bg-slate-900/60 border border-slate-800 rounded-xl overflow-hidden ${column && !fullscreen ? "flex-none" : "flex-1"} ${fullscreen ? "min-h-0" : column ? "h-[58vh] min-h-[360px] xl:h-[56vh] xl:min-h-[320px]" : "h-[58vh] min-h-[360px] lg:h-[600px]"}`} style={{ isolation: "isolate", zIndex: 0 }}>
+        <div className={`relative bg-slate-900/60 border border-slate-800 rounded-xl overflow-hidden ${column && !fullscreen ? "flex-none" : "flex-1"} ${fullscreen ? "min-h-0" : column ? "h-[300px] sm:h-[46vh] sm:min-h-[360px] xl:h-[56vh] xl:min-h-[320px]" : "h-[58vh] min-h-[360px] lg:h-[600px]"}`} style={{ isolation: "isolate", zIndex: 0 }}>
           <MapContainer center={[25, 10]} zoom={2} worldCopyJump style={{ height: "100%", width: "100%", background: "#020617" }} scrollWheelZoom>
             <TileLayer
               key={basemap.id}

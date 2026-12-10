@@ -19,6 +19,7 @@ const CommandBoard = lazyClient(() => import("@/components/osint/CommandBoard"),
 const SourcesPane = lazyClient(() => import("@/components/osint/SourcesPane"), function SourcesLoading() {
   return <div className="px-4 py-6 text-[11px] font-mono uppercase tracking-wider text-slate-500 animate-pulse">Loading sources…</div>;
 });
+const ReactivationCard = lazyClient(() => import("@/components/osint/ReactivationCard"), function ReactivationLoading() { return null; });
 const ThemesCard = lazyClient(() => import("@/components/osint/ThemesCard"), function ThemesLoading() {
   return <div className="px-4 py-3 text-[11px] font-mono uppercase tracking-wider text-slate-500 animate-pulse">Loading your themes…</div>;
 });
@@ -719,7 +720,9 @@ export default function OSINTTab({ active = true, previousSeen = 0, onSignalCoun
           <div>
             <h2 className="text-sm font-bold uppercase tracking-widest text-slate-200">OSINT</h2>
             <p className="text-[10px] text-slate-600 font-mono">
-              {feeds.length} feeds · {items.length} items · live aircraft &amp; maritime
+              {pane === "commands" ? "world › command › country › airfield or area · the map follows"
+                : pane === "feeds" ? `${feeds.length} feeds · ${items.length} items`
+                : "captures · live feeds · watchlist"}
               {triaging && <span className="ml-2 text-emerald-500/70 animate-pulse">· triaging…</span>}
             </p>
           </div>
@@ -815,8 +818,8 @@ export default function OSINTTab({ active = true, previousSeen = 0, onSignalCoun
         </div>
       )}
 
-      {/* Commands — the command board (primer → my airfields → commands that
-          drill to boards / countries / airfields → the Crisis map).
+      {/* Commands — the command board: one place (world › command › country ›
+          airfield or area), its level panel, and the Crisis map that follows it.
           HIDDEN-MOUNTED after first activation so pane-hopping doesn't unmount
           the map and re-fire its ~15 source fetches; the board arms itself
           lazily so nothing loads before the user first opens it. */}
@@ -836,6 +839,11 @@ export default function OSINTTab({ active = true, previousSeen = 0, onSignalCoun
               below merges plus X / newsletters / captured articles. */}
           <ThemesCard active={active && pane === "feeds"} />
 
+          {/* Back on the board — your saved items and docs that just became
+              live again. Memory, not the current picture, so it reads beside
+              the reporting rather than on the command board (OSINT phase 5). */}
+          <ReactivationCard active={active && pane === "feeds"} />
+
           {loading && (
             <div className="space-y-2">
               {[1, 2, 3, 4].map((i) => (
@@ -848,8 +856,8 @@ export default function OSINTTab({ active = true, previousSeen = 0, onSignalCoun
             <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-6 text-center">
               <p className="text-xs text-slate-400 mb-2">No OSINT feeds configured yet.</p>
               <p className="text-[11px] text-slate-600 font-mono leading-relaxed max-w-md mx-auto">
-                Add RSS / Atom URLs in <span className="text-emerald-400">Preferences → OSINT Feeds</span>.
-                Suggested starting points:
+                Add RSS / Atom URLs on the <button type="button" onClick={() => setPane("sources")} className="text-emerald-400 hover:underline">Sources</button> pane (it also offers feeds suggested for your AO).
+                Starting points:
               </p>
               <ul className="text-[11px] text-slate-500 font-mono mt-2 space-y-0.5">
                 <li>Bluesky: <code className="text-emerald-400">https://bsky.app/profile/HANDLE/rss</code></li>
@@ -866,8 +874,8 @@ export default function OSINTTab({ active = true, previousSeen = 0, onSignalCoun
             if (kindFeeds.length === 0) {
               return (
                 <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-5 text-center text-[11px] text-slate-500 font-mono">
-                  No {feedKind === "all" ? "" : feedKind + " "}feeds configured. Add them in{" "}
-                  <span className="text-emerald-400">Preferences → OSINT Feeds</span>.
+                  No {feedKind === "all" ? "" : feedKind + " "}feeds configured. Add them on the{" "}
+                  <button type="button" onClick={() => setPane("sources")} className="text-emerald-400 hover:underline">Sources</button> pane.
                 </div>
               );
             }
@@ -885,7 +893,7 @@ export default function OSINTTab({ active = true, previousSeen = 0, onSignalCoun
                 {feedKind === "social" && (
                   <p className="text-slate-500">
                     X / Twitter has no working live feed (X blocks scrapers + datacenter IPs and killed free API access) —
-                    use the <span className="text-sky-300">𝕏 Capture import</span> card above to bring in posts from your own browser.
+                    use the <span className="text-sky-300">𝕏 Capture import</span> card on the <button type="button" onClick={() => setPane("sources")} className="text-emerald-400 hover:underline">Sources</button> pane to bring in posts from your own browser.
                     For live sources, use platforms with native RSS — they don&apos;t depend on a bridge and don&apos;t rate-limit:
                     Bluesky (<span className="font-mono text-slate-400">bsky.app/profile/&lt;handle&gt;/rss</span>),
                     Mastodon (<span className="font-mono text-slate-400">&lt;instance&gt;/@user.rss</span>),
@@ -895,9 +903,9 @@ export default function OSINTTab({ active = true, previousSeen = 0, onSignalCoun
                 <div className="text-slate-500">
                   <span className="text-slate-400 font-semibold">Make them reliable:</span>
                   <ul className="list-disc list-inside mt-1 space-y-0.5">
-                    <li>Hit the <span className="text-emerald-400">Test</span> button on each feed in <span className="text-emerald-400">Preferences → OSINT Feeds</span> to see the exact failure and try an alternate.</li>
+                    <li>On the <button type="button" onClick={() => setPane("sources")} className="text-emerald-400 hover:underline">Sources</button> pane a red dot marks each feed whose last fetch failed — remove it and try an alternate URL.</li>
                     {isBridgeKind && (
-                      <li>Open <span className="text-emerald-400">Preferences → OSINT Feeds → 💡 Suggested feeds</span> for one-click Bluesky / Mastodon / Reddit / Telegram sources that work from this host.</li>
+                      <li>The <button type="button" onClick={() => setPane("sources")} className="text-emerald-400 hover:underline">Sources</button> pane&apos;s suggestions add native-RSS Bluesky / Mastodon / Reddit / Telegram sources in one tap.</li>
                     )}
                   </ul>
                 </div>

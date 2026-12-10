@@ -4,7 +4,7 @@ import { EMPTY_MUST_TRACK } from "@/lib/missionProfile";
 import {
   WORLD, asCommand, parseAtParam, atParam, placeFromRoomParam, placeRoom, placeFromDoor,
   resolvePlace, upPlace, placeLevel, samePlace, placeCrumbs, type Place,
-  asDomain, domainPlace, straitAor, straitsIn, shortcutStrip, shortcutOrder,
+  asDomain, domainPlace, straitAor, straitsIn, shortcutStrip, shortcutOrder, levelBands,
 } from "@/lib/osintPlace";
 
 const posture = (p: Partial<CbPosture> & { id: string; country: string; aor: CbPosture["aor"] }): CbPosture => ({
@@ -199,5 +199,34 @@ describe("the Your airfields shortcut strip", () => {
     expect(s.moreCount).toBe(3);
     expect(s.more.map((g) => [g.aor, g.fields.map((x) => x.icao)])).toEqual([["CENTCOM", ["A5"]], ["EUCOM", ["A3"]], ["INDOPACOM", ["A4"]]]);
     expect(shortcutStrip(many, 8).moreCount).toBe(0);
+  });
+});
+
+describe("the levels above, one line each", () => {
+  const crumbsFor = (p: Place) => placeCrumbs(p);
+  it("lists every level above the current one, never the current one", () => {
+    const b = levelBands(crumbsFor(P("EUCOM", "Germany", { kind: "field", id: "ETAD" })), cb, { items: [] });
+    expect(b.map((x) => x.level)).toEqual(["world", "command", "country"]);
+    expect(levelBands(crumbsFor(WORLD), cb)).toEqual([]);
+    expect(levelBands(crumbsFor(P("EUCOM")), cb).map((x) => x.level)).toEqual(["world"]);
+  });
+  it("takes its words from the board's own rows", () => {
+    const [w, c, k] = levelBands(crumbsFor(P("EUCOM", "Germany", { kind: "field", id: "ETAD" })), cb,
+      { items: [{ subject: "Germany", text: "went amber" }, { subject: "x", text: "y" }] });
+    expect(w.text).toBe("2 to look at — Germany went amber");
+    const row = cb.rows.find((r) => r.aor === "EUCOM")!;
+    expect(c.text).toBe(row.why);
+    expect(c.tone).toBe("a");
+    expect(k.text.startsWith("AMBER")).toBe(true);
+    expect(k.place).toEqual(P("EUCOM", "Germany"));
+  });
+  it("says assembling / not on the board, never quiet", () => {
+    const [w, c] = levelBands(crumbsFor(P("CENTCOM", "Narnia")), null);
+    expect(w.text).toBe("assembling the board");
+    expect(c.text).toBe("assembling");
+    const [, , k] = levelBands(crumbsFor(P("CENTCOM", "Narnia", { kind: "field", id: "XXXX" })), cb, { items: [] });
+    expect(k.text).toBe("not on the board");
+    expect(k.tone).toBeNull();
+    expect(levelBands(crumbsFor(P("CENTCOM", "Narnia")), cb, { items: [] })[0].text).toBe("nothing to drill into first");
   });
 });
