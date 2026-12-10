@@ -39,12 +39,16 @@ export const COMMAND_HUE: Record<CommandAor, string> = {
 
 /** Where each command's tag sits (open water or interior, clear of the hubs). */
 export const COMMAND_TAG_ANCHOR: Record<CommandAor, { lat: number; lon: number }> = {
-  NORTHCOM: { lat: 47, lon: -103 },
-  SOUTHCOM: { lat: -14, lon: -58 },
-  EUCOM: { lat: 60, lon: 40 },
-  CENTCOM: { lat: 23, lon: 60 },
-  AFRICOM: { lat: 2, lon: 22 },
-  INDOPACOM: { lat: -2, lon: 124 },
+  // Over WATER (2026-12-10): a tag centred on land sat on the markers it was
+  // meant to label and on its neighbours' tags. Each anchor is open ocean
+  // inside the command's own waters, spaced so six tags never overlap at
+  // world zoom (a tag is ~70° wide there).
+  NORTHCOM: { lat: 30, lon: -138 },
+  SOUTHCOM: { lat: -32, lon: -100 },
+  EUCOM: { lat: 50, lon: -32 },
+  CENTCOM: { lat: 13, lon: 63 },
+  AFRICOM: { lat: -14, lon: -6 },
+  INDOPACOM: { lat: 8, lon: 142 },
 };
 
 // Natural Earth spellings the catalogue does not carry as a command token,

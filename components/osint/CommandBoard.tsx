@@ -21,7 +21,7 @@ import { CHOKEPOINTS } from "@/lib/chokepoints";
 import type { PrimerDoor, PrimerItem } from "@/lib/primer";
 import { toggleMustTrack, SITREP_MAX, type MustTrack } from "@/lib/missionProfile";
 import { AOR_LABELS, type Aor } from "@/lib/aor";
-import { roomSiblings, sameRoom, findField, findCountry, type RoomRef } from "@/lib/room";
+import { roomSiblings, sameRoom, findField, findCountry, fieldWorst, type RoomRef } from "@/lib/room";
 import { WORLD, parseAtParam, atParam, placeFromRoomParam, placeFromRoom, placeRoom, placeFromDoor, resolvePlace, placeCrumbs, placeLevel, samePlace, upPlace, domainPlace, straitsIn, straitName, straitAor, shortcutStrip, levelBands, type Place } from "@/lib/osintPlace";
 import FunctionalCommands from "./FunctionalCommands";
 import { FC_LABELS, type FcDoor, type FunctionalCommand } from "@/lib/functionalCommands";
@@ -382,7 +382,7 @@ export default function CommandBoard({ active }: { active: boolean }) {
   const myFieldsForMap = useMemo(() => (data?.board.myFields ?? []).flatMap((f) => {
     const p = f.posture; const o = data?.ownFields.find((x) => x.icao === f.icao);
     const lat = p?.lat ?? o?.lat; const lon = p?.lon ?? o?.lon;
-    return lat != null && lon != null && !(lat === 0 && lon === 0) ? [{ icao: f.icao, label: f.label, lat, lon }] : [];
+    return lat != null && lon != null && !(lat === 0 && lon === 0) ? [{ icao: f.icao, label: f.label, lat, lon, worst: fieldWorst(f), role: f.role, star: f.star }] : [];
   }), [data]);
   const strip = useMemo(() => shortcutStrip(data?.board.myFields ?? [], STRIP_CAP), [data]);
   // The open airfield's position — the map's extent at the airfield level.
@@ -512,7 +512,7 @@ export default function CommandBoard({ active }: { active: boolean }) {
   const cmdRow = place.aor ? rows.find((r) => r.aor === place.aor) ?? null : null;
   const grid = airfieldLevel
     ? (mapWide ? "xl:grid-cols-[360px_minmax(0,1fr)]" : "xl:grid-cols-[minmax(0,1fr)_360px]")
-    : "xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]";
+    : "xl:grid-cols-[440px_minmax(0,1fr)]"; // the design: a narrow panel, the map the rest
 
   const sourcesLine = data && (
     <p className="text-[9px] text-slate-600 font-mono px-1">
@@ -521,13 +521,15 @@ export default function CommandBoard({ active }: { active: boolean }) {
   );
 
   const primerRow = (it: PrimerItem, i: number) => (
-    <div key={it.key} className="grid grid-cols-[26px_1fr_auto] gap-3 items-start px-3.5 py-2 border-t border-slate-800/70 first:border-t-0">
+    <div key={it.key} className="grid grid-cols-[26px_1fr] gap-3 items-start px-3.5 py-2 border-t border-slate-800/70 first:border-t-0">
       <span className={`w-[22px] h-[22px] rounded-md border flex items-center justify-center text-[11px] font-extrabold font-mono ${TONE_RING[it.tone]}`}>{i + 1}</span>
       <div className="min-w-0 text-[12.5px] text-slate-300 leading-snug">
         <b className="text-slate-100">{it.subject}</b> {it.text}
-        <span className={`block text-[10px] mt-0.5 ${it.star ? "text-amber-300" : "text-slate-500"}`}>{it.note}</span>
+        <span className="flex items-center gap-2 flex-wrap mt-1">
+          <button onClick={() => go(it.door)} className="text-[9.5px] font-bold uppercase tracking-wider px-2 py-0.5 rounded border border-sky-500/40 text-sky-300 hover:bg-sky-500/10 max-w-full truncate" title="Open exactly this level">{it.doorLabel}</button>
+          <span className={`text-[10px] ${it.star ? "text-amber-300" : "text-slate-500"}`}>{it.note}</span>
+        </span>
       </div>
-      <button onClick={() => go(it.door)} className="self-center text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-sky-500/40 text-sky-300 hover:bg-sky-500/10 whitespace-nowrap" title="Open exactly this level">{it.doorLabel}</button>
     </div>
   );
 

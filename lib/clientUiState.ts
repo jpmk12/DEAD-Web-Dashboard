@@ -11,6 +11,8 @@ export const UI_KEYS = {
   /** The user's own layer toggles on top of "Auto · by level" (lib/mapLevel). */
   crisisAutoLayers: "crisisMap.autoLayers",
   crisisBasemap: "crisisMap.basemap",
+  /** Set once a pinned pre-Auto view was moved to Auto (2026-12-10) — never moved twice. */
+  crisisAutoMigrated: "crisisMap.autoMigrated",
   newsletterQuietDismissed: "newsletter.quietDismissed",
   mailDatesDismissed: "calendar.mailDatesDismissed",
   // Email action items: keys (lib/emailLearning actionKey) the user ticked, and

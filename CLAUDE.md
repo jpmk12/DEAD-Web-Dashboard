@@ -7257,6 +7257,37 @@ map, one "✦ Read this ‹level›" button.
     layout, a date-line SIGMET under half the map's width, tiles after a
     widening); phase 2–5 checks, map-check, lazy-check and the sweep clean;
     2,120 unit tests.
+- **Step 2 — the map gets its space and Auto.**
+  - **Layout**: at the world, command and country levels the panel is a fixed
+    **440 px** and the map takes the rest (`xl:grid-cols-[440px_minmax(0,1fr)]`),
+    sticky and nearly the full viewport tall (`xl:h-[calc(100dvh-12rem)]`); the
+    airfield level keeps its wide-SITREP / narrow-map split and ⇄ swap. The
+    primer rows put the door on their own line so they read at 440 px.
+  - **A pinned old view moves to Auto ONCE** (`UI_KEYS.crisisAutoMigrated`,
+    cross-device): a stored preset (anything but "View" / "Auto") is NOT
+    restored on the first load after this build; an amber notice
+    (`data-auto-moved`) says the map now follows the level, with "↶ Back to
+    <view>" and ✕. Once recorded, a view pinned later is restored as before.
+  - **The map refits when its box changes a lot** (`SizeWatcher`: > 15 % in
+    either dimension → `fitBounds` of the level's extent) — the world was fitted
+    into the first, smaller box and sat small in a corner. **Fractional zoom**
+    (`zoomSnap` 0.25, `zoomDelta` 0.5) so a fit fills the box instead of
+    snapping down a whole zoom step.
+  - **Command tags**: anchors moved over water (`COMMAND_TAG_ANCHOR`) and,
+    below zoom 2.5, a tag is the name and a tone dot only (the full line —
+    I&W · posture · demand — is the hover title at every zoom, and the tag at
+    closer zooms); `width:max-content` so the frame wraps the text.
+  - **Your fields as diamonds** (own-force + ★, from `board.myFields` with
+    `worst` / `role` / `star`): filled by worst LED (UNKNOWN slate, never
+    green), a blue edge for a hub, white when it is the place; click opens the
+    field; the posture layer no longer draws a second marker for them.
+  - **50 / 150 nm rings** around the field at the airfield level (dashed,
+    labelled). **Short place labels** (`shortPlace`: before the first comma,
+    ≤ 28 chars) on tracked places.
+  - Verified in headless Chromium (`s2`: migration + undo, no re-migration,
+    panel 440 / map 770 × 806, six tags with no overlap, diamonds, a diamond
+    opening its field, both rings, no page errors); steps 1 / phases 2–5,
+    map-check, lazy-check and the sweep clean; 2,120 unit tests.
 
 ### OSINT page loads in tiers; the SITREP first (2026-11-24, "the entire page is useless until the whole thing loads … at least enhance how quickly the SITREP section loads")
 The command board was all-or-nothing: `/api/commands` waited 8 s for the

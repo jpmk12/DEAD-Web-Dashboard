@@ -89,13 +89,40 @@ function loadCountries(): Promise<CountryFc | null> {
 }
 const escHtml = (x: string) => x.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 const TAG_BORDER: Record<CommandTag["tone"], string> = { red: "#ef4444", amber: "#f59e0b", unknown: "#94a3b8", slate: "#334155" };
-function tagIcon(t: CommandTag, dim: boolean): L.DivIcon {
+// Below zoom 2.5 (a world view) the tag is the command's name and a tone dot
+// only — the three-part line ran the tags into each other and over the
+// fields; the hover title carries the detail at every zoom.
+function tagIcon(t: CommandTag, dim: boolean, compact = false): L.DivIcon {
   const hue = COMMAND_HUE[t.aor];
-  const html = `<div style="opacity:${dim ? 0.45 : 1};transform:translate(-50%,-50%);white-space:nowrap;font:600 10px/1.25 ui-monospace,monospace;background:rgba(2,6,23,.82);border:1px solid ${TAG_BORDER[t.tone]};border-left:3px solid ${hue};border-radius:5px;padding:3px 6px;color:#e2e8f0;box-shadow:0 2px 8px rgba(0,0,0,.45);cursor:pointer">`
+  if (compact) {
+    const dot = t.tone === "slate" ? "" : `<span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:${TAG_BORDER[t.tone]};margin-left:5px;vertical-align:1px"></span>`;
+    const html = `<div style="opacity:${dim ? 0.45 : 1};transform:translate(-50%,-50%);width:max-content;white-space:nowrap;font:800 10px/1.2 ui-monospace,monospace;letter-spacing:.08em;background:rgba(2,6,23,.82);border:1px solid ${TAG_BORDER[t.tone]};border-left:3px solid ${hue};border-radius:5px;padding:2px 6px;color:${hue};box-shadow:0 2px 8px rgba(0,0,0,.45);cursor:pointer">${t.star ? "★ " : ""}${escHtml(t.label.replace(/^US/, ""))}${dot}</div>`;
+    return L.divIcon({ className: "", html, iconSize: [0, 0] });
+  }
+  const html = `<div style="opacity:${dim ? 0.45 : 1};transform:translate(-50%,-50%);width:max-content;white-space:nowrap;font:600 10px/1.25 ui-monospace,monospace;background:rgba(2,6,23,.82);border:1px solid ${TAG_BORDER[t.tone]};border-left:3px solid ${hue};border-radius:5px;padding:3px 6px;color:#e2e8f0;box-shadow:0 2px 8px rgba(0,0,0,.45);cursor:pointer">`
     + `<div style="font-weight:800;letter-spacing:.08em;color:${hue}">${t.star ? "★ " : ""}${escHtml(t.label)}</div>`
     + `<div style="color:#cbd5e1">${escHtml(t.iw)} · ${escHtml(t.posture)} · ${escHtml(t.demand)}</div></div>`;
   return L.divIcon({ className: "", html, iconSize: [0, 0] });
 }
+
+// Your fields (hub / spokes / ★) as diamonds in their worst LED; a blue edge
+// marks a hub. One icon per (worst, hub, star) — cached.
+const FIELD_FILL: Record<"r" | "a" | "g" | "u", string> = { r: "#ef4444", a: "#f59e0b", g: "#22c55e", u: "#64748b" };
+const fieldIcons = new Map<string, L.DivIcon>();
+function fieldIcon(worst: "r" | "a" | "g" | "u", hub: boolean, sel: boolean): L.DivIcon {
+  const k = `${worst}${hub ? "h" : ""}${sel ? "s" : ""}`;
+  let ic = fieldIcons.get(k);
+  if (!ic) {
+    const size = sel ? 16 : 12;
+    const edge = sel ? "#ffffff" : hub ? "#38bdf8" : "#0f172a";
+    ic = L.divIcon({ className: "", iconSize: [size + 6, size + 6], iconAnchor: [(size + 6) / 2, (size + 6) / 2],
+      html: `<div style="width:${size}px;height:${size}px;margin:3px;transform:rotate(45deg);background:${FIELD_FILL[worst]};border:${hub || sel ? 2.5 : 1.5}px solid ${edge};box-shadow:0 0 0 1px rgba(2,6,23,.7),0 1px 4px rgba(0,0,0,.6);cursor:pointer"></div>` });
+    fieldIcons.set(k, ic);
+  }
+  return ic;
+}
+/** A place label is a NAME, not a geocoder address: the part before the first comma, ≤ 28 chars. */
+const shortPlace = (s: string) => { const h = s.split(",")[0].trim(); return h.length > 28 ? `${h.slice(0, 27)}…` : h; };
 
 function km(aLat: number, aLon: number, bLat: number, bLon: number): number {
   const R = 6371;
@@ -347,7 +374,7 @@ export interface CrisisMapProps {
   /** ★ commands — always get a chip, quiet or not. */
   starAors?: Aor[];
   /** The operator's own + ★ airfields, for the "near my airfields" lens. */
-  myFields?: { icao: string; label: string; lat: number; lon: number }[];
+  myFields?: { icao: string; label: string; lat: number; lon: number; worst?: "r" | "a" | "g" | "u"; role?: "hub" | "spoke" | null; star?: boolean }[];
   /** The user's last look at the tab (ms) — events after it are marked NEW. */
   sinceMs?: number;
   /** The command board's rows — the command tags read them; the map
@@ -424,12 +451,24 @@ function BoundsFitter({ target }: { target: { bounds: Bounds; key: number } | nu
 // phone fold, printing to PDF) left tiles unloaded over part of the map — the
 // grey right third of the 2026-12-10 print. Print gets an explicit pass too:
 // a print reflow does not always reach the observer before the page is drawn.
-function SizeWatcher() {
+// A LARGE change (> 15 % either way — the layout, not a nudge) also refits the
+// level's extent: the world was fitted into the map's first, smaller box and
+// then sat small in a corner once the map took the full height (2026-12-10).
+function SizeWatcher({ bounds }: { bounds: Bounds | null }) {
   const map = useMap();
+  const boundsRef = useRef(bounds);
+  boundsRef.current = bounds;
   useEffect(() => {
     const el = map.getContainer();
     let raf = 0;
-    const remeasure = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => map.invalidateSize({ pan: false })); };
+    let last = { w: el.clientWidth, h: el.clientHeight };
+    const remeasure = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => {
+      map.invalidateSize({ pan: false });
+      const w = el.clientWidth, h = el.clientHeight;
+      const big = last.w > 0 && last.h > 0 && (Math.abs(w - last.w) / last.w > 0.15 || Math.abs(h - last.h) / last.h > 0.15);
+      last = { w, h };
+      if (big && boundsRef.current) map.fitBounds(boundsRef.current, { padding: [12, 12], animate: false });
+    }); };
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(remeasure) : null;
     ro?.observe(el);
     const onPrint = () => map.invalidateSize({ pan: false });
@@ -581,6 +620,9 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   // "Auto" = layers by level (the default); any other name is a pinned preset.
   const [viewName, setViewName] = useState("Auto");
+  // The pinned view moved to Auto this load — the notice offers it back.
+  const [movedFrom, setMovedFrom] = useState<string | null>(null);
+  useEffect(() => { if (viewName !== "Auto") setMovedFrom(null); }, [viewName]);
   const [milGearOpen, setMilGearOpen] = useState(false);
   const [ringsGearOpen, setRingsGearOpen] = useState(false);
   const [milMobility, setMilMobility] = useState(true);
@@ -633,7 +675,15 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
         // reset on every reload; restore it alongside the layer booleans.
         // "View" was the old build's unset label — it reads as Auto now.
         const vw = st[UI_KEYS.crisisView];
-        if (typeof vw === "string" && vw && vw !== "View") setViewName(vw);
+        // Once, a view pinned before "Auto · by level" existed is moved to Auto
+        // (2026-12-10: a Mobility view pinned in the old build kept the world
+        // map drawing every hub label and SIGMET). The notice offers it back.
+        const migrated = !!st[UI_KEYS.crisisAutoMigrated];
+        if (typeof vw === "string" && vw && vw !== "View" && vw !== "Auto") {
+          if (migrated) setViewName(vw);
+          else setMovedFrom(vw);
+        }
+        if (!migrated) patchUiState({ [UI_KEYS.crisisAutoMigrated]: true });
         // Basemap style. Validated against the known list rather than cast —
         // a stale id from an older build must fall back to the default, not
         // leave the map with no provider.
@@ -943,6 +993,7 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
 
   // AOR filter (applies to items that carry an AOR).
   const passAor = (aor: Aor | null) => aorFilter === "ALL" || aor === null || aor === aorFilter;
+  const myIcaos = useMemo(() => new Set(myFields.map((f) => f.icao.toUpperCase())), [myFields]);
 
   // The Commands overlay: a command per country (by country, the UCP rule),
   // the worst posture per watched country, and the board's own command rows.
@@ -1432,12 +1483,21 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
         <span className="text-slate-500 font-mono">{loading ? "loading…" : fetchedAt ? `updated ${Math.max(0, Math.round((Date.now() - fetchedAt) / 1000))}s ago` : "GDACS·USGS·NWS·NHC"}</span>
       </div>
 
+      {movedFrom && (
+        <div className="flex items-center gap-2 flex-wrap rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 text-[11px] text-sky-100" data-auto-moved>
+          <span className="min-w-0">The map now follows the level you are on (<b>Auto</b>). Your <b>{movedFrom}</b> view is under View ▾ whenever you want it.</span>
+          <span className="flex-1" />
+          <button onClick={() => { userTouched.current = true; setViewName(movedFrom); setMovedFrom(null); }} className="text-[9.5px] font-bold uppercase tracking-wider px-2 py-0.5 rounded border border-sky-400/60 text-sky-200 hover:bg-sky-500/20 whitespace-nowrap">↶ Back to {movedFrom}</button>
+          <button onClick={() => setMovedFrom(null)} aria-label="Dismiss" className="text-slate-400 hover:text-slate-200">✕</button>
+        </div>
+      )}
+
       {/* Map + Force Protection side panel. On mobile the panel (2nd child) comes
           FIRST via col-reverse — "what I'm watching" above the map; on desktop
           it's a normal row (map left, panel right). */}
       <div className={`flex gap-2 ${column && !fullscreen ? "flex-col" : "flex-col-reverse lg:flex-row"} ${fullscreen ? "flex-1 min-h-0" : ""}`}>
-        <div className={`relative bg-slate-900/60 border border-slate-800 rounded-xl overflow-hidden ${column && !fullscreen ? "flex-none" : "flex-1"} ${fullscreen ? "min-h-0" : column ? "h-[300px] sm:h-[46vh] sm:min-h-[360px] xl:h-[56vh] xl:min-h-[320px]" : "h-[58vh] min-h-[360px] lg:h-[600px]"}`} style={{ isolation: "isolate", zIndex: 0 }}>
-          <MapContainer center={[25, 10]} zoom={2} worldCopyJump style={{ height: "100%", width: "100%", background: "#020617" }} scrollWheelZoom>
+        <div className={`relative bg-slate-900/60 border border-slate-800 rounded-xl overflow-hidden ${column && !fullscreen ? "flex-none" : "flex-1"} ${fullscreen ? "min-h-0" : column ? "h-[300px] sm:h-[46vh] sm:min-h-[360px] xl:h-[calc(100dvh-12rem)] xl:min-h-[420px]" : "h-[58vh] min-h-[360px] lg:h-[600px]"}`} style={{ isolation: "isolate", zIndex: 0 }}>
+          <MapContainer center={[25, 10]} zoom={2} zoomSnap={0.25} zoomDelta={0.5} worldCopyJump style={{ height: "100%", width: "100%", background: "#020617" }} scrollWheelZoom>
             <TileLayer
               key={basemap.id}
               url={basemap.url}
@@ -1475,7 +1535,7 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
             ))}
             <ZoomWatcher onZoom={setZoom} />
             <Flyer target={flyTo} />
-            <SizeWatcher />
+            <SizeWatcher bounds={fitTarget?.bounds ?? null} />
             <BoundsFitter target={fitTarget} />
 
             {/* Combatant commands — a pane under every other vector layer
@@ -1531,7 +1591,7 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
               <Marker
                 key={`tag-${t.aor}`}
                 position={[t.lat, t.lon]}
-                icon={tagIcon(t, aorFilter !== "ALL" && aorFilter !== t.aor)}
+                icon={tagIcon(t, aorFilter !== "ALL" && aorFilter !== t.aor, zoom < 2.5)}
                 zIndexOffset={-1000}
                 title={`${AOR_LABELS[t.aor]} — ${t.why || `${t.iw} · ${t.posture} · ${t.demand}`}. Click to focus the command.`}
                 eventHandlers={{ click: () => pickAor(aorFilter === t.aor ? "ALL" : t.aor) }}
@@ -1860,12 +1920,12 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
                 {/* Home is a singular anchor — label it whenever the labels layer
                     is on, not only when zoomed in like the other node labels. */}
                 {(t.home ? on.labels : showNodeLabels) && (
-                  <Tooltip permanent direction="right" offset={[8, 0]} className={t.home ? "cm-label cm-home" : "cm-label"}>{t.label}</Tooltip>
+                  <Tooltip permanent direction="right" offset={[8, 0]} className={t.home ? "cm-label cm-home" : "cm-label"}>{shortPlace(t.label)}</Tooltip>
                 )}
                 <Popup><div className="text-[12px] font-mono leading-tight"><div className="font-bold text-sm">{t.label}</div><div className="text-slate-500">{t.home ? "Home" : "Tracked location"}</div></div></Popup>
               </Marker>
             ))}
-            {on.forces && forces.filter((f) => !(f.lat === 0 && f.lon === 0)).map((f) => {
+            {on.forces && forces.filter((f) => !(f.lat === 0 && f.lon === 0) && !(f.icao && myIcaos.has(f.icao.toUpperCase()))).map((f) => {
               const color = SEVERITY_DOT[asSeverity(f.composite)];
               const sel = selected === `force-${f.id}`;
               return (
@@ -1875,6 +1935,27 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
                 </CircleMarker>
               );
             })}
+            {/* Your fields — diamonds in their worst LED (blue edge = hub). A
+                click opens the field's page; the watched base they also are is
+                not drawn twice. */}
+            {(on.forces || on.commands) && myFields.map((f) => {
+              const sel = place?.leaf?.kind === "field" && place.leaf.id.toUpperCase() === f.icao.toUpperCase();
+              return (
+                <Marker key={`mine-${f.icao}`} position={[f.lat, f.lon]} icon={fieldIcon(f.worst ?? "u", f.role === "hub", sel)} zIndexOffset={500}
+                  title={`${f.icao}${f.role ? ` · ${f.role}` : ""}${f.star ? " · ★" : ""} — ${f.label}. Click to open the field.`}
+                  eventHandlers={{ click: () => { onPickRef.current?.({ kind: "field", id: f.icao }); } }}>
+                  {(zoom >= 4 || sel) && <Tooltip permanent direction="right" offset={[8, 0]} className="cm-label">{f.icao}</Tooltip>}
+                </Marker>
+              );
+            })}
+            {/* The airfield level: 50 and 150 nm around the open field — what is
+                "around the field" at a glance. Planning distances, not airspace. */}
+            {place?.leaf?.kind === "field" && fieldAt && [50, 150].map((nm) => (
+              <Circle key={`ring-${nm}`} center={[fieldAt.lat, fieldAt.lon]} radius={nm * 1852} interactive={false}
+                pathOptions={{ color: "#38bdf8", weight: 1, opacity: 0.55, fill: false, dashArray: "4 6" }}>
+                <Tooltip permanent direction="top" className="cm-label">{nm} nm</Tooltip>
+              </Circle>
+            ))}
             {on.milair && (milMobility || zoom >= 4) && milShown.map((m) => {
               const nearWatch = milNearWatch.has(m.hex); // over/near a watched AOI → emphasize
               const col = nearWatch ? "#fde047" : "#a3e635";
