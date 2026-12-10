@@ -12,6 +12,7 @@ import type { ForceAssessment } from "@/lib/forceProtection";
 import type { CommandBoard, CountryRow, FieldRow, CbBoard } from "@/lib/commandBoard";
 import { roomSiblings, roomAor, findCountry, findField, sameRoom, fieldWorst, type RoomRef } from "@/lib/room";
 import { AOR_LABELS } from "@/lib/aor";
+import type { Crumb, Place } from "@/lib/osintPlace";
 import { SEVERITY_TEXT, type Severity } from "@/lib/severity";
 
 // THE ROOM — one detail surface for the command board (REVIEW-2026-10 §11,
@@ -46,9 +47,14 @@ export interface RoomDrawerProps {
   star: (k: "aor" | "country" | "icao", v: string) => void;
   mtBusy: boolean;
   edit: EditOps | null;
+  /** The board's breadcrumb for the ONE place (lib/osintPlace.ts) and its
+   *  setter — the drawer shows the same path, every level a door. Absent =
+   *  the drawer's own short crumb. */
+  crumbs?: Crumb[];
+  onGo?: (p: Place) => void;
 }
 
-export default function RoomDrawer({ room, board, forces, active, pinned, onPin, onClose, onOpen, star, mtBusy, edit }: RoomDrawerProps) {
+export default function RoomDrawer({ room, board, forces, active, pinned, onPin, onClose, onOpen, star, mtBusy, edit, crumbs, onGo }: RoomDrawerProps) {
   const [countryTab, setCountryTab] = useState<CountrySection | "airfields">("overview");
   const [fieldTab, setFieldTab] = useState<SitrepSection>("sitrep");
   const [shown, setShown] = useState(false);
@@ -85,7 +91,20 @@ export default function RoomDrawer({ room, board, forces, active, pinned, onPin,
   const baseRow = country?.fields.find((f) => f.posture)?.posture;
   const base = baseRow ? forceById.get(baseRow.id) ?? null : null;
 
-  const crumb = (
+  const crumb = crumbs && onGo ? (
+    <ol aria-label="Where you are" className="min-w-0 flex items-center gap-1 flex-wrap text-[10.5px] font-mono text-slate-500">
+      {crumbs.map((c, i) => {
+        const cur = i === crumbs.length - 1;
+        return (
+          <li key={`${c.level}-${i}`} className="flex items-center gap-1 min-w-0">
+            {i > 0 && <span aria-hidden>›</span>}
+            {cur ? <b aria-current="location" className="text-slate-100 truncate max-w-[200px]">{c.label}</b>
+              : <button onClick={() => onGo(c.place)} title={`Back to the ${c.level}`} className="text-sky-300 hover:underline truncate max-w-[160px]">{i === 0 ? "◉ " : ""}{c.label}</button>}
+          </li>
+        );
+      })}
+    </ol>
+  ) : (
     <span className="min-w-0 truncate text-[10.5px] font-mono text-slate-500">
       {aor ? short(aor) : "—"}
       {room.kind === "field" && field?.country && <> › <button onClick={() => onOpen({ kind: "country", id: field.country })} className="text-sky-300 hover:underline">{field.country}</button></>}

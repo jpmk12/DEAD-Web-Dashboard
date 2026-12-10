@@ -6898,6 +6898,64 @@ only; every tracked airfield has a register of its own by command.
   Profile, read by the registry and the assembler).
 No new npm dep (esbuild `0`).
 
+### OSINT reorganization — option A, phase 1: one place (2026-12-10, "I want to understand the OSINT page from a high level summary and drill down to combatant command, then to country, then to airfield or area" → option A chosen, detailed mockup `docs/mockups/osint-option-a.html` → "go with the recommendation, then start phase 1")
+The plan (in the mockup's Build-plan tab) is five phases: (1) one selection,
+(2) the level panel replaces the room drawer, (3) the map follows the place
+with auto layers by level, (4) events grouped by place + the posture rail's
+content into the lists, (5) phone + polish. Decisions taken: areas are
+STRAITS and I&W BOARDS now, conflict-zone airspace later (pinned at a FIR
+centre — a page would promise more than the data has); the "Your airfields"
+shortcut strip stays and must scale (worst first, hubs, ★, then "+N ▾"
+grouped by command, sideways scroll on a phone, own-force + ★ only); the map
+is a narrow sticky column at the airfield level on desktop; "Auto · by level"
+is the default layer view. The mockup's "Nothing lost" tab maps all 66 map /
+SITREP / board features to their new home — check it before removing
+anything in phases 2–5.
+**Phase 1 (built)** — before this three things each held a piece of "where am
+I": the drilled command row (`openAor`), the room drawer (`room`), and the
+Crisis map's own command chips (`aorFilter`, "follow the board", remembered
+per user in `crisisMap.aor`) — so the map could show EUCOM while the table had
+CENTCOM open (the 10 Dec export did exactly that).
+- **`lib/osintPlace.ts` (PURE, tested in `tests/osintPlace.test.ts`)**:
+  `Place {aor, country, leaf: {kind: field | board | strait, id} | null}`.
+  `parseAtParam` / `atParam` — the URL is **`?at=CENTCOM/Jordan/OJAQ`**
+  (`CENTCOM/board:mp-iran`, `CENTCOM/strait:hormuz`, `field:OJAQ`); reading is
+  forgiving (any case, the US prefix, a bare ICAO after a country, encoded
+  segments); `placeFromRoomParam` keeps the old `?room=country:Germany` link
+  working. `resolvePlace(board, p)` fills what a partial place leaves to the
+  board — **a field's command and country come from the board's own row,
+  never from the link**; a board takes the command that lists it; a country
+  takes the board's spelling; a command alone is a place even when quiet; a
+  strait needs its command (the board lists no straits yet). `placeFromDoor`
+  (primer door → place, deepest level), `placeRoom` (the room the drawer
+  shows: field › board › country; a strait has no room yet), `upPlace`,
+  `placeLevel`, `samePlace`, `placeCrumbs`.
+- **`CommandBoard`**: ONE `place` state; `openAor` and `room` are derived from
+  it, and every way in goes through `setPlace` (writes `?at=`, drops the old
+  `?room=`, notes the open): a command row (`setOpenAor`), a room door
+  (`openRoom` → resolved place), the drawer's close (back to the command),
+  primer doors, `watch:focus` / `regional:select` / a pasted link (parked as a
+  partial place until the board lands — "not on the board" only once the
+  board is neither pending nor the quick tier). **Breadcrumb bar** at the top
+  of the board (`nav[aria-label="Where you are on the OSINT board"]`): every
+  level a door, "as of", ↻, and "✦ Read this world" at the world (the
+  primer's Read button moved here). The command / room / map now cannot
+  disagree. `openFc` (functional commands) is still its own state — domains
+  join the place in phase 2.
+- **`RoomDrawer`** takes `crumbs` + `onGo` and shows the SAME breadcrumb (the
+  scrim covers the board's bar while the drawer is open, so the drawer must
+  carry its own doors).
+- **`CrisisMap`**: `aorFilter` is DERIVED from `boardAor` — the map keeps no
+  command selection; a chip, a command tag or "My AO" calls `onPickAor`, which
+  moves the board's place. "Follow the board" and the per-user `crisisMap.aor`
+  UI key are gone (the URL holds the place).
+- **`TabShell`** lands `?at=` (and the old `?room=`) on OSINT › Commands.
+- Verified in headless Chromium against the build with a routed
+  `/api/commands` fixture: 28 checks (row, map chip, country, primer door,
+  drawer crumbs, Esc, `watch:focus`, `regional:select`, pasted `?at=` in
+  lower case, the old `?room=`, phone width, no page errors); map-check,
+  lazy-check and the sweep clean. No new npm dep (esbuild `0`).
+
 ### OSINT page loads in tiers; the SITREP first (2026-11-24, "the entire page is useless until the whole thing loads … at least enhance how quickly the SITREP section loads")
 The command board was all-or-nothing: `/api/commands` waited 8 s for the
 shared gather (posture for every base, every I&W board, demand, events,

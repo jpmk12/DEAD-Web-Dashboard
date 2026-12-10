@@ -293,9 +293,14 @@ const NEAR_MY_KM = 600;
 export interface CrisisMapProps {
   /** The command board pane is shown (polls pause while it is hidden). */
   active?: boolean;
-  /** The command the board has open; the map FOLLOWS it (REVIEW-2026-10 §6)
-   *  until an AOR chip overrides. null = no command open. */
+  /** The command of the board's ONE place (lib/osintPlace.ts). The map's
+   *  command filter IS this — the map keeps no selection of its own, so it can
+   *  never show one command while the board has another open. null = world. */
   boardAor?: Aor | null;
+  /** A command chip, a command tag or "My AO" picks a command: the board
+   *  moves its place there (null = back to the world). Absent = the chips
+   *  and tags do nothing. */
+  onPickAor?: (aor: Aor | null) => void;
   /** The functional command the board has open — its domain layers are
    *  turned ON (never off) when it opens (lib/functionalCommands FC_MAP_LAYERS). */
   domain?: FunctionalCommand | null;
@@ -349,7 +354,7 @@ function Fitter({ points, fitKey }: { points: [number, number][]; fitKey: number
   return null;
 }
 
-export default function CrisisMap({ boardAor = null, domain = null, starAors = [], myFields = [], sinceMs = 0, active = true, commandRows = [], onOpenRoom, iwBoards = [] }: CrisisMapProps = {}) {
+export default function CrisisMap({ boardAor = null, onPickAor, domain = null, starAors = [], myFields = [], sinceMs = 0, active = true, commandRows = [], onOpenRoom, iwBoards = [] }: CrisisMapProps = {}) {
   const [data, setData] = useState<WeatherThreats>(EMPTY);
   const [tracked, setTracked] = useState<Tracked[]>([]);
   const [advisories, setAdvisories] = useState<TravelAdvisory[]>([]);
@@ -472,24 +477,13 @@ export default function CrisisMap({ boardAor = null, domain = null, starAors = [
   const [selected, setSelected] = useState<string | null>(null);
   const [flyTo, setFlyTo] = useState<{ lat: number; lon: number; zoom: number; key: number } | null>(null);
   const [fitKey, setFitKey] = useState(0);
-  const [aorFilter, setAorFilter] = useState<Aor | "ALL">("ALL");
-  // The AOR filter FOLLOWS THE BOARD: opening a command on the command board
-  // narrows the map, the force rail and the events list to it; a chip click
-  // overrides until the board moves again ("follow" restores). Only a REAL
-  // board change acts — the hydrated filter is left alone when no command is
-  // open, so a remembered chip survives a reload.
-  const [followBoard, setFollowBoard] = useState(true);
-  const prevBoardAor = useRef<Aor | null | undefined>(undefined);
-  useEffect(() => {
-    const prev = prevBoardAor.current;
-    prevBoardAor.current = boardAor;
-    if (prev === undefined) { if (boardAor && followBoard) setAorFilter(boardAor); return; }
-    if (!followBoard) return;
-    if (boardAor) setAorFilter(boardAor);
-    else if (prev) setAorFilter("ALL");
-  }, [boardAor, followBoard]);
-  const pickAor = (a: Aor | "ALL") => { setFollowBoard(false); setAorFilter(a); };
-  const resumeFollow = () => { setFollowBoard(true); setAorFilter(boardAor ?? "ALL"); };
+  // The command filter IS the board's place (OSINT reorganization phase 1):
+  // a chip, a tag or "My AO" moves the board's place, and the board hands the
+  // command back as `boardAor`. Before this the map kept its own filter
+  // ("follow the board" / a chip override, remembered per user), so it could
+  // show EUCOM while the table had CENTCOM open.
+  const aorFilter: Aor | "ALL" = boardAor ?? "ALL";
+  const pickAor = (a: Aor | "ALL") => onPickAor?.(a === "ALL" ? null : a);
   // Events lens: everything / within reach of my airfields / new since my last look.
   const [lens, setLens] = useState<EventLens>("all");
   const [watchGroupsOpen, setWatchGroupsOpen] = useState<Set<string>>(new Set()); // collapsed = present in set
@@ -546,8 +540,6 @@ export default function CrisisMap({ boardAor = null, domain = null, starAors = [
         // reset on every reload; restore it alongside the layer booleans.
         const vw = st[UI_KEYS.crisisView];
         if (typeof vw === "string" && vw) setViewName(vw);
-        const aor = st[UI_KEYS.crisisAor];
-        if (typeof aor === "string" && (aor === "ALL" || AORS.includes(aor as Aor))) setAorFilter(aor as Aor | "ALL");
         // Basemap style. Validated against the known list rather than cast —
         // a stale id from an older build must fall back to the default, not
         // leave the map with no provider.
@@ -562,7 +554,6 @@ export default function CrisisMap({ boardAor = null, domain = null, starAors = [
   }, [on]);
   useEffect(() => { if (didHydrate.current) patchUiState({ [UI_KEYS.crisisBasemap]: styleId }); }, [styleId]);
   useEffect(() => { if (didHydrate.current) patchUiState({ [UI_KEYS.crisisView]: viewName }); }, [viewName]);
-  useEffect(() => { if (didHydrate.current) patchUiState({ [UI_KEYS.crisisAor]: aorFilter }); }, [aorFilter]);
 
   // "My AO" preset target — the Mission Profile's primary theater (first
   // primary AOI's COCOM, else the first declared theater). Null = no profile,
@@ -1179,7 +1170,7 @@ export default function CrisisMap({ boardAor = null, domain = null, starAors = [
                     // Mission-Profile view: force-protection lens + the access
                     // degraders (overflight/GPS), narrowed to your primary theater.
                     applyPreset(preset(["forces", "conflict", "acled", "neo", "disasters", "gps", "overflight", "enroute", "crf", "tracked", "labels"]), "My AO");
-                    setAorFilter(myAoAor);
+                    pickAor(myAoAor);
                   }}
                   title={`Your primary AOI theater (${myAoAor}) — forces, conflict, NEO, airspace/GPS access degraders`}
                   className="block w-full text-left px-2.5 py-1.5 rounded text-[11px] font-bold uppercase tracking-wider text-emerald-300 hover:bg-emerald-500/15 hover:text-emerald-100"
@@ -1308,16 +1299,11 @@ export default function CrisisMap({ boardAor = null, domain = null, starAors = [
         </div>
         {/* AOR filter chips — one control for the whole tab: map dots, Mobility
             posture board, and the ⚠ Significant-disasters list all follow this. */}
-        <div className="flex items-center gap-1 flex-wrap" title="Filter the whole picture (map + Force posture + Significant-events list) to one combatant command — follows the command board until you pick a chip">
+        <div className="flex items-center gap-1 flex-wrap" title="The board's command — picking one here opens it on the board too (one selection for the map, the Force posture list and the Significant-events list)">
           <span className="text-[8px] font-bold uppercase tracking-wider text-slate-600">AOR</span>
-          {boardAor !== null && (
-            <button onClick={resumeFollow} title="Follow whatever the command board has open" className={`text-[10px] font-mono rounded px-1.5 py-1 border transition-colors ${followBoard ? "border-emerald-500/55 bg-emerald-500/10 text-emerald-200" : "border-slate-700 text-slate-500 hover:text-slate-200"}`}>
-              {followBoard ? `follows the board — ${aorFilter === "ALL" ? "All" : aorFilter}` : "follow the board"}
-            </button>
-          )}
-          <button onClick={() => pickAor("ALL")} className={`text-[10px] font-mono rounded px-1.5 py-1 border transition-colors ${aorFilter === "ALL" && !(followBoard && boardAor) ? "border-sky-500/55 bg-sky-500/15 text-sky-200" : "border-slate-700 text-slate-400 hover:text-slate-200"}`}>All</button>
+          <button onClick={() => pickAor("ALL")} aria-pressed={aorFilter === "ALL"} className={`text-[10px] font-mono rounded px-1.5 py-1 border transition-colors ${aorFilter === "ALL" ? "border-sky-500/55 bg-sky-500/15 text-sky-200" : "border-slate-700 text-slate-400 hover:text-slate-200"}`}>All</button>
           {aorsPresent.map((a) => (
-            <button key={a} onClick={() => pickAor(a)} className={`text-[10px] font-mono rounded px-1.5 py-1 border transition-colors ${aorFilter === a && !(followBoard && boardAor) ? "border-sky-500/55 bg-sky-500/15 text-sky-200" : "border-slate-700 text-slate-400 hover:text-slate-200"}`}>{a}{starAors.includes(a) ? " ★" : ""}</button>
+            <button key={a} onClick={() => pickAor(a)} aria-pressed={aorFilter === a} className={`text-[10px] font-mono rounded px-1.5 py-1 border transition-colors ${aorFilter === a ? "border-sky-500/55 bg-sky-500/15 text-sky-200" : "border-slate-700 text-slate-400 hover:text-slate-200"}`}>{a}{starAors.includes(a) ? " ★" : ""}</button>
           ))}
         </div>
         <label className="flex items-center gap-1 text-[8px] font-bold uppercase tracking-wider text-slate-600" title="Event time window — filters strikes, conflict events and maritime incidents by when they happened. Standing conditions (NEO, storms, hazards, disasters, chokepoint reads) are never hidden, and an undated event is always kept.">
@@ -1932,7 +1918,7 @@ export default function CrisisMap({ boardAor = null, domain = null, starAors = [
             })}
           </span>
           <span className="flex-1" />
-          <span className="text-[9px] text-slate-600 font-mono">{watchList.length} event{watchList.length === 1 ? "" : "s"} · {aorFilter === "ALL" ? "all AORs" : aorFilter}{followBoard && boardAor ? " · following the board" : ""}{fetchedAt ? ` · as of ${new Date(fetchedAt).toISOString().slice(11, 16)}Z` : loading ? " · loading…" : ""}</span>
+          <span className="text-[9px] text-slate-600 font-mono">{watchList.length} event{watchList.length === 1 ? "" : "s"} · {aorFilter === "ALL" ? "all AORs" : aorFilter}{fetchedAt ? ` · as of ${new Date(fetchedAt).toISOString().slice(11, 16)}Z` : loading ? " · loading…" : ""}</span>
         </div>
         <ul className="px-3 py-2 space-y-1 max-h-[42vh] overflow-y-auto">
           {watchList.length === 0 && <li className="text-[11px] text-slate-600 font-mono">{lens === "near" ? `Nothing within ${NEAR_MY_KM} km of your airfields.` : lens === "new" ? "Nothing dated after your last look." : `No crisis events${loading ? " (loading…)" : ""} — quiet across tracked AORs and the hub network.`}</li>}

@@ -16,7 +16,8 @@ import type { CommandRow, CountryRow, CbBoard, Led } from "@/lib/commandBoard";
 import type { PrimerDoor, PrimerItem } from "@/lib/primer";
 import { toggleMustTrack, SITREP_MAX, type MustTrack } from "@/lib/missionProfile";
 import { AOR_LABELS, type Aor } from "@/lib/aor";
-import { parseRoomParam, roomParam, roomAor, doorRoom, findField, findCountry, sameRoom, type RoomRef } from "@/lib/room";
+import { sameRoom, type RoomRef } from "@/lib/room";
+import { WORLD, parseAtParam, atParam, placeFromRoomParam, placeFromRoom, placeRoom, placeFromDoor, resolvePlace, placeCrumbs, placeLevel, samePlace, type Place } from "@/lib/osintPlace";
 import FunctionalCommands from "./FunctionalCommands";
 import type { FcDoor, FunctionalCommand } from "@/lib/functionalCommands";
 import { noteOpen } from "@/lib/noteOpenClient";
@@ -34,8 +35,13 @@ import { toast } from "@/lib/feedback";
 // opens in the room (components/osint/RoomDrawer.tsx), a drawer that slides
 // over the page from the right (a full-screen sheet on a phone; ⇥ pin docks
 // it as a right column on a wide screen). The page behind never reflows.
-// The open room is in the URL as `?room=country:Germany` so ⌘K, the
-// primer's doors, Glance's tiles and a pasted link all open the same thing.
+// ONE selection — the place (lib/osintPlace.ts, OSINT reorganization phase
+// 1): the drilled command row, the room and the map's command chips all read
+// and write it, so the map can no longer show one command while the table has
+// another open. It is in the URL as `?at=CENTCOM/Jordan/OJAQ` (the old
+// `?room=country:Germany` still opens the same place) so ⌘K, the primer's
+// doors, Glance's tiles and a pasted link all land on the same thing, and the
+// breadcrumb bar at the top names it.
 //
 // Mount contract: the parent keeps this hidden-mounted after first activation
 // so the map does not re-fetch its ~15 sources on every pane hop; the board
@@ -67,14 +73,19 @@ const short = (aor: Aor) => AOR_LABELS[aor].replace(/^US/, "");
 const lc = (s: string) => s.trim().toLowerCase();
 const PIN_KEY = "commands.roomPinned";
 
-/** The URL half of the room: `?room=` written on open, removed on close. */
-function writeRoomParam(ref: RoomRef | null) {
+/** The URL half of the place: `?at=` (removed at the world); the old `?room=` is dropped once read. */
+function writePlaceParam(p: Place) {
   try {
     const u = new URL(window.location.href);
-    if (ref) u.searchParams.set("room", roomParam(ref)); else u.searchParams.delete("room");
+    const at = atParam(p);
+    if (at) u.searchParams.set("at", at); else u.searchParams.delete("at");
+    u.searchParams.delete("room");
     window.history.replaceState(null, "", u.toString());
   } catch { /* ignore */ }
 }
+
+/** A door parked until the board lands: a partial place, or "the worst board". */
+type Parked = { place: Place } | { worstBoard: true };
 
 export default function CommandBoard({ active }: { active: boolean }) {
   const [armed, setArmed] = useState(false);
@@ -88,8 +99,10 @@ export default function CommandBoard({ active }: { active: boolean }) {
   const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dataRef = useRef<Body | null>(null);
   dataRef.current = data;
-  const [openAor, setOpenAor] = useState<Aor | null>(null);
-  const [room, setRoom] = useState<RoomRef | null>(null);
+  // The ONE selection. The open command row, the room and the map all derive from it.
+  const [place, setPlaceState] = useState<Place>(WORLD);
+  const openAor = place.aor;
+  const room = useMemo(() => placeRoom(place), [place]);
   const [pinned, setPinned] = useState(false);
   const [othersOpen, setOthersOpen] = useState(false);
   const [openFc, setOpenFc] = useState<FunctionalCommand | null>(null);
@@ -104,7 +117,7 @@ export default function CommandBoard({ active }: { active: boolean }) {
   const [trkBusy, setTrkBusy] = useState(false);
   const [undoBar, setUndoBar] = useState<{ text: string; body: Record<string, unknown> } | null>(null);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const parked = useRef<{ kind: "sitrep" | "iw" | "country"; id: string } | null>(null);
+  const parked = useRef<Parked | null>(null);
   const [doorTick, setDoorTick] = useState(0); // bumps when a door is parked so the resolver re-runs
 
   useEffect(() => {
@@ -188,71 +201,69 @@ export default function CommandBoard({ active }: { active: boolean }) {
     return () => { cancel = true; window.removeEventListener("force-locations:changed", onChange); };
   }, [armed]);
 
-  // ── The room ──
-  const openRoom = useCallback((ref: RoomRef) => {
-    setRoom(ref);
-    if (data) { const a = roomAor(data.board, ref); if (a) setOpenAor(a); }
-    if (ref.kind === "field") noteOpen("base", ref.id);
-    else if (ref.kind === "board") noteOpen("board", ref.id);
+  // ── The place: one setter for every way in ──
+  const setPlace = useCallback((p: Place) => {
+    setPlaceState((cur) => (samePlace(cur, p) ? cur : p));
+    if (p.leaf?.kind === "field") noteOpen("base", p.leaf.id);
+    else if (p.leaf?.kind === "board") noteOpen("board", p.leaf.id);
     // (a country notes itself when its dossier mounts)
-    writeRoomParam(ref);
-  }, [data]);
-  const closeRoom = useCallback(() => { setRoom(null); writeRoomParam(null); }, []);
-  const togglePin = () => setPinned((v) => { try { localStorage.setItem(PIN_KEY, v ? "0" : "1"); } catch { /* ignore */ } return !v; });
-  // Once the board lands, the open room's command is known — the drill and the map follow it.
-  useEffect(() => {
-    if (!data || !room) return;
-    const a = roomAor(data.board, room);
-    if (a) setOpenAor((cur) => cur ?? a);
-  }, [data, room]);
-
-  // ── Doors in: a primer door, watch:focus {kind, id}, regional:select, ?room= ──
-  // A door names its deepest level: that opens in the room; the command it
-  // belongs to drills open behind it and its row is flashed.
-  const go = useCallback((door: PrimerDoor) => {
-    setOpenAor(door.aor);
-    const ref = doorRoom(door);
-    if (ref) openRoom(ref);
-    const key = `cb-cmd-${door.aor}`;
-    setFlash(key);
-    if (!ref) setTimeout(() => document.getElementById(key)?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
-    setTimeout(() => setFlash((f) => (f === key ? null : f)), 3_500);
-  }, [openRoom]);
-
-  const resolveDoor = useCallback((req: { kind: "sitrep" | "iw" | "country"; id: string }, body: Body): PrimerDoor | null => {
-    const details = Object.values(body.board.details);
-    if (req.kind === "sitrep") {
-      const f = findField(body.board, req.id);
-      return f && f.aor !== "UNKNOWN" ? { aor: f.aor, country: f.country || undefined, icao: f.icao } : null;
-    }
-    if (req.kind === "iw") {
-      if (!req.id) { const worst = body.board.rows.find((r) => r.iw); return worst ? { aor: worst.aor } : null; }
-      for (const d of details) for (const b of d.boards) if (b.problemId === req.id) return { aor: d.aor, problemId: b.problemId };
-      return null;
-    }
-    const c = findCountry(body.board, req.id);
-    return c ? { aor: c.aor, country: c.country } : null;
+    writePlaceParam(p);
   }, []);
+  /** Resolve a partial place against the board when it can; keep it as given when the board cannot say. */
+  const settle = useCallback((p: Place): Place => (dataRef.current ? resolvePlace(dataRef.current.board, p) ?? p : p), []);
+
+  // ── The room: a view of the place (a field, a board, else the country) ──
+  const openRoom = useCallback((ref: RoomRef) => {
+    const p = placeFromRoom(ref);
+    const resolved = dataRef.current ? resolvePlace(dataRef.current.board, p) : null;
+    setPlace(resolved ?? { ...p, aor: place.aor });
+  }, [place.aor, setPlace]);
+  // Closing the drawer leaves the command open (the row stays drilled; the map stays on it).
+  const closeRoom = useCallback(() => setPlace({ aor: place.aor, country: null, leaf: null }), [place.aor, setPlace]);
+  const setOpenAor = useCallback((a: Aor | null) => setPlace(a ? { aor: a, country: null, leaf: null } : WORLD), [setPlace]);
+  const togglePin = () => setPinned((v) => { try { localStorage.setItem(PIN_KEY, v ? "0" : "1"); } catch { /* ignore */ } return !v; });
+  // A place opened before the board landed (a field with no command yet) is completed once it does.
+  useEffect(() => {
+    if (!data) return;
+    const r = resolvePlace(data.board, place);
+    if (r && !samePlace(r, place)) setPlace(r);
+  }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ── Doors in: a primer door, watch:focus {kind, id}, regional:select, ?at= / ?room= ──
+  // A door names its deepest level; the place opens there, its command row
+  // drills open behind it and is flashed.
+  const go = useCallback((door: PrimerDoor) => {
+    const p = settle(placeFromDoor(door));
+    setPlace(p);
+    const key = `cb-cmd-${p.aor ?? door.aor}`;
+    setFlash(key);
+    if (!placeRoom(p)) setTimeout(() => document.getElementById(key)?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+    setTimeout(() => setFlash((f) => (f === key ? null : f)), 3_500);
+  }, [settle, setPlace]);
 
   useEffect(() => {
     const onFocus = (e: Event) => {
       const d = (e as CustomEvent<{ kind?: string; id?: string }>).detail;
       if (!d || (d.kind !== "sitrep" && d.kind !== "iw")) return;
-      parked.current = { kind: d.kind, id: typeof d.id === "string" ? d.id : "" };
+      const id = typeof d.id === "string" ? d.id.trim() : "";
+      parked.current = d.kind === "sitrep"
+        ? { place: { aor: null, country: null, leaf: { kind: "field", id: id.toUpperCase() } } }
+        : id ? { place: { aor: null, country: null, leaf: { kind: "board", id } } } : { worstBoard: true };
       setArmed(true); setDoorTick((t) => t + 1);
     };
     const onSel = (e: Event) => {
       const c = (e as CustomEvent<string>).detail;
       if (typeof c !== "string" || !c) return;
-      parked.current = { kind: "country", id: c };
+      parked.current = { place: { aor: null, country: c, leaf: null } };
       setArmed(true); setDoorTick((t) => t + 1);
     };
     window.addEventListener("watch:focus", onFocus);
     window.addEventListener("regional:select", onSel);
-    // A pasted / reloaded link with ?room= — parked like any other door.
+    // A pasted / reloaded link — ?at= first, the old ?room= second — parked like any other door.
     try {
-      const ref = parseRoomParam(new URLSearchParams(window.location.search).get("room"));
-      if (ref) { parked.current = { kind: ref.kind === "field" ? "sitrep" : ref.kind === "board" ? "iw" : "country", id: ref.id }; setArmed(true); }
+      const qs = new URLSearchParams(window.location.search);
+      const p = parseAtParam(qs.get("at")) ?? placeFromRoomParam(qs.get("room"));
+      if (p) { parked.current = { place: p }; setArmed(true); }
     } catch { /* ignore */ }
     // A door fired before this board's chunk arrived (it is lazy inside the
     // OSINT tab) was parked by the shell — take the newer of the two now.
@@ -264,10 +275,26 @@ export default function CommandBoard({ active }: { active: boolean }) {
   useEffect(() => {
     if (!data || !parked.current) return;
     const req = parked.current;
-    const door = resolveDoor(req, data);
-    if (door) { parked.current = null; go(door); }
-    else if (!data.pending) { parked.current = null; toast.info(`${req.id || "that item"} is not on the board`); }
-  }, [data, doorTick, resolveDoor, go]);
+    if ("worstBoard" in req) {
+      parked.current = null;
+      const worst = data.board.rows.find((r) => r.iw);
+      if (worst) go({ aor: worst.aor });
+      return;
+    }
+    const resolved = resolvePlace(data.board, req.place);
+    if (resolved) {
+      parked.current = null;
+      setPlace(resolved);
+      const key = `cb-cmd-${resolved.aor}`;
+      setFlash(key);
+      if (!placeRoom(resolved)) setTimeout(() => document.getElementById(key)?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+      setTimeout(() => setFlash((fl) => (fl === key ? null : fl)), 3_500);
+    } else if (!data.pending && !data.partial) {
+      parked.current = null;
+      const named = req.place.leaf?.id || req.place.country || req.place.aor || "that place";
+      toast.info(`${named} is not on the board`);
+    }
+  }, [data, doorTick, go, setPlace]);
 
   // ── Must-tracks: optimistic, owner-gated at the route ──
   const mustTrack: MustTrack = data?.mustTrack ?? { aors: [], countries: [], icaos: [] };
@@ -344,21 +371,17 @@ export default function CommandBoard({ active }: { active: boolean }) {
     const lat = p?.lat ?? o?.lat; const lon = p?.lon ?? o?.lon;
     return lat != null && lon != null && !(lat === 0 && lon === 0) ? [{ icao: f.icao, label: f.label, lat, lon }] : [];
   }), [data]);
-  const roomAorNow = data && room ? roomAor(data.board, room) : null;
-  const mapAor = roomAorNow ?? openAor;
+  const mapAor = place.aor;
 
   if (!armed) return null;
 
   // The quick tier: My airfields and the room are real; the rest is assembling.
   const partial = !!data?.partial;
-  const crumbParts: string[] = [];
-  if (openAor) crumbParts.push(short(openAor));
-  if (room && data) {
-    if (room.kind === "field") { const f = findField(data.board, room.id); if (f?.country) crumbParts.push(f.country); crumbParts.push(room.id); }
-    else if (room.kind === "country") crumbParts.push(room.id);
-    else crumbParts.push("board");
-  }
-  const crumb = crumbParts.length ? crumbParts.join(" › ") : null;
+  const level = placeLevel(place);
+  const crumbs = placeCrumbs(place, {
+    aor: (a) => AOR_LABELS[a],
+    board: (id) => Object.values(data?.board.details ?? {}).flatMap((d) => d.boards).find((b) => b.problemId === id)?.label,
+  });
   const roomOpen = !!room && !!data;
 
   return (
@@ -367,13 +390,37 @@ export default function CommandBoard({ active }: { active: boolean }) {
       {error && <div className="text-[11px] text-red-300 font-mono border border-red-500/40 bg-red-500/10 rounded-lg px-3 py-2">Command board: {error}</div>}
       {pendingNote && !error && <div className="text-[10px] text-slate-500 font-mono px-1">{pendingNote}</div>}
 
+      {/* ── Where you are: the one selection, written as a breadcrumb ── */}
+      <nav aria-label="Where you are on the OSINT board" className="flex items-center gap-2 flex-wrap rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-1.5">
+        <ol className="flex items-center gap-1 flex-wrap min-w-0 text-[12px]">
+          {crumbs.map((c, i) => {
+            const cur = i === crumbs.length - 1;
+            return (
+              <li key={`${c.level}-${i}`} className="flex items-center gap-1 min-w-0">
+                {i > 0 && <span aria-hidden className="text-slate-600">›</span>}
+                <button onClick={() => setPlace(c.place)} aria-current={cur ? "location" : undefined} disabled={cur}
+                  title={cur ? `You are here — the ${c.level}` : `Back to the ${c.level}`}
+                  className={`truncate max-w-[220px] rounded-md px-1.5 py-0.5 ${cur ? "bg-slate-800 text-slate-100 font-bold cursor-default" : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/60"} ${c.level === "airfield" ? "font-mono" : ""}`}>
+                  {i === 0 ? "◉ " : ""}{c.label}
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+        <span className="flex-1" />
+        {data && <span className="text-[9.5px] font-mono text-slate-500">as of {data.generatedAt.slice(11, 16)}Z</span>}
+        <button onClick={load} title="Refresh the board" aria-label="Refresh the board" className="text-[11px] text-slate-500 hover:text-slate-300 border border-slate-700 hover:border-slate-500 rounded-md px-2 py-0.5">↻</button>
+        {level === "world" && (
+          <button onClick={() => { setPrimerOpen(true); runRead(); }} disabled={aiBusy} className="text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-50" title="One model call, on tap, over the deterministic board + primer">{aiBusy ? "Reading…" : "✦ Read this world"}</button>
+        )}
+      </nav>
+
       {/* ── Where to look first ── */}
       <section className="border border-emerald-500/30 rounded-xl bg-slate-900/40 overflow-hidden">
         <div className="px-3.5 py-2 border-b border-slate-800 flex items-center gap-2 flex-wrap">
           <span className="text-xs font-bold uppercase tracking-widest text-emerald-300">⌖ Where to look first</span>
           <span className="text-[10px] text-slate-500">ranked from the posture, boards, bases, demand and your last look · nothing paid</span>
           <span className="flex-1" />
-          <button onClick={runRead} disabled={aiBusy} className="text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-50" title="One model call, on tap, over the deterministic board + primer">{aiBusy ? "Reading…" : "✦ Read (AI)"}</button>
           <button onClick={() => setPrimerOpen((v) => !v)} className="text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-slate-700 text-slate-400 hover:text-slate-200">{primerOpen ? "fold ▴" : "unfold ▾"}</button>
         </div>
         {!data && !error && <p className="px-3.5 py-3 text-[11px] text-slate-500">Assembling…</p>}
@@ -477,9 +524,9 @@ export default function CommandBoard({ active }: { active: boolean }) {
       <section className="border border-slate-800 rounded-xl bg-slate-900/40 overflow-hidden">
         <div className="px-3.5 py-2 border-b border-slate-800 flex items-center gap-2 flex-wrap">
           <span className="text-xs font-bold uppercase tracking-widest text-slate-300">◆ Combatant commands</span>
-          <span className="text-[10px] text-slate-500">{crumb ? <><span className="text-slate-600">open:</span> <b className="text-sky-200 font-mono">{crumb}</b></> : "★ must-tracks first, then worst · click a command to drill · a country row opens its room →"}</span>
+          <span className="text-[10px] text-slate-500">★ must-tracks first, then worst · click a command to drill · a country row opens its room →</span>
           <span className="flex-1" />
-          {(openAor || room) && <button onClick={() => { setOpenAor(null); closeRoom(); }} className="text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-slate-700 text-slate-400 hover:text-slate-200">collapse all</button>}
+          {(openAor || room) && <button onClick={() => setPlace(WORLD)} title="Back to the world — closes the command and the room" className="text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-slate-700 text-slate-400 hover:text-slate-200">◉ world</button>}
           <button onClick={() => setMtPanel((v) => !v)} className={`text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border ${mtPanel ? "border-amber-500/50 text-amber-300 bg-amber-500/10" : "border-slate-700 text-slate-400 hover:text-slate-200"}`}>★ Must-tracks ▾</button>
         </div>
 
@@ -547,13 +594,13 @@ export default function CommandBoard({ active }: { active: boolean }) {
       {/* ── The picture — follows whatever is open ── */}
       <p className="text-[9px] font-bold uppercase tracking-[0.18em] text-slate-600 -mb-2">Picture{mapAor ? ` — following ${room ? "the room" : "the board"} · ${short(mapAor)}` : openFc ? ` — ${openFc} layers on` : ""}</p>
       <ErrorBoundary label="Crisis map" minHeight="420px">
-        <CrisisMap boardAor={mapAor} domain={openFc} starAors={starAors} myFields={myFieldsForMap} sinceMs={data?.sinceMs ?? 0} active={active} commandRows={commandRowsForMap} onOpenRoom={openRoom} iwBoards={iwBoardsForMap} />
+        <CrisisMap boardAor={mapAor} onPickAor={setOpenAor} domain={openFc} starAors={starAors} myFields={myFieldsForMap} sinceMs={data?.sinceMs ?? 0} active={active} commandRows={commandRowsForMap} onOpenRoom={openRoom} iwBoards={iwBoardsForMap} />
       </ErrorBoundary>
     </div>
 
     {/* ── The room ── */}
     {roomOpen && (
-      <RoomDrawer room={room!} board={data!.board} forces={forces} active={active} pinned={pinned} onPin={togglePin} onClose={closeRoom} onOpen={openRoom} star={star} mtBusy={mtBusy} edit={editOps} />
+      <RoomDrawer room={room!} board={data!.board} forces={forces} active={active} pinned={pinned} onPin={togglePin} onClose={closeRoom} onOpen={openRoom} star={star} mtBusy={mtBusy} edit={editOps} crumbs={crumbs} onGo={setPlace} />
     )}
     </div>
   );

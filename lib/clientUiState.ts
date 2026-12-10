@@ -8,7 +8,6 @@ export const UI_KEYS = {
   osintDismissed: "osint.dismissed",
   crisisLayers: "crisisMap.layers",
   crisisView: "crisisMap.view",
-  crisisAor: "crisisMap.aor",
   crisisBasemap: "crisisMap.basemap",
   newsletterQuietDismissed: "newsletter.quietDismissed",
   mailDatesDismissed: "calendar.mailDatesDismissed",
