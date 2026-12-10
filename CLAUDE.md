@@ -7216,6 +7216,48 @@ and the leftovers of the old layout are gone.
   sweep clean (known artefacts only); 2,111 unit tests. No new npm dep
   (esbuild `0`).
 
+### OSINT design gaps closed after the revamp (2026-12-10, "Take a look at these screenshots and compare it to the plan" → "yes to all four")
+The post-revamp screenshots against `docs/mockups/osint-option-a.html` showed
+the structure had landed but four bugs, a pinned old map view, a panel-first
+layout and a missing world summary made the page noisier than designed. Four
+steps, decisions taken: move a pinned view to Auto once (with undo), "Your
+airfields" as a chip row on every level, a narrow panel with a full-height
+map, one "✦ Read this ‹level›" button.
+- **Step 1 — the bugs.**
+  - **Events merged on the PLACE, not the actors.** UCDP's `ConflictPoint.title`
+    is the ACTOR PAIR ("Government of Yemen vs …") and `name` is the PLACE
+    (`where_coordinates`); the map keyed the dyad on `name`, so "×5 same actors"
+    only grouped events at one place. `conflictRowFields(c, now)` in
+    `lib/eventGroups.ts` (PURE, tested against the real layout) builds the row;
+    a capture or a ReliefWeb situation carries no dyad. The phase-4 browser
+    fixture had the two fields swapped — that is how it passed.
+  - **Colour is earned by age** (`conflictTone`): red only ≤
+    `EVENT_RED_DAYS` 7 and fatal or large (UCDP best ≥ 1 / ≥
+    `EVENT_LARGE_FATALITIES` 10; ACLED fatalities; a UKMTO act); amber ≤
+    `EVENT_AMBER_DAYS` 30 (a LiveUAMap capture is never red on its own);
+    older or undated → the new **`slate`** tone (in the list, grey, its age
+    said — `ageLabel` "3 d ago" / "8 wk ago"); a grey place sorts after
+    coloured ones. Before this all 61 world events read red.
+  - **The event window defaults to 30 d** (`WINDOW_KEY`
+    `crisisMap:window.v2`, so a stored "all" that was only the old default
+    does not stick); the Events header says "window 30 d · N older hidden
+    (UCDP publishes 1–2 months late)" with a **show all** door
+    (`MapEvents.windowLabel` / `showAll`).
+  - **Shapes across the date line** (SIGMETs, nav warnings, GPS test
+    polygons, tropical cones / tracks, your lines, reach rings,
+    great-circle lines) go through `unwrapPath` (`lib/mapLayers.ts`, PURE,
+    tested) — consecutive points never more than 180° apart, so Leaflet
+    draws the short way instead of a band across the world.
+  - **The map re-measures its own box** (`SizeWatcher`: ResizeObserver +
+    `beforeprint` → `invalidateSize`) — a column that changed width (the
+    board layout, the phone fold, printing) left part of the map without
+    tiles (the grey right third of the print).
+  - Verified in headless Chromium against the build (13 checks: the 30-day
+    window and its line, show all, the grey row and its age, ×3 on the real
+    layout, a date-line SIGMET under half the map's width, tiles after a
+    widening); phase 2–5 checks, map-check, lazy-check and the sweep clean;
+    2,120 unit tests.
+
 ### OSINT page loads in tiers; the SITREP first (2026-11-24, "the entire page is useless until the whole thing loads … at least enhance how quickly the SITREP section loads")
 The command board was all-or-nothing: `/api/commands` waited 8 s for the
 shared gather (posture for every base, every I&W board, demand, events,

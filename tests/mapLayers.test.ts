@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { straitTone, straitLabel, boardAreas, lineRoutes, inWindow, windowTally, windowHours } from "@/lib/mapLayers";
+import { straitTone, straitLabel, boardAreas, lineRoutes, inWindow, windowTally, windowHours, unwrapPath,
+} from "@/lib/mapLayers";
 
 describe("straits", () => {
   it("act › threat › reporting › quiet — quiet is never calm", () => {
@@ -57,5 +58,20 @@ describe("time window", () => {
   });
   it("tallies kept / hidden / undated", () => {
     expect(windowTally(["2026-11-05T10:00:00Z", "2026-10-01T00:00:00Z", null, "junk"], now, 72)).toEqual({ kept: 3, hidden: 1, undated: 2 });
+  });
+});
+
+describe("shapes across the date line are drawn the short way", () => {
+  it("shifts points so no step exceeds 180°", () => {
+    const out = unwrapPath([[50, 178], [52, -179], [51, -176], [49, 179]]);
+    expect(out.map((p) => p[1])).toEqual([178, 181, 184, 179]);
+    for (let i = 1; i < out.length; i++) expect(Math.abs(out[i][1] - out[i - 1][1])).toBeLessThanOrEqual(180);
+  });
+  it("leaves an ordinary shape alone", () => {
+    const pts: [number, number][] = [[30, 50], [31, 52], [29, 53]];
+    expect(unwrapPath(pts)).toEqual(pts);
+  });
+  it("starts west of the line too", () => {
+    expect(unwrapPath([[10, -178], [12, 177]]).map((p) => p[1])).toEqual([-178, -183]);
   });
 });

@@ -19,7 +19,9 @@ import { haversineKm } from "./geoMath";
 import { normalizeCountryName } from "./countryNames";
 
 export type EventKind = "disaster" | "hazard" | "tropical" | "neo" | "kinetic" | "strike" | "maritime";
-export type EventTone = "red" | "amber" | "sky";
+/** sky = informational, slate = older than the amber window or undated —
+ *  present in the list, never coloured (colour is earned by recency). */
+export type EventTone = "red" | "amber" | "sky" | "slate";
 
 /** One event the map knows about, in the shape the panel renders. */
 export interface EventRow {
@@ -110,7 +112,7 @@ export function lensCounts(rows: EventRow[], ctx: LensContext): Record<EventLens
 }
 
 // ── Grouping by place, then dyad ──
-const TONE_RANK: Record<EventTone, number> = { red: 3, amber: 2, sky: 1 };
+const TONE_RANK: Record<EventTone, number> = { red: 3, amber: 2, sky: 1, slate: 0 };
 
 /** One line in a place: a lead event and the others that share its dyad. */
 export interface EventLine { lead: EventRow; more: EventRow[] }
@@ -157,7 +159,7 @@ export function groupByPlace(rows: EventRow[]): PlaceGroup[] {
     m.set(key, g);
   }
   const groups: PlaceGroup[] = [...m.entries()].map(([key, g]) => {
-    const worst = g.rows.reduce<EventTone>((w, r) => (TONE_RANK[r.tone] > TONE_RANK[w] ? r.tone : w), "sky");
+    const worst = g.rows.reduce<EventTone>((w, r) => (TONE_RANK[r.tone] > TONE_RANK[w] ? r.tone : w), "slate");
     return { key, label: g.label, country: g.country, aor: g.aor, worst, count: g.rows.length, lines: mergeDyads(g.rows) };
   });
   const best = (g: PlaceGroup) => g.lines[0]?.lead.score ?? 0;
@@ -216,4 +218,71 @@ export function gridClusters(points: ClusterPoint[], cellDeg: number): Cluster[]
       bounds: [[Math.min(...lats), Math.min(...lons)], [Math.max(...lats), Math.max(...lons)]] as [[number, number], [number, number]],
     };
   }).sort((a, b) => b.count - a.count);
+}
+
+// ── Conflict rows: colour earned by age and size ──
+// UCDP publishes its candidate events one to two months late and the map's
+// window used to default to "all", so every conflict row read RED — 61 of 61
+// on the world page (2026-12-10). A conflict event is red only while it is
+// RECENT and fatal or large; amber while it is within a month; older (or
+// undated) it stays in the list, grey, with its age said.
+
+export const EVENT_RED_DAYS = 7;
+export const EVENT_AMBER_DAYS = 30;
+/** Fatalities at or above this make an event "large" (UCDP best estimate). */
+export const EVENT_LARGE_FATALITIES = 10;
+
+const DAY_MS = 86_400_000;
+
+/** Age in whole days of a date-only or full ISO stamp; null when undated or unreadable. */
+export function eventAgeDays(timeISO: string | null | undefined, nowMs: number): number | null {
+  if (!timeISO) return null;
+  const t = timeISO.trim();
+  const ms = Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(t) ? `${t}T12:00:00Z` : t);
+  if (!Number.isFinite(ms)) return null;
+  return Math.max(0, Math.floor((nowMs - ms) / DAY_MS));
+}
+
+export function conflictTone(timeISO: string | null | undefined, nowMs: number, size: { fatal: boolean; large: boolean }): EventTone {
+  const age = eventAgeDays(timeISO, nowMs);
+  if (age == null) return "slate";
+  if (age <= EVENT_RED_DAYS) return size.fatal || size.large ? "red" : "amber";
+  if (age <= EVENT_AMBER_DAYS) return "amber";
+  return "slate";
+}
+
+/** "today" · "3 d ago" · "6 wk ago" — the age a grey row shows. */
+export function ageLabel(timeISO: string | null | undefined, nowMs: number): string | null {
+  const a = eventAgeDays(timeISO, nowMs);
+  if (a == null) return null;
+  if (a === 0) return "today";
+  if (a < 14) return `${a} d ago`;
+  if (a < 90) return `${Math.round(a / 7)} wk ago`;
+  return `${Math.round(a / 30)} mo ago`;
+}
+
+/** A conflict point as the map's events list reads it. */
+export interface ConflictPointLite { lat: number; lon: number; name: string; count: number; title?: string; url?: string; src?: string; date?: string; country?: string }
+
+/**
+ * The list fields of one conflict point. UCDP's layout is load-bearing: its
+ * `title` is the ACTOR PAIR ("Government of Yemen vs Forces of …") and its
+ * `name` is the PLACE (`where_coordinates`). The dyad is the title — keying on
+ * the name merged events at one place, not one pair of actors. A capture or a
+ * ReliefWeb situation names no pair, so it carries no dyad.
+ */
+export function conflictRowFields(c: ConflictPointLite, nowMs: number): Pick<EventRow, "title" | "sub" | "tone" | "score" | "timeISO" | "country" | "dyad" | "href"> {
+  const ucdp = c.src === "ucdp" || !c.src;
+  const age = ageLabel(c.date, nowMs);
+  const what = c.title ? c.name : (c.count > 1 ? `${c.count} fatalities` : "armed-conflict event");
+  return {
+    title: c.title || c.name || "Kinetic activity",
+    sub: [what, c.date ? `${c.date}${age ? ` · ${age}` : ""}` : "undated"].filter(Boolean).join(" · "),
+    tone: conflictTone(c.date, nowMs, { fatal: ucdp && c.count >= 1, large: ucdp && c.count >= EVENT_LARGE_FATALITIES }),
+    score: 95 + Math.min(c.count, 40),
+    timeISO: c.date ? `${c.date}T00:00:00Z` : null,
+    country: c.country || null,
+    dyad: ucdp && c.title ? c.title : null,
+    href: c.url,
+  };
 }

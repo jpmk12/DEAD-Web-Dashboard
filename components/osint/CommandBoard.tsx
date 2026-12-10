@@ -559,6 +559,7 @@ export default function CommandBoard({ active }: { active: boolean }) {
       scope={evScope.scope} scopeLabel={evScope.label}
       myFields={myFieldsForMap} sinceMs={data?.sinceMs ?? 0}
       fetchedAt={mapEvents?.fetchedAt ?? null} loading={mapEvents?.loading ?? true} windowNote={mapEvents?.windowNote ?? null}
+      windowLabel={mapEvents?.windowLabel} showAll={mapEvents?.showAll}
       selectedId={selEvent} onFocus={focusOnMap} onHover={hoverOnMap}
       onOpenCountry={(c) => onMapPick({ kind: "country", id: c })}
       canOpenCountry={(c) => !!data && !!findCountry(data.board, c) && !(level === "country" && place.country && lc(place.country) === lc(c))}

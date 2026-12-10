@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   inScope, eventsInScope, applyLens, lensCounts, groupByPlace, mergeDyads, gridClusters, clusterCellDeg,
-  isNewSince, type EventRow,
+  isNewSince, conflictRowFields, conflictTone, ageLabel, eventAgeDays, type EventRow,
 } from "../lib/eventGroups";
 
 const ev = (p: Partial<EventRow> & { id: string }): EventRow => ({
@@ -95,5 +95,60 @@ describe("gridClusters", () => {
   it("no clustering once zoomed in", () => {
     expect(clusterCellDeg(5)).toBeNull();
     expect(clusterCellDeg(2)).toBe(6);
+  });
+});
+
+describe("conflict rows read UCDP's real layout", () => {
+  const NOW = Date.parse("2026-12-10T19:00:00Z");
+  // Verbatim shape from lib/conflictEvents toPoint: title = the actor pair, name = the place.
+  const ucdp = (name: string, date: string, count = 3) => ({ lat: 13.6, lon: 44.0, name, count, title: "Government of Yemen (North Yemen) vs Forces of the Presidential Leadership Council", src: "ucdp", date, country: "Yemen" });
+
+  it("keys the dyad on the actor pair, not the place", () => {
+    const a = conflictRowFields(ucdp("Taiz governorate", "2026-12-08"), NOW);
+    const b = conflictRowFields(ucdp("Southern Marib governorate", "2026-12-07"), NOW);
+    expect(a.dyad).toBe(b.dyad);
+    expect(a.dyad).toMatch(/ vs /);
+    expect(a.title).toMatch(/ vs /);
+    expect(a.sub).toMatch(/^Taiz governorate/);
+  });
+  it("merges five places of one pair into ONE line", () => {
+    const rows = ["Taiz governorate", "Southwestern Yemen", "Dhubab district", "Alam military base", "Southern Marib governorate"].map((n, i) => ({
+      id: `k${i}`, kind: "kinetic" as const, aor: "CENTCOM", lat: 13 + i, lon: 44, ...conflictRowFields(ucdp(n, "2026-12-0" + (i + 1)), NOW),
+    }));
+    const g = groupByPlace(rows);
+    expect(g).toHaveLength(1);
+    expect(g[0].lines).toHaveLength(1);
+    expect(g[0].lines[0].more).toHaveLength(4);
+  });
+  it("a capture or a ReliefWeb situation carries no dyad", () => {
+    expect(conflictRowFields({ lat: 1, lon: 1, name: "Iran", count: 1, title: "Strike on Isfahan", src: "liveuamap", date: "2026-12-09" }, NOW).dyad).toBeNull();
+    expect(conflictRowFields({ lat: 1, lon: 1, name: "Sudan", count: 1, title: "Sudan: Conflict", src: "reliefweb" }, NOW).dyad).toBeNull();
+  });
+  it("colour is earned by age and size", () => {
+    expect(conflictTone("2026-12-08", NOW, { fatal: true, large: false })).toBe("red");
+    expect(conflictTone("2026-12-08", NOW, { fatal: false, large: false })).toBe("amber");
+    expect(conflictTone("2026-11-20", NOW, { fatal: true, large: true })).toBe("amber");
+    expect(conflictTone("2026-10-16", NOW, { fatal: true, large: true })).toBe("slate");
+    expect(conflictTone(null, NOW, { fatal: true, large: true })).toBe("slate");
+    // A two-month-old UCDP row (the 61-red screenshot) is grey and says its age.
+    const old = conflictRowFields(ucdp("Taiz governorate", "2026-10-16", 40), NOW);
+    expect(old.tone).toBe("slate");
+    expect(old.sub).toMatch(/wk ago/);
+    // A capture is never red on its own (own source, size unknown).
+    expect(conflictRowFields({ lat: 1, lon: 1, name: "Iran", count: 1, title: "Strike", src: "liveuamap", date: "2026-12-10" }, NOW).tone).toBe("amber");
+    expect(conflictRowFields({ lat: 1, lon: 1, name: "Sudan", count: 1, title: "Sudan: Conflict", src: "reliefweb" }, NOW).sub).toMatch(/undated/);
+  });
+  it("ages read plainly; a junk stamp is undated", () => {
+    expect(eventAgeDays("2026-12-10", NOW)).toBe(0);
+    expect(ageLabel("2026-12-07", NOW)).toBe("3 d ago");
+    expect(ageLabel("2026-10-16", NOW)).toBe("8 wk ago");
+    expect(eventAgeDays("soon", NOW)).toBeNull();
+    expect(eventAgeDays("2027-01-01", NOW)).toBe(0); // a future stamp is not negative
+  });
+  it("an all-grey place sorts after a coloured one", () => {
+    const mk = (id: string, country: string, tone: "red" | "slate") => ({ id, kind: "kinetic" as const, title: id, sub: "", tone, aor: "AFRICOM", lat: 10, lon: 10, score: 100, country });
+    const g = groupByPlace([mk("a", "Sudan", "slate"), mk("b", "Ethiopia", "red")]);
+    expect(g.map((x) => x.label)).toEqual(["Ethiopia", "Sudan"]);
+    expect(g[1].worst).toBe("slate");
   });
 });

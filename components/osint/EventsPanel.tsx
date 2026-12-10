@@ -22,7 +22,7 @@ import { ExternalLinkIcon } from "@/lib/icons";
 import { haversineKm } from "@/lib/geoMath";
 
 const GLYPH: Record<EventRow["kind"], string> = { tropical: "🌀", neo: "🛫", hazard: "◯", strike: "◆", kinetic: "✸", disaster: "●", maritime: "⚓" };
-const TONE: Record<EventRow["tone"], string> = { red: "text-red-400", amber: "text-amber-400", sky: "text-sky-400" };
+const TONE: Record<EventRow["tone"], string> = { red: "text-red-400", amber: "text-amber-400", sky: "text-sky-400", slate: "text-slate-600" };
 // Type glyph + severity colour for the full disaster feed (the Weather tab's
 // Global Disaster Watch vocabulary — moved here from the map in phase 4).
 const DISASTER_GLYPH: Record<DisasterEvent["type"], string> = {
@@ -46,6 +46,8 @@ export interface EventsPanelProps {
   fetchedAt: number | null;
   loading: boolean;
   windowNote: string | null;
+  windowLabel?: string;
+  showAll?: () => void;
   selectedId: string | null;
   onFocus: (r: EventRow) => void;
   onHover: (r: EventRow | null) => void;
@@ -99,7 +101,7 @@ export default function EventsPanel(p: EventsPanelProps) {
         className={`text-[11px] rounded px-1 -mx-1 ${p.selectedId === r.id ? "bg-sky-500/10 ring-1 ring-sky-500/40" : "hover:bg-slate-800/40"}`}>
         <div className="flex flex-wrap items-baseline gap-x-2">
           <span className={TONE[r.tone]}>{GLYPH[r.kind]}</span>
-          <button onClick={() => p.onFocus(r)} title="Show it on the map" className="text-slate-200 hover:text-sky-300 font-medium text-left min-w-0">{r.title}</button>
+          <button onClick={() => p.onFocus(r)} title="Show it on the map" className={`${r.tone === "slate" ? "text-slate-400" : "text-slate-200"} hover:text-sky-300 font-medium text-left min-w-0`}>{r.title}</button>
           {isNewSince(r, p.sinceMs) && <span className="text-[8px] font-bold uppercase tracking-wider text-emerald-300 border border-emerald-500/40 rounded px-1 py-0.5" title="Dated after your last look">new</span>}
           {r.sub && <span className="text-slate-500 min-w-0">{r.sub}</span>}
           {more.length > 0 && (
@@ -147,7 +149,11 @@ export default function EventsPanel(p: EventsPanelProps) {
           })}
         </span>
         <span className="flex-1" />
-        <span className="text-[9px] text-slate-600 font-mono">{p.windowNote ? `${p.windowNote} · ` : ""}{p.fetchedAt ? `as of ${new Date(p.fetchedAt).toISOString().slice(11, 16)}Z` : ""}</span>
+        <span className="text-[9px] text-slate-600 font-mono" data-ev-window>
+          {p.windowLabel ? `window ${p.windowLabel} · ` : ""}{p.windowNote ? `${p.windowNote} · ` : ""}
+          {p.showAll && <button onClick={p.showAll} className="text-sky-400 hover:text-sky-200 underline decoration-dotted mr-1" title="Set the map's Events window to all — older events stay grey">show all</button>}
+          {p.fetchedAt ? `as of ${new Date(p.fetchedAt).toISOString().slice(11, 16)}Z` : ""}
+        </span>
       </div>
       <div className="px-3 py-2 space-y-2 max-h-[52vh] overflow-y-auto">
         {p.rows != null && groups.length === 0 && (

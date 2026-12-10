@@ -42,7 +42,7 @@ import {
 import type { CommandRow } from "@/lib/commandBoard";
 import {
   straitTone, straitLabel, STRAIT_COLOR, boardAreas, lineRoutes, LINE_LED_COLOR,
-  TIME_WINDOWS, windowHours, inWindow, windowTally, type BoardAreaIn, type TimeWindowKey, type StraitReadLite,
+  TIME_WINDOWS, windowHours, inWindow, windowTally, unwrapPath, type BoardAreaIn, type TimeWindowKey, type StraitReadLite,
 } from "@/lib/mapLayers";
 import { sigmetLine, type Sigmet } from "@/lib/sigmetParse";
 import type { NavWarning } from "@/lib/navWarnParse";
@@ -50,7 +50,7 @@ import type { ConflictZone } from "@/lib/conflictZones";
 import type { LineRead } from "@/lib/lineRead";
 import type { RoomRef } from "@/lib/room";
 import type { Place } from "@/lib/osintPlace";
-import { clusterCellDeg, gridClusters, type EventRow } from "@/lib/eventGroups";
+import { clusterCellDeg, gridClusters, conflictRowFields, conflictTone, ageLabel, EVENT_LARGE_FATALITIES, type EventRow } from "@/lib/eventGroups";
 import type { FpResponse } from "@/lib/forceProtectionClient";
 import { normalizeCountryName } from "@/lib/countryNames";
 import {
@@ -69,6 +69,9 @@ const ENROUTE = HUBS.filter((h) => !h.crf);
 const CRF = HUBS.filter((h) => h.crf);
 const EARTH_NM = 3440.065;
 const AORS: Aor[] = ["NORTHCOM", "SOUTHCOM", "EUCOM", "CENTCOM", "AFRICOM", "INDOPACOM"];
+/** The event window, per browser. v2 = the 30-day default (2026-12-10). */
+const WINDOW_KEY = "crisisMap:window.v2";
+const DEFAULT_WINDOW: TimeWindowKey = "30d";
 const TOGGLE_KEY = "crisisMap:layers";
 
 // Natural Earth 1:110m countries (public/geo, ~56 KB gzip) — fetched once per
@@ -318,6 +321,9 @@ export interface MapEvents {
   loading: boolean;
   /** "N older hidden · M undated kept" under the event window, or null. */
   windowNote: string | null;
+  /** The window's label ("30 d") and, when it hides anything, the door to show all. */
+  windowLabel?: string;
+  showAll?: () => void;
 }
 /** A place the map can open on the board by a click (OSINT phase 4). */
 export type MapPick = RoomRef | { kind: "strait"; id: string };
@@ -413,6 +419,26 @@ function BoundsFitter({ target }: { target: { bounds: Bounds; key: number } | nu
   return null;
 }
 
+// Re-measures the map whenever ITS box changes size. Leaflet measures only on
+// a window resize, so a column that changed width (the board's layout, the
+// phone fold, printing to PDF) left tiles unloaded over part of the map — the
+// grey right third of the 2026-12-10 print. Print gets an explicit pass too:
+// a print reflow does not always reach the observer before the page is drawn.
+function SizeWatcher() {
+  const map = useMap();
+  useEffect(() => {
+    const el = map.getContainer();
+    let raf = 0;
+    const remeasure = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => map.invalidateSize({ pan: false })); };
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(remeasure) : null;
+    ro?.observe(el);
+    const onPrint = () => map.invalidateSize({ pan: false });
+    window.addEventListener("beforeprint", onPrint);
+    return () => { ro?.disconnect(); cancelAnimationFrame(raf); window.removeEventListener("beforeprint", onPrint); };
+  }, [map]);
+  return null;
+}
+
 export default function CrisisMap({ boardAor = null, onPickAor, domain = null, starAors = [], myFields = [], sinceMs = 0, active = true, commandRows = [], onOpenRoom, iwBoards = [], column = false, place = null, fieldAt = null, refreshTick = 0, onSearch, onEvents, onPick, focusEvent = null, hoverEvent = null, hoverCountry = null, onSelectEvent }: CrisisMapProps = {}) {
   const [data, setData] = useState<WeatherThreats>(EMPTY);
   const [tracked, setTracked] = useState<Tracked[]>([]);
@@ -456,9 +482,12 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
   // The event time window — strikes, conflict and maritime incidents only;
   // standing conditions (NEO, storms, hazards, disasters) are never hidden.
   const [timeWindow, setTimeWindow] = useState<TimeWindowKey>(() => {
-    try { const v = typeof window !== "undefined" ? localStorage.getItem("crisisMap:window") : null; return TIME_WINDOWS.some((w) => w.key === v) ? (v as TimeWindowKey) : "all"; } catch { return "all"; }
+    // v2 (2026-12-10): the default moved from "all" to 30 d — with "all", two-
+    // month-old UCDP rows read as today's events. The key changed so a stored
+    // "all" that was only ever the old default does not stick.
+    try { const v = typeof window !== "undefined" ? localStorage.getItem(WINDOW_KEY) : null; return TIME_WINDOWS.some((w) => w.key === v) ? (v as TimeWindowKey) : DEFAULT_WINDOW; } catch { return DEFAULT_WINDOW; }
   });
-  useEffect(() => { try { localStorage.setItem("crisisMap:window", timeWindow); } catch { /* per-browser convenience only */ } }, [timeWindow]);
+  useEffect(() => { try { localStorage.setItem(WINDOW_KEY, timeWindow); } catch { /* per-browser convenience only */ } }, [timeWindow]);
   const [countryPick, setCountryPick] = useState<{ props: CountryFeatureProps; aor: Aor; lat: number; lon: number } | null>(null);
   // Optional precipitation/convection radar (RainViewer) — animated loop.
   type RadarFrame = { time: number; path: string; kind: "past" | "nowcast" };
@@ -974,7 +1003,7 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
   const windowNote = useMemo(() => {
     if (winH == null) return null;
     const t = windowTally([...conflict.map((c) => c.date ?? null), ...(on.acled ? acled.map((e) => e.date) : []), ...(on.maritime ? maritime.map((m) => m.date) : [])], winNow, winH);
-    return t.hidden || t.undated ? `${t.hidden} older hidden${t.undated ? ` · ${t.undated} undated kept` : ""}` : null;
+    return t.hidden || t.undated ? `${t.hidden} older hidden${t.hidden ? " (UCDP publishes 1–2 months late)" : ""}${t.undated ? ` · ${t.undated} undated kept` : ""}` : null;
   }, [conflict, acled, maritime, on.acled, on.maritime, winNow, winH]);
   const straitsShown = useMemo(() => straits.filter((x) => passAor(aorFromCoords(x.lat, x.lon)) && (!worldAuto || ["act", "threat"].includes(straitTone(x)))), [straits, aorFilter, worldAuto]); // eslint-disable-line react-hooks/exhaustive-deps
   const areas = useMemo(() => boardAreas(iwBoards).filter((a) => !worldAuto || a.level === "warning" || a.level === "alert"), [iwBoards, worldAuto]);
@@ -995,8 +1024,8 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
       out.push({
         id: `a-${e.id}`, kind: "strike",
         title: e.notes || `${e.subType} — ${e.location || e.country}`,
-        sub: `ACLED · ${e.subType}${e.fatalities > 0 ? ` · ${e.fatalities} killed` : ""} · ${[e.location, e.country].filter(Boolean).join(", ")}`,
-        tone: "red", aor: eventAor(e.lat, e.lon, e.country), lat: e.lat, lon: e.lon,
+        sub: `ACLED · ${e.subType}${e.fatalities > 0 ? ` · ${e.fatalities} killed` : ""} · ${[e.location, e.country].filter(Boolean).join(", ")}${e.date ? ` · ${e.date}${ageLabel(e.date, winNow) ? ` · ${ageLabel(e.date, winNow)}` : ""}` : " · undated"}`,
+        tone: conflictTone(e.date, winNow, { fatal: e.fatalities > 0, large: e.fatalities >= EVENT_LARGE_FATALITIES }), aor: eventAor(e.lat, e.lon, e.country), lat: e.lat, lon: e.lon,
         score: 130 + Math.min(e.fatalities, 50), // rank at/above NEO ordered-departure
         timeISO: e.date ? `${e.date}T00:00:00Z` : null,
         country: e.country || null, dyad: e.actors || null,
@@ -1004,17 +1033,9 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
     }
     const kinetic = [...conflictShown].filter((c) => passAor(eventAor(c.lat, c.lon, c.country))).sort((a, b) => b.count - a.count).slice(0, 60);
     for (const c of kinetic) {
-      out.push({
-        id: kineticId(c), kind: "kinetic",
-        title: c.title || c.name || "Kinetic activity",
-        sub: [c.title ? c.name : (c.count > 1 ? `${c.count} fatalities` : "armed-conflict event"), c.date].filter(Boolean).join(" · "),
-        tone: "red", aor: eventAor(c.lat, c.lon, c.country), lat: c.lat, lon: c.lon,
-        score: 95 + Math.min(c.count, 40), // rank alongside red disasters / NEO
-        href: c.url, timeISO: c.date ? `${c.date}T00:00:00Z` : null,
-        country: c.country || null,
-        // UCDP names the dyad; a capture or a ReliefWeb situation names a place.
-        dyad: c.src === "ucdp" || !c.src ? (c.title ? c.name : null) : null,
-      });
+      // Title / dyad / colour by age — pure and tested (UCDP's title is the
+      // actor pair, its name the place).
+      out.push({ id: kineticId(c), kind: "kinetic", aor: eventAor(c.lat, c.lon, c.country), lat: c.lat, lon: c.lon, ...conflictRowFields(c, winNow) });
     }
     for (const d of disasters) {
       if (!isSignificant(d)) continue;
@@ -1026,10 +1047,10 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
     for (const t of tropShown) out.push({ id: `t-${t.id}`, kind: "tropical", title: `${t.category} ${t.name}`, sub: `${t.intensityKt ?? "?"} kt · ${t.movement || "—"}`, tone: "sky", aor: aorFromCoords(t.lat as number, t.lon as number), lat: t.lat as number, lon: t.lon as number, score: 70, timeISO: t.lastUpdate || null, country: null });
     for (const m of maritimeShown.slice(0, 30)) {
       const act = /attack|hijack|board|seiz|explosi|strike|fired/i.test(m.label);
-      out.push({ id: `ukmto-${m.id}`, kind: "maritime", title: `UKMTO ${m.ref} · ${m.label}`, sub: m.placement === "area" ? `placed at ${m.area ?? "a named area"} — no position in the report` : (m.area ?? "reported position"), tone: act ? "red" : "amber", aor: aorFromCoords(m.lat, m.lon), lat: m.lat, lon: m.lon, score: act ? 110 : 80, href: m.url, timeISO: m.date ? `${m.date}T00:00:00Z` : null, country: null });
+      out.push({ id: `ukmto-${m.id}`, kind: "maritime", title: `UKMTO ${m.ref} · ${m.label}`, sub: [m.placement === "area" ? `placed at ${m.area ?? "a named area"} — no position in the report` : (m.area ?? "reported position"), m.date ? `${m.date}${ageLabel(m.date, winNow) ? ` · ${ageLabel(m.date, winNow)}` : ""}` : "undated"].join(" · "), tone: conflictTone(m.date, winNow, { fatal: act, large: false }), aor: aorFromCoords(m.lat, m.lon), lat: m.lat, lon: m.lon, score: act ? 110 : 80, href: m.url, timeISO: m.date ? `${m.date}T00:00:00Z` : null, country: null });
     }
     return out.sort((a, b) => b.score - a.score);
-  }, [disasters, hazShown, neoPins, tropShown, conflictShown, acledShown, maritimeShown, aorFilter]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [disasters, hazShown, neoPins, tropShown, conflictShown, acledShown, maritimeShown, aorFilter, winNow]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Hand the events to the board (its Events section groups them by place).
   const onEventsRef = useRef(onEvents);
@@ -1068,8 +1089,12 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
   const conflictSingle = useMemo(() => singles(conflictClusters), [conflictClusters]); // eslint-disable-line react-hooks/exhaustive-deps
   const acledSingle = useMemo(() => singles(acledClusters), [acledClusters]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    onEventsRef.current?.({ rows: items, allDisasters, fetchedAt, loading, windowNote });
-  }, [items, allDisasters, fetchedAt, loading, windowNote]);
+    onEventsRef.current?.({
+      rows: items, allDisasters, fetchedAt, loading, windowNote,
+      windowLabel: TIME_WINDOWS.find((w) => w.key === timeWindow)?.label ?? timeWindow,
+      showAll: timeWindow !== "all" && windowNote && /^[1-9]/.test(windowNote) ? () => setTimeWindow("all") : undefined,
+    });
+  }, [items, allDisasters, fetchedAt, loading, windowNote, timeWindow]);
 
   // Mil aircraft after the AOR + mobility-only filters (shared by markers + count).
   const milShown = useMemo(
@@ -1450,6 +1475,7 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
             ))}
             <ZoomWatcher onZoom={setZoom} />
             <Flyer target={flyTo} />
+            <SizeWatcher />
             <BoundsFitter target={fitTarget} />
 
             {/* Combatant commands — a pane under every other vector layer
@@ -1529,7 +1555,7 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
             {on.routes && routes.map((r) => (
               <Fragment key={`ln-${r.id}`}>
                 {r.legs.map((l, j) => (
-                  <Polyline key={`ln-${r.id}-${j}`} positions={l.path} pathOptions={{ color: LINE_LED_COLOR[l.led], weight: 2.5, opacity: r.status === "execution" ? 0.95 : 0.7, dashArray: r.status === "execution" ? undefined : "8 6" }}>
+                  <Polyline key={`ln-${r.id}-${j}`} positions={unwrapPath(l.path)} pathOptions={{ color: LINE_LED_COLOR[l.led], weight: 2.5, opacity: r.status === "execution" ? 0.95 : 0.7, dashArray: r.status === "execution" ? undefined : "8 6" }}>
                     <Popup><div className="text-[12px] font-mono leading-tight max-w-[260px]">
                       <div className="font-bold text-sm">{r.label}</div>
                       <div className="text-slate-600">{r.dayLabel} · {r.status}</div>
@@ -1585,8 +1611,8 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
                   <div className="text-slate-500 mt-1">NWS Aviation Weather Center — verify with a current briefing</div>
                 </div></Popup>
               );
-              if (x.points.length >= 3) return <Polygon key={`sg-${x.id}`} positions={x.points} pathOptions={{ color: col, weight: 1.2, opacity: 0.85, fillColor: col, fillOpacity: x.tone === "red" ? 0.18 : 0.1 }}>{popup}</Polygon>;
-              if (x.points.length === 2) return <Polyline key={`sg-${x.id}`} positions={x.points} pathOptions={{ color: col, weight: 3, opacity: 0.8 }}>{popup}</Polyline>;
+              if (x.points.length >= 3) return <Polygon key={`sg-${x.id}`} positions={unwrapPath(x.points)} pathOptions={{ color: col, weight: 1.2, opacity: 0.85, fillColor: col, fillOpacity: x.tone === "red" ? 0.18 : 0.1 }}>{popup}</Polygon>;
+              if (x.points.length === 2) return <Polyline key={`sg-${x.id}`} positions={unwrapPath(x.points)} pathOptions={{ color: col, weight: 3, opacity: 0.8 }}>{popup}</Polyline>;
               return <CircleMarker key={`sg-${x.id}`} center={x.points[0]} radius={7} pathOptions={{ color: col, fillColor: col, fillOpacity: 0.4, weight: 1 }}>{popup}</CircleMarker>;
             })}
 
@@ -1626,7 +1652,7 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
               return (
                 <Fragment key={`nw-${w.id}`}>
                   {w.shapes.map((sh, j) => sh.kind === "polygon"
-                    ? <Polygon key={j} positions={sh.points} pathOptions={{ color: col, weight: 1.2, opacity: 0.85, fillColor: col, fillOpacity: 0.12, dashArray: "5 3" }}>{popup}</Polygon>
+                    ? <Polygon key={j} positions={unwrapPath(sh.points)} pathOptions={{ color: col, weight: 1.2, opacity: 0.85, fillColor: col, fillOpacity: 0.12, dashArray: "5 3" }}>{popup}</Polygon>
                     : sh.kind === "circle"
                       ? <Circle key={j} center={sh.points[0]} radius={(sh.radiusNm ?? 1) * 1852} pathOptions={{ color: col, weight: 1.2, opacity: 0.85, fillColor: col, fillOpacity: 0.12, dashArray: "5 3" }}>{popup}</Circle>
                       : sh.points.map((pt, k) => <CircleMarker key={`${j}-${k}`} center={pt} radius={5} pathOptions={{ color: col, fillColor: col, fillOpacity: 0.5, weight: 1 }}>{popup}</CircleMarker>))}
@@ -1681,7 +1707,7 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
               const popup = <Popup><GpsAreaPopup a={a} col={col} /></Popup>;
               if (a.kind === "polygon" && a.points) {
                 return (
-                  <Polygon key={`gpst-${a.id}`} positions={a.points.map((p) => [p.lat, p.lon] as [number, number])}
+                  <Polygon key={`gpst-${a.id}`} positions={unwrapPath(a.points.map((p) => [p.lat, p.lon] as [number, number]))}
                     pathOptions={{ color: col, fillColor: col, fillOpacity: now ? 0.1 : 0.03, weight: 1.5, opacity: now ? 0.85 : 0.55, dashArray: dash }}>
                     {popup}
                   </Polygon>
@@ -1776,13 +1802,13 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
             {/* En route air-bridge corridors (great-circle) */}
             {on.bridges && AIR_BRIDGES.map((seq, bi) => seq.slice(0, -1).map((icao, li) => {
               const a = HUB_BY_ICAO.get(icao), b2 = HUB_BY_ICAO.get(seq[li + 1]);
-              return a && b2 ? <Polyline key={`br-${bi}-${li}`} positions={gcLine(a.lat, a.lon, b2.lat, b2.lon)} pathOptions={{ color: "#64748b", weight: 1, opacity: 0.45, dashArray: "1 5" }} /> : null;
+              return a && b2 ? <Polyline key={`br-${bi}-${li}`} positions={unwrapPath(gcLine(a.lat, a.lon, b2.lat, b2.lon))} pathOptions={{ color: "#64748b", weight: 1, opacity: 0.45, dashArray: "1 5" }} /> : null;
             }))}
 
             {/* Reach rings — selected airframe's nominal one-way radius around CRF nodes. */}
-            {on.rings && CRF.map((h) => <Polyline key={`ring-${h.icao}`} positions={geodesicRing(h.lat, h.lon, reach)} pathOptions={{ color: "#5eead4", weight: 1, opacity: 0.3, dashArray: "3 6" }} />)}
+            {on.rings && CRF.map((h) => <Polyline key={`ring-${h.icao}`} positions={unwrapPath(geodesicRing(h.lat, h.lon, reach))} pathOptions={{ color: "#5eead4", weight: 1, opacity: 0.3, dashArray: "3 6" }} />)}
             {/* AR-extended reach (illustrative single refueling). */}
-            {on.ar && CRF.map((h) => <Polyline key={`ar-${h.icao}`} positions={geodesicRing(h.lat, h.lon, reach + AR_EXTENSION_NM)} pathOptions={{ color: "#38bdf8", weight: 1, opacity: 0.22, dashArray: "1 7" }} />)}
+            {on.ar && CRF.map((h) => <Polyline key={`ar-${h.icao}`} positions={unwrapPath(geodesicRing(h.lat, h.lon, reach + AR_EXTENSION_NM))} pathOptions={{ color: "#38bdf8", weight: 1, opacity: 0.22, dashArray: "1 7" }} />)}
 
             {on.lines && CRF.length > 0 && significant.map((d) => {
               const near = nearest(CRF, d.lat as number, d.lon as number);
@@ -1902,8 +1928,8 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
               const vec = !fc && motion ? destPoint(lat, lon, t.movementDeg as number, (t.movementKt as number) * 24) : null;
               return (
                 <Fragment key={`t-${t.id}`}>
-                  {fc && <Polygon positions={fc.cone} pathOptions={{ color: "#38bdf8", weight: 1, opacity: 0.4, fillColor: "#38bdf8", fillOpacity: 0.08 }} />}
-                  {fc && <Polyline positions={fc.track} pathOptions={{ color: "#38bdf8", weight: 1.5, opacity: 0.85 }} />}
+                  {fc && <Polygon positions={unwrapPath(fc.cone)} pathOptions={{ color: "#38bdf8", weight: 1, opacity: 0.4, fillColor: "#38bdf8", fillOpacity: 0.08 }} />}
+                  {fc && <Polyline positions={unwrapPath(fc.track)} pathOptions={{ color: "#38bdf8", weight: 1.5, opacity: 0.85 }} />}
                   {vec && <Polyline positions={[[lat, lon], vec]} pathOptions={{ color: "#38bdf8", weight: 1.5, opacity: 0.7, dashArray: "4 4" }} />}
                   <Marker position={[lat, lon]} icon={tropicalIcon} eventHandlers={{ click: () => pick(`t-${t.id}`, lat, lon) }}>
                     {on.labels && <Tooltip permanent direction="top" offset={[0, -6]} className="cm-label cm-crisis">{t.category} {t.name}{t.intensityKt != null ? ` ${t.intensityKt}kt` : ""}</Tooltip>}

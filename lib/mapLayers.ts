@@ -147,3 +147,25 @@ export function windowTally(times: (string | null | undefined)[], nowMs: number,
   }
   return { kept, hidden, undated };
 }
+
+/**
+ * A shape that crosses the date line, drawn as-is, runs the LONG way round the
+ * world: a SIGMET from 178°E to −178° became a band across the whole map
+ * (2026-12-10). Shift each point by ±360° so consecutive points are never more
+ * than 180° apart; Leaflet then draws the short way (longitudes past ±180 are
+ * fine on a wrapped map). Points are [lat, lon].
+ */
+export function unwrapPath(pts: [number, number][]): [number, number][] {
+  const out: [number, number][] = [];
+  let prev: number | null = null;
+  for (const [lat, lon0] of pts) {
+    let lon = lon0;
+    if (prev != null && Number.isFinite(lon)) {
+      while (lon - prev > 180) lon -= 360;
+      while (lon - prev < -180) lon += 360;
+    }
+    out.push([lat, lon]);
+    if (Number.isFinite(lon)) prev = lon;
+  }
+  return out;
+}
