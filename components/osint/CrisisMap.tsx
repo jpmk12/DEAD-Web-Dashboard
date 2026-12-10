@@ -16,8 +16,15 @@ import {
 import { AMC_HUBS } from "@/lib/amcHubs";
 import { GATEWAYS } from "@/lib/airfields";
 import { countryCentroid } from "@/lib/countryCentroids";
-import ForceWatchBoard from "./ForceWatchBoard";
-import { aorFromCoords, AOR_LABELS, type Aor } from "@/lib/aor";
+import { aorFromCoords, classifyAor, AOR_LABELS, type Aor } from "@/lib/aor";
+
+/** An event's command: the country its source names decides (the Unified
+ *  Command Plan assigns by country — Aleppo at 36.2°N is CENTCOM, not EUCOM by
+ *  latitude); coordinates only when no country is named. */
+function eventAor(lat: number, lon: number, country?: string | null): Aor | null {
+  const a = country ? classifyAor({ lat, lon, name: country }) : aorFromCoords(lat, lon);
+  return a === "UNKNOWN" ? null : a;
+}
 import { ringLevelLabel, APPROACH_FLOOR_FT, type GpsArea } from "@/lib/gpsNotams";
 import { FC_MAP_LAYERS, type FunctionalCommand } from "@/lib/functionalCommands";
 import { isMobilityType, isTankerType } from "@/lib/aircraftTypes";
@@ -43,6 +50,8 @@ import type { ConflictZone } from "@/lib/conflictZones";
 import type { LineRead } from "@/lib/lineRead";
 import type { RoomRef } from "@/lib/room";
 import type { Place } from "@/lib/osintPlace";
+import { clusterCellDeg, gridClusters, type EventRow } from "@/lib/eventGroups";
+import type { FpResponse } from "@/lib/forceProtectionClient";
 import { normalizeCountryName } from "@/lib/countryNames";
 import {
   autoLayers, autoName, mergeLayers, toggleOverride, sanitizeOverrides, levelBounds, geometryBounds,
@@ -185,6 +194,22 @@ const trackedIcon = glyph(`<span style="color:#94a3b8;font-size:11px">◇</span>
 const tropicalIcon = glyph(`<span style="font-size:15px">🌀</span>`, 16);
 const neoDepartIcon = glyph(`<span style="color:#fca5a5;font-size:13px">🛫</span>`);
 const neoLevel4Icon = glyph(`<span style="color:#fca5a5;font-size:12px">⛔</span>`, 13);
+/** A cluster of events in one place at low zoom (lib/eventGroups): the count, ringed in the layer's colour. */
+const clusterIcons = new Map<string, L.DivIcon>();
+function clusterIcon(count: number, color: string, mark = ""): L.DivIcon {
+  const k = `${count}|${color}|${mark}`;
+  const hit = clusterIcons.get(k);
+  if (hit) return hit;
+  const size = count >= 50 ? 30 : count >= 10 ? 26 : 22;
+  const icon = L.divIcon({
+    className: "",
+    iconSize: [size, size],
+    iconAnchor: [size / 2, size / 2],
+    html: `<div style="width:${size}px;height:${size}px;border-radius:50%;border:2px solid ${color};background:rgba(2,6,23,.82);color:#f8fafc;font:700 10px/1 ui-monospace,monospace;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 3px ${color}33">${mark ? `<span style="color:${color};margin-right:1px">${mark}</span>` : ""}${count}</div>`,
+  });
+  clusterIcons.set(k, icon);
+  return icon;
+}
 const acledIcon = glyph(`<span style="color:#f87171;font-size:12px;font-weight:900">◆</span>`, 12);
 // UKMTO maritime incidents: a reported position is solid; an entry placed at a
 // named sea area's centroid is hollow — a dot that is not a fix must not look
@@ -282,10 +307,20 @@ const PRESETS: { name: string; desc: string; on: Record<LayerKey, boolean> }[] =
   { name: "Force", desc: "Force-protection focus — your watched countries/bases foregrounded, with conflict, ACLED strikes, NEO advisories, disasters, and GPS interference; node/reach clutter dimmed.", on: preset(["commands", "iwareas", "straits", "forces", "conflict", "acled", "neo", "disasters", "gps", "tracked", "labels"]) },
 ];
 interface Tracked { label: string; lat: number; lon: number; home?: boolean }
-interface Item { id: string; kind: "disaster" | "hazard" | "tropical" | "neo" | "kinetic" | "strike"; title: string; sub: string; tone: "red" | "amber" | "sky"; aor: Aor | null; lat: number; lon: number; score: number; href?: string; /** When the event happened / was published — null when the source carries no time. */ timeISO?: string | null }
-type EventLens = "all" | "near" | "new";
-/** "Near my airfields" lens radius. */
-const NEAR_MY_KM = 600;
+// An event the map knows about — the level panel groups and lists them
+// (lib/eventGroups); the map draws them.
+type Item = EventRow;
+/** Everything the map hands the board's Events section (OSINT phase 4). */
+export interface MapEvents {
+  rows: EventRow[];
+  allDisasters: DisasterEvent[];
+  fetchedAt: number | null;
+  loading: boolean;
+  /** "N older hidden · M undated kept" under the event window, or null. */
+  windowNote: string | null;
+}
+/** A place the map can open on the board by a click (OSINT phase 4). */
+export type MapPick = RoomRef | { kind: "strait"; id: string };
 /** How many drawn layers the folded inline legend names before "+N". */
 const LEGEND_SHORT = 6;
 
@@ -319,8 +354,8 @@ export interface CrisisMapProps {
    *  areas layer outlines them. Absent = no areas. */
   iwBoards?: BoardAreaIn[];
   /** Rendered in a column beside the OSINT level panel (option A, phase 2):
-   *  the force rail stacks under the map instead of beside it, and the map
-   *  is a little shorter so the toolbar, map and rail share one sticky column. */
+   *  the map is a little shorter so the toolbar and the map share one sticky
+   *  column. (The posture rail and the events list left the map in phase 4.) */
   column?: boolean;
   /** The board's ONE place (lib/osintPlace). "Auto · by level" draws the
    *  place's layers and the map fits to its extent (lib/mapLevel). Absent =
@@ -331,6 +366,19 @@ export interface CrisisMapProps {
   fieldAt?: { lat: number; lon: number } | null;
   /** Bumps when the board's ↻ is pressed — one refresh for the page. */
   refreshTick?: number;
+  /** Events go to the board (phase 4): the map keeps no list of its own. */
+  onEvents?: (e: MapEvents) => void;
+  /** A click on a country, strait, board box or field opens that place —
+   *  true when the board took it (no popup then); false keeps the popup. */
+  onPick?: (p: MapPick) => boolean;
+  /** An event the board's list asks the map to show (flies + rings it). */
+  focusEvent?: { id: string; lat: number; lon: number; key: number } | null;
+  /** An event row the pointer is on — drawn as a ring on the map. */
+  hoverEvent?: { lat: number; lon: number } | null;
+  /** A country row the pointer is on — outlined on the map. */
+  hoverCountry?: string | null;
+  /** The map's own pick of an event (a marker click) — the board marks the row. */
+  onSelectEvent?: (id: string | null) => void;
   /** A search the board can answer by SELECTING a place (an ICAO or a
    *  country on the board) — true when it did; else the map flies to a hub. */
   onSearch?: (q: string) => boolean;
@@ -341,16 +389,6 @@ const EMPTY: WeatherThreats = {
   summary: { extreme: 0, severe: 0, lifeThreatening: 0, total: 0, topEvent: null, disasters: 0, disastersRed: 0, hazardLocations: 0 },
 };
 const isSignificant = (d: DisasterEvent) => d.severity === "red" || d.nearLocations.length > 0 || (d.hadrScore ?? 0) >= 55;
-
-// Type glyph + severity colour for the "All disasters" full-feed expander
-// (mirrors the Weather tab's Global Disaster Watch vocabulary).
-const DISASTER_GLYPH: Record<DisasterEvent["type"], string> = {
-  earthquake: "⊕", cyclone: "🌀", flood: "≈", volcano: "⛰", drought: "☼",
-  tsunami: "≋", epidemic: "✚", wildfire: "🔥", other: "•",
-};
-const DISASTER_SEV_TEXT: Record<DisasterEvent["severity"], string> = {
-  red: "text-red-400", orange: "text-orange-400", green: "text-emerald-500", unknown: "text-slate-400",
-};
 
 function ZoomWatcher({ onZoom }: { onZoom: (z: number) => void }) {
   useMapEvents({ zoomend: (e) => onZoom(e.target.getZoom()) });
@@ -375,11 +413,12 @@ function BoundsFitter({ target }: { target: { bounds: Bounds; key: number } | nu
   return null;
 }
 
-export default function CrisisMap({ boardAor = null, onPickAor, domain = null, starAors = [], myFields = [], sinceMs = 0, active = true, commandRows = [], onOpenRoom, iwBoards = [], column = false, place = null, fieldAt = null, refreshTick = 0, onSearch }: CrisisMapProps = {}) {
+export default function CrisisMap({ boardAor = null, onPickAor, domain = null, starAors = [], myFields = [], sinceMs = 0, active = true, commandRows = [], onOpenRoom, iwBoards = [], column = false, place = null, fieldAt = null, refreshTick = 0, onSearch, onEvents, onPick, focusEvent = null, hoverEvent = null, hoverCountry = null, onSelectEvent }: CrisisMapProps = {}) {
   const [data, setData] = useState<WeatherThreats>(EMPTY);
   const [tracked, setTracked] = useState<Tracked[]>([]);
   const [advisories, setAdvisories] = useState<TravelAdvisory[]>([]);
   const [forces, setForces] = useState<ForceAssessment[]>([]);
+  const [fpSources, setFpSources] = useState<FpResponse["sources"] | null>(null);
   const [milair, setMilair] = useState<MilAc[]>([]);
   const [ships, setShips] = useState<Vessel[]>([]);
   const [airfieldCaps, setAirfieldCaps] = useState<Record<string, { lengthFt: number; surface: string; lighted: boolean; cls: string }>>({});
@@ -505,11 +544,6 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
   const aorFilter: Aor | "ALL" = boardAor ?? "ALL";
   const pickAor = (a: Aor | "ALL") => onPickAor?.(a === "ALL" ? null : a);
   // Events lens: everything / within reach of my airfields / new since my last look.
-  const [lens, setLens] = useState<EventLens>("all");
-  const [watchGroupsOpen, setWatchGroupsOpen] = useState<Set<string>>(new Set()); // collapsed = present in set
-  const [showAllDisasters, setShowAllDisasters] = useState(false);
-  const [disType, setDisType] = useState<Set<DisasterEvent["type"]>>(new Set());
-  const [disAor, setDisAor] = useState<Aor | "ALL">("ALL");
   const [search, setSearch] = useState("");
   const [fullscreen, setFullscreen] = useState(false);
   // The legend sits inline on the map: what is drawn, always; the full key folds open.
@@ -633,7 +667,7 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
       .then((d: { advisories?: TravelAdvisory[] } | null) => { if (Array.isArray(d?.advisories)) setAdvisories(d!.advisories); })
       .catch(() => {});
     getForceProtectionData()
-      .then((d) => { if (Array.isArray(d.assessments)) setForces(d.assessments); })
+      .then((d) => { if (Array.isArray(d.assessments)) setForces(d.assessments); setFpSources(d.sources ?? null); })
       .catch(() => {});
     type ConflictPt = { lat: number; lon: number; name: string; count: number; title?: string; url?: string; src?: "ucdp" | "reliefweb" | "liveuamap"; date?: string; country?: string };
     // Stale-while-revalidate: paint last-known conflict points instantly, then
@@ -915,7 +949,7 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
   const conflictShown = useMemo(() => conflict.filter((c) => inWindow(c.date ?? null, winNow, winH)), [conflict, winNow, winH]);
   const kineticEvents = useMemo(
     () => [...conflictShown]
-      .filter((c) => passAor(aorFromCoords(c.lat, c.lon)))
+      .filter((c) => passAor(eventAor(c.lat, c.lon, c.country)))
       .sort((a, b) => b.count - a.count)
       .slice(0, 10),
     [conflictShown, aorFilter], // eslint-disable-line react-hooks/exhaustive-deps
@@ -924,7 +958,7 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
   // ACLED structured strikes (AOR-filtered). Rendered as precise markers and
   // the deadliest/most-recent promoted into the crisis list as kind "strike".
   const acledShown = useMemo(
-    () => acled.filter((e) => passAor(aorFromCoords(e.lat, e.lon)) && inWindow(e.date, winNow, winH)),
+    () => acled.filter((e) => passAor(eventAor(e.lat, e.lon, e.country)) && inWindow(e.date, winNow, winH)),
     [acled, aorFilter, winNow, winH], // eslint-disable-line react-hooks/exhaustive-deps
   );
   // UKMTO incidents with a place on the map (reported or area-placed), AOR-filtered.
@@ -949,59 +983,94 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
   const czShown = useMemo(() => czones.map((z) => ({ ...z, points: z.points.filter((p) => passAor(aorFromCoords(p.lat, p.lon))) })).filter((z) => z.points.length), [czones, aorFilter]); // eslint-disable-line react-hooks/exhaustive-deps
   const navShown = useMemo(() => navWarns.filter((w) => { const p = w.shapes[0]?.points[0]; return p && passAor(aorFromCoords(p[0], p[1])); }), [navWarns, aorFilter]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Ranked list (the map's table of contents).
+  // The events the board lists (OSINT phase 4): grouped by place there.
+  // Conflict and ACLED load always and feed this whatever the layer toggles
+  // say — the list is the picture, the toggles are what is drawn. UKMTO loads
+  // only while its layer is on (it is on by level at a command, a strait and
+  // an airfield), so maritime rows appear there.
   const items: Item[] = useMemo(() => {
     const out: Item[] = [];
-    if (on.acled) {
-      const top = [...acledShown].sort((a, b) => (b.fatalities - a.fatalities) || b.date.localeCompare(a.date)).slice(0, 8);
-      for (const e of top) {
-        out.push({
-          id: `a-${e.id}`,
-          kind: "strike",
-          title: e.notes || `${e.subType} — ${e.location || e.country}`,
-          sub: `ACLED · ${e.subType}${e.fatalities > 0 ? ` · ${e.fatalities} killed` : ""} · ${[e.location, e.country].filter(Boolean).join(", ")}`,
-          tone: "red",
-          aor: aorFromCoords(e.lat, e.lon),
-          lat: e.lat, lon: e.lon,
-          score: 130 + Math.min(e.fatalities, 50), // rank at/above NEO ordered-departure
-          timeISO: e.date ? `${e.date}T00:00:00Z` : null,
-        });
-      }
+    const strikes = [...acledShown].sort((a, b) => (b.fatalities - a.fatalities) || b.date.localeCompare(a.date)).slice(0, 40);
+    for (const e of strikes) {
+      out.push({
+        id: `a-${e.id}`, kind: "strike",
+        title: e.notes || `${e.subType} — ${e.location || e.country}`,
+        sub: `ACLED · ${e.subType}${e.fatalities > 0 ? ` · ${e.fatalities} killed` : ""} · ${[e.location, e.country].filter(Boolean).join(", ")}`,
+        tone: "red", aor: eventAor(e.lat, e.lon, e.country), lat: e.lat, lon: e.lon,
+        score: 130 + Math.min(e.fatalities, 50), // rank at/above NEO ordered-departure
+        timeISO: e.date ? `${e.date}T00:00:00Z` : null,
+        country: e.country || null, dyad: e.actors || null,
+      });
     }
-    if (on.conflict) {
-      for (const c of kineticEvents.slice(0, 8)) {
-        out.push({
-          id: kineticId(c),
-          kind: "kinetic",
-          title: c.title || c.name || "Kinetic activity",
-          sub: [c.title ? c.name : (c.count > 1 ? `${c.count} fatalities` : "armed-conflict event"), c.date].filter(Boolean).join(" · "),
-          tone: "red",
-          aor: aorFromCoords(c.lat, c.lon),
-          lat: c.lat, lon: c.lon,
-          score: 95 + Math.min(c.count, 40), // rank alongside red disasters / NEO
-          href: c.url,
-          timeISO: c.date ? `${c.date}T00:00:00Z` : null,
-        });
-      }
+    const kinetic = [...conflictShown].filter((c) => passAor(eventAor(c.lat, c.lon, c.country))).sort((a, b) => b.count - a.count).slice(0, 60);
+    for (const c of kinetic) {
+      out.push({
+        id: kineticId(c), kind: "kinetic",
+        title: c.title || c.name || "Kinetic activity",
+        sub: [c.title ? c.name : (c.count > 1 ? `${c.count} fatalities` : "armed-conflict event"), c.date].filter(Boolean).join(" · "),
+        tone: "red", aor: eventAor(c.lat, c.lon, c.country), lat: c.lat, lon: c.lon,
+        score: 95 + Math.min(c.count, 40), // rank alongside red disasters / NEO
+        href: c.url, timeISO: c.date ? `${c.date}T00:00:00Z` : null,
+        country: c.country || null,
+        // UCDP names the dyad; a capture or a ReliefWeb situation names a place.
+        dyad: c.src === "ucdp" || !c.src ? (c.title ? c.name : null) : null,
+      });
     }
     for (const d of disasters) {
       if (!isSignificant(d)) continue;
       const near = d.nearLocations.length > 0;
-      out.push({ id: `d-${d.id}`, kind: "disaster", title: d.title, sub: near ? `Near ${d.nearLocations.join(", ")}` : (d.country || d.type), tone: d.severity === "red" || (d.hadrScore ?? 0) >= 60 ? "red" : "amber", aor: d.aor === "UNKNOWN" ? null : d.aor, lat: d.lat as number, lon: d.lon as number, score: (d.hadrScore ?? 0) + (near ? 55 : 0), href: d.link, timeISO: d.time || null });
+      out.push({ id: `d-${d.id}`, kind: "disaster", title: d.title, sub: near ? `Near ${d.nearLocations.join(", ")}` : (d.country || d.type), tone: d.severity === "red" || (d.hadrScore ?? 0) >= 60 ? "red" : "amber", aor: d.aor === "UNKNOWN" ? null : d.aor, lat: d.lat as number, lon: d.lon as number, score: (d.hadrScore ?? 0) + (near ? 55 : 0), href: d.link, timeISO: d.time || null, country: d.country || null });
     }
-    for (const z of hazShown) out.push({ id: `hz-${z.label}`, kind: "hazard", title: z.label, sub: z.flags.join(" · "), tone: z.severity === "severe" ? "red" : "amber", aor: aorFromCoords(z.lat, z.lon), lat: z.lat, lon: z.lon, score: z.severity === "severe" ? 75 : 45, timeISO: null });
-    for (const { a, pos } of neoPins) { const evac = a.orderedDeparture || a.authorizedDeparture; if (!evac) continue; out.push({ id: `neo-${a.country}`, kind: "neo", title: a.country, sub: a.orderedDeparture ? "Ordered departure" : "Authorized departure", tone: a.orderedDeparture ? "red" : "amber", aor: a.aor === "UNKNOWN" ? null : (a.aor as Aor), lat: pos[0], lon: pos[1], score: a.orderedDeparture ? 120 : 85, href: a.link, timeISO: a.pubDate || null }); }
-    for (const t of tropShown) out.push({ id: `t-${t.id}`, kind: "tropical", title: `${t.category} ${t.name}`, sub: `${t.intensityKt ?? "?"} kt · ${t.movement || "—"}`, tone: "sky", aor: aorFromCoords(t.lat as number, t.lon as number), lat: t.lat as number, lon: t.lon as number, score: 70, timeISO: t.lastUpdate || null });
+    for (const z of hazShown) out.push({ id: `hz-${z.label}`, kind: "hazard", title: z.label, sub: z.flags.join(" · "), tone: z.severity === "severe" ? "red" : "amber", aor: aorFromCoords(z.lat, z.lon), lat: z.lat, lon: z.lon, score: z.severity === "severe" ? 75 : 45, timeISO: null, country: null });
+    for (const { a, pos } of neoPins) { const evac = a.orderedDeparture || a.authorizedDeparture; if (!evac) continue; out.push({ id: `neo-${a.country}`, kind: "neo", title: a.country, sub: a.orderedDeparture ? "Ordered departure" : "Authorized departure", tone: a.orderedDeparture ? "red" : "amber", aor: a.aor === "UNKNOWN" ? null : (a.aor as Aor), lat: pos[0], lon: pos[1], score: a.orderedDeparture ? 120 : 85, href: a.link, timeISO: a.pubDate || null, country: a.country }); }
+    for (const t of tropShown) out.push({ id: `t-${t.id}`, kind: "tropical", title: `${t.category} ${t.name}`, sub: `${t.intensityKt ?? "?"} kt · ${t.movement || "—"}`, tone: "sky", aor: aorFromCoords(t.lat as number, t.lon as number), lat: t.lat as number, lon: t.lon as number, score: 70, timeISO: t.lastUpdate || null, country: null });
+    for (const m of maritimeShown.slice(0, 30)) {
+      const act = /attack|hijack|board|seiz|explosi|strike|fired/i.test(m.label);
+      out.push({ id: `ukmto-${m.id}`, kind: "maritime", title: `UKMTO ${m.ref} · ${m.label}`, sub: m.placement === "area" ? `placed at ${m.area ?? "a named area"} — no position in the report` : (m.area ?? "reported position"), tone: act ? "red" : "amber", aor: aorFromCoords(m.lat, m.lon), lat: m.lat, lon: m.lon, score: act ? 110 : 80, href: m.url, timeISO: m.date ? `${m.date}T00:00:00Z` : null, country: null });
+    }
     return out.sort((a, b) => b.score - a.score);
-  }, [disasters, hazShown, neoPins, tropShown, kineticEvents, acledShown, on.conflict, on.acled]);
+  }, [disasters, hazShown, neoPins, tropShown, conflictShown, acledShown, maritimeShown, aorFilter]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // NEW since your last look: only events that carry a time can claim it —
-  // an undated row is never marked new (a guess is not a marker).
-  const isNew = useCallback((it: Item) => !!sinceMs && !!it.timeISO && Date.parse(it.timeISO) > sinceMs, [sinceMs]);
-  const nearMine = useCallback((it: Item) => myFields.some((f) => km(f.lat, f.lon, it.lat, it.lon) <= NEAR_MY_KM), [myFields]);
+  // Hand the events to the board (its Events section groups them by place).
+  const onEventsRef = useRef(onEvents);
+  onEventsRef.current = onEvents;
+  // The GeoJSON layer binds its click once; read the latest pick through a ref.
+  const onPickRef = useRef(onPick);
+  onPickRef.current = onPick;
+  // A marker click on the map marks the row in the board's Events list.
+  const onSelectRef = useRef(onSelectEvent);
+  onSelectRef.current = onSelectEvent;
+  useEffect(() => { onSelectRef.current?.(selected); }, [selected]);
+  // The board's list asks the map to show an event.
+  useEffect(() => {
+    if (!focusEvent) return;
+    setSelected(focusEvent.id);
+    setFlyTo({ lat: focusEvent.lat, lon: focusEvent.lon, zoom: 5, key: focusEvent.key });
+  }, [focusEvent?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The country row under the pointer, outlined on the map.
+  const hoverFeature = useMemo(() => {
+    if (!hoverCountry || !countriesFc) return null;
+    const want = normalizeCountryName(hoverCountry).toLowerCase();
+    return countriesFc.features.find((x) => [x.properties.name, x.properties.admin].some((n) => n && normalizeCountryName(n).toLowerCase() === want)) ?? null;
+  }, [hoverCountry, countriesFc]);
+  // Conflict and ACLED points cluster by place at low zoom (lib/eventGroups) —
+  // the list groups the same events the same way.
+  const cellDeg = clusterCellDeg(zoom);
+  const singles = (cl: { count: number; ids: string[] }[] | null) => (cl ? new Set(cl.filter((k) => k.count === 1).map((k) => k.ids[0])) : null);
+  const conflictClusters = useMemo(
+    () => (cellDeg ? gridClusters(conflictShown.map((c, i) => ({ id: String(i), lat: c.lat, lon: c.lon, weight: c.count })), cellDeg) : null),
+    [conflictShown, cellDeg],
+  );
+  const acledClusters = useMemo(
+    () => (cellDeg ? gridClusters(acledShown.map((e) => ({ id: e.id, lat: e.lat, lon: e.lon, weight: e.fatalities })), cellDeg) : null),
+    [acledShown, cellDeg],
+  );
+  const conflictSingle = useMemo(() => singles(conflictClusters), [conflictClusters]); // eslint-disable-line react-hooks/exhaustive-deps
+  const acledSingle = useMemo(() => singles(acledClusters), [acledClusters]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    onEventsRef.current?.({ rows: items, allDisasters, fetchedAt, loading, windowNote });
+  }, [items, allDisasters, fetchedAt, loading, windowNote]);
 
-  // Auto-fit once when crisis data first arrives.
-  const crisisPoints = useMemo(() => items.map((i) => [i.lat, i.lon] as [number, number]), [items]);
   // Mil aircraft after the AOR + mobility-only filters (shared by markers + count).
   const milShown = useMemo(
     () => milair.filter((m) => (aorFilter === "ALL" || aorFromCoords(m.lat, m.lon) === aorFilter)
@@ -1117,29 +1186,6 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
     const h = HUBS.find((x) => x.icao === q || x.name.toUpperCase().includes(q));
     if (h) setFlyTo({ lat: h.lat, lon: h.lon, zoom: 6, key: Date.now() });
   };
-
-  // Watch tallies + top conditions for the summary box below the map.
-  const redCount = disasters.filter((d) => d.severity === "red").length;
-  const nearCount = disasters.filter((d) => d.nearLocations.length > 0).length;
-  const neoDep = neoPins.filter((x) => x.a.orderedDeparture || x.a.authorizedDeparture).length;
-  const severeWx = hazShown.filter((z) => z.severity === "severe").length;
-  // The Watch box now carries the FULL crisis-event index (was top-5), so moving
-  // Force Protection into the side panel loses nothing — every event is still
-  // enumerated here, scrollable, with map-selection sync. The lens narrows it.
-  const watchList = useMemo(
-    () => (lens === "near" ? items.filter(nearMine) : lens === "new" ? items.filter(isNew) : items),
-    [items, lens, nearMine, isNew],
-  );
-  const nearCountLens = useMemo(() => (myFields.length ? items.filter(nearMine).length : 0), [items, nearMine, myFields.length]);
-  const newCountLens = useMemo(() => (sinceMs ? items.filter(isNew).length : 0), [items, isNew, sinceMs]);
-  // Watch list grouped by AOR for the "All" view (items are already aor-filtered
-  // when a command is selected, so grouping only matters at ALL). Group order
-  // follows the top item's score (items are score-sorted); null AOR → "—".
-  const watchGroups = useMemo(() => {
-    const m = new Map<string, typeof items>();
-    for (const it of watchList) { const k = it.aor ?? "—"; (m.get(k) ?? m.set(k, []).get(k)!).push(it); }
-    return [...m.entries()].map(([aor, list]) => ({ aor, list })).sort((a, b) => (b.list[0]?.score ?? 0) - (a.list[0]?.score ?? 0));
-  }, [watchList]);
 
   const layerCount: Partial<Record<LayerKey, number>> = {
     disasters: disasters.length, hazards: hazShown.length, tropical: tropShown.length,
@@ -1422,12 +1468,21 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
                   onEachFeature={(feat, layer) => {
                     layer.on("click", (e: L.LeafletMouseEvent) => {
                       const props = feat.properties as CountryFeatureProps;
+                      // Click = pick: a country the board holds opens its page;
+                      // anything else keeps the popup (posture + Track).
+                      if (onPickRef.current?.({ kind: "country", id: props.admin || props.name })) return;
                       const i = countriesFc.features.indexOf(feat as unknown as CountryFc["features"][number]);
                       setCountryPick({ props, aor: i >= 0 ? featureAors[i] : featureAor(props), lat: e.latlng.lat, lon: e.latlng.lng });
                     });
                   }}
                 />
               </Pane>
+            )}
+            {hoverFeature && (
+              <GeoJSON key={`hover-${hoverCountry}`} data={hoverFeature as unknown as GeoJSON.Feature} interactive={false} style={() => ({ color: "#7dd3fc", weight: 2.5, opacity: 0.95, fill: true, fillColor: "#7dd3fc", fillOpacity: 0.08 })} />
+            )}
+            {hoverEvent && (
+              <CircleMarker center={[hoverEvent.lat, hoverEvent.lon]} radius={16} interactive={false} pathOptions={{ color: "#7dd3fc", weight: 2.5, opacity: 0.95, fillOpacity: 0, dashArray: "4 3" }} />
             )}
             {on.commands && countryPick && (() => {
               const posture = postureFor(countryPick.props, postures);
@@ -1459,13 +1514,14 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
 
             {/* I&W board areas — outline only, so they never hide what is inside. */}
             {on.iwareas && areas.map((a) => (
-              <Rectangle key={`iw-${a.problemId}`} bounds={a.bounds} pathOptions={{ color: a.color, weight: a.weight, opacity: 0.8, fillOpacity: a.level === "alert" ? 0.06 : a.level === "warning" ? 0.04 : 0.0, dashArray: a.dash }}>
-                <Popup><div className="text-[12px] font-mono leading-tight max-w-[240px]">
+              <Rectangle key={`iw-${a.problemId}`} bounds={a.bounds} pathOptions={{ color: a.color, weight: a.weight, opacity: 0.8, fillOpacity: a.level === "alert" ? 0.06 : a.level === "warning" ? 0.04 : 0.0, dashArray: a.dash }}
+                eventHandlers={onPick ? { click: () => { onPick({ kind: "board", id: a.problemId }); } } : undefined}>
+                {onPick ? <Tooltip sticky>I&amp;W · {a.label} — {a.level.toUpperCase()}{a.learning ? " (learning)" : ""} · click to open the board</Tooltip> : <Popup><div className="text-[12px] font-mono leading-tight max-w-[240px]">
                   <div className="font-bold text-sm">I&amp;W · {a.label}</div>
                   <div style={{ color: a.color }}>{a.level.toUpperCase()}{a.learning ? " (learning — level held at watch)" : ""}</div>
                   <div className="text-slate-500">The board&apos;s declared area — its sensors read inside this box.</div>
                   {roomBtn({ kind: "board", id: a.problemId }, "Open board →")}
-                </div></Popup>
+                </div></Popup>}
               </Rectangle>
             ))}
 
@@ -1499,9 +1555,10 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
               return (
                 <Fragment key={`cp-${x.id}`}>
                   {(tone === "act" || tone === "threat") && x.radiusKm ? <Circle center={[x.lat, x.lon]} radius={x.radiusKm * 1000} pathOptions={{ color: col, weight: 1, opacity: 0.5, fillOpacity: 0.04, dashArray: "4 4", interactive: false }} /> : null}
-                  <CircleMarker center={[x.lat, x.lon]} radius={tone === "act" ? 9 : tone === "threat" ? 8 : 6} pathOptions={{ color: col, fillColor: col, fillOpacity: tone === "quiet" ? 0.25 : 0.6, weight: 2 }}>
-                    <Tooltip direction="top" offset={[0, -6]}>{x.name}</Tooltip>
-                    <Popup><div className="text-[12px] font-mono leading-tight max-w-[280px]">
+                  <CircleMarker center={[x.lat, x.lon]} radius={tone === "act" ? 9 : tone === "threat" ? 8 : 6} pathOptions={{ color: col, fillColor: col, fillOpacity: tone === "quiet" ? 0.25 : 0.6, weight: 2 }}
+                    eventHandlers={onPick ? { click: () => { onPick({ kind: "strait", id: x.id }); } } : undefined}>
+                    <Tooltip direction="top" offset={[0, -6]}>{x.name}{onPick ? ` — ${straitLabel(x)} · click to open` : ""}</Tooltip>
+                    {!onPick && <Popup><div className="text-[12px] font-mono leading-tight max-w-[280px]">
                       <div className="font-bold text-sm">⚓ {x.name}</div>
                       <div style={{ color: col }}>{straitLabel(x)}</div>
                       {x.lead && <div className="text-slate-700 mt-0.5">{x.lead.link ? <a href={x.lead.link} target="_blank" rel="noopener noreferrer" className="underline">{x.lead.title}</a> : x.lead.title}{x.lead.source ? <span className="text-slate-500"> — {x.lead.source}</span> : null}</div>}
@@ -1509,7 +1566,7 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
                       <div className="text-slate-500 mt-0.5">{x.why}</div>
                       {straitMeta && <div className="text-slate-400 text-[10px]">MARAD advisories in effect: {straitMeta.marad ?? "UNKNOWN"} · UKMTO entries read: {straitMeta.ukmto ?? "UNKNOWN"}</div>}
                       <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("app:navigate", { detail: "markets" }))} className="mt-1 text-[9px] font-bold uppercase tracking-wider text-sky-700 border border-sky-600/40 rounded px-1.5 py-px hover:bg-sky-500/10">Economy chokepoint board →</button>
-                    </div></Popup>
+                    </div></Popup>}
                   </CircleMarker>
                 </Fragment>
               );
@@ -1668,15 +1725,25 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
               );
             })}
             {/* Conflict events (UCDP GED, most recent available) — drawn first, under the crisis markers. */}
-            {on.conflict && conflictShown.map((c, i) => (
+            {on.conflict && conflictClusters && conflictClusters.filter((k) => k.count > 1).map((k) => (
+              <Marker key={`cfc-${k.key}`} position={[k.lat, k.lon]} icon={clusterIcon(k.count, "#f43f5e")}
+                title={`${k.count} conflict events here (${k.weight} fatalities, best est.) — click to zoom in`}
+                eventHandlers={{ click: () => setFitTarget({ bounds: k.bounds, key: Date.now() }) }} />
+            ))}
+            {on.conflict && conflictShown.map((c, i) => (conflictSingle && !conflictSingle.has(String(i)) ? null :
               <CircleMarker key={`cf-${i}`} center={[c.lat, c.lon]} radius={Math.min(4 + Math.log2(c.count + 1) * 1.6, 16)} pathOptions={{ color: "#f43f5e", fillColor: "#f43f5e", fillOpacity: 0.18, weight: 0.5, opacity: 0.45 }}>
                 <Popup><div className="text-[12px] font-mono leading-tight max-w-[240px]"><div className="font-bold text-sm">{c.title || c.name || "Armed conflict"}</div>{c.title && c.name && <div className="text-slate-600">{c.name}</div>}{c.src === "liveuamap" ? (<><div className="text-rose-600">Kinetic event — captured from LiveUAMap (reported position)</div>{c.date && <div className="text-slate-600">{c.date}</div>}{c.url ? <a href={c.url} target="_blank" rel="noopener noreferrer" className="text-emerald-700 underline">LiveUAMap ↗</a> : null}<div className="text-slate-500">your browser capture — single source, unverified</div></>) : c.src === "reliefweb" ? (<><div className="text-rose-600">Active complex emergency / conflict</div>{c.url ? <a href={c.url} target="_blank" rel="noopener noreferrer" className="text-emerald-700 underline">ReliefWeb ↗</a> : <div className="text-slate-500">ReliefWeb (UN OCHA) — country-level</div>}</>) : (<><div className="text-rose-600">{c.count > 1 ? `${c.count} fatalities (best est.)` : "armed-conflict event"}</div>{c.date && <div className="text-slate-600">{c.date}</div>}<div className="text-slate-500">UCDP (Uppsala Conflict Data Program) — coarse SA</div></>)}</div></Popup>
               </CircleMarker>
             ))}
+            {on.acled && acledClusters && acledClusters.filter((k) => k.count > 1).map((k) => (
+              <Marker key={`acc-${k.key}`} position={[k.lat, k.lon]} icon={clusterIcon(k.count, "#f87171", "◆")}
+                title={`${k.count} ACLED strikes here (${k.weight} reported killed) — click to zoom in`}
+                eventHandlers={{ click: () => setFitTarget({ bounds: k.bounds, key: Date.now() }) }} />
+            ))}
 
             {/* ACLED structured strikes — precise coordinates, sub-event type,
                 actors, fatalities. Higher fidelity than the UCDP conflict read. */}
-            {on.acled && acledShown.map((e) => (
+            {on.acled && acledShown.map((e) => (acledSingle && !acledSingle.has(e.id) ? null :
               <Marker key={`acled-${e.id}`} position={[e.lat, e.lon]} icon={acledIcon} eventHandlers={{ click: () => pick(`a-${e.id}`, e.lat, e.lon) }}>
                 <Popup><div className="text-[12px] font-mono leading-tight max-w-[260px]">
                   <div className="font-bold text-sm">{e.subType || e.type}</div>
@@ -1896,177 +1963,37 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
           </div>
         </div>
 
-        {/* Side panel: Force Protection Watch — your countries of interest +
-            pinned bases. (Replaces the old generic crisis list; the full
-            crisis-event index now lives in the Watch box below the map.) */}
-        <div className={`${column && !fullscreen ? "" : "lg:w-80"} flex-shrink-0 overflow-y-auto ${fullscreen ? "min-h-0" : column ? "max-h-[46vh]" : "max-h-[58vh] lg:max-h-[600px]"}`}>
-          {/* The map's AOR dropdown drives the board filter too (one control). */}
-          <ForceWatchBoard cocomFilter={aorFilter} />
-        </div>
       </div>
 
-      {/* Watch box — the key conditions/alerts + data provenance, below the map. */}
-      <section className="bg-slate-900/40 border border-slate-800 rounded-xl">
-        <div className="px-3 py-2 border-b border-slate-800 flex flex-wrap items-center gap-x-3 gap-y-1">
-          <span className="text-[11px] font-bold uppercase tracking-widest text-amber-400">⚠ Significant events</span>
-          <span className="text-[10px] font-mono text-slate-400">
-            {redCount > 0 && <><span className="text-red-400">{redCount} red</span> · </>}
-            {nearCount} near-base · {neoDep} NEO · <span className={severeWx > 0 ? "text-red-300" : ""}>{severeWx} severe wx</span> · {tropShown.length} tropical
-          </span>
-          {/* Lenses — "near my airfields" (own + ★ fields, ≤600 km) and "new
-              since your last look" (events with a time after it). */}
-          <span className="flex items-center gap-1 ml-1">
-            {(["all", "near", "new"] as EventLens[]).map((l) => {
-              const n = l === "near" ? nearCountLens : l === "new" ? newCountLens : items.length;
-              const disabled = (l === "near" && myFields.length === 0) || (l === "new" && !sinceMs);
-              return (
-                <button key={l} disabled={disabled} onClick={() => setLens(l)}
-                  title={l === "near" ? (myFields.length ? `Within ${NEAR_MY_KM} km of ${myFields.map((f) => f.icao).join("/")}` : "Declare a hub or ★ an airfield to use this lens") : l === "new" ? (sinceMs ? "Events dated after your last look at this tab" : "No recorded last look yet") : "Every significant event"}
-                  className={`text-[9px] font-mono rounded px-1.5 py-0.5 border transition-colors disabled:opacity-40 ${lens === l ? "border-amber-500/50 bg-amber-500/10 text-amber-200" : "border-slate-700 text-slate-500 hover:text-slate-300"}`}>
-                  {l === "all" ? "All" : l === "near" ? "near my airfields" : "new since look"} <span className="opacity-60">{n}</span>
-                </button>
-              );
-            })}
-          </span>
-          <span className="flex-1" />
-          <span className="text-[9px] text-slate-600 font-mono">{watchList.length} event{watchList.length === 1 ? "" : "s"} · {aorFilter === "ALL" ? "all AORs" : aorFilter}{fetchedAt ? ` · as of ${new Date(fetchedAt).toISOString().slice(11, 16)}Z` : loading ? " · loading…" : ""}</span>
-        </div>
-        <ul className="px-3 py-2 space-y-1 max-h-[42vh] overflow-y-auto">
-          {watchList.length === 0 && <li className="text-[11px] text-slate-600 font-mono">{lens === "near" ? `Nothing within ${NEAR_MY_KM} km of your airfields.` : lens === "new" ? "Nothing dated after your last look." : `No crisis events${loading ? " (loading…)" : ""} — quiet across tracked AORs and the hub network.`}</li>}
-          {(() => {
-            const row = (it: typeof items[number]) => {
-              const reach = it.kind !== "hazard" && CRF.length ? (() => { const n = nearest(CRF, it.lat, it.lon); return n ? legText(n.node, n.distKm, AF.cruiseKt) : ""; })() : "";
-              return (
-                <li key={it.id} id={`row-${it.id}`} className={`text-[11px] flex flex-wrap items-baseline gap-x-2 rounded px-1 -mx-1 ${selected === it.id ? "bg-slate-800/70" : ""}`}>
-                  <span className={toneText(it.tone)}>{it.kind === "tropical" ? "🌀" : it.kind === "neo" ? "🛫" : it.kind === "hazard" ? "◯" : it.kind === "strike" ? "◆" : it.kind === "kinetic" ? "✸" : "●"}</span>
-                  <button onClick={() => pick(it.id, it.lat, it.lon, 5)} className="text-slate-200 hover:text-emerald-400 font-medium text-left">{it.title}</button>
-                  {isNew(it) && <span className="text-[8px] font-bold uppercase tracking-wider text-emerald-300 border border-emerald-500/40 rounded px-1 py-0.5" title="Dated after your last look at this tab">new</span>}
-                  {it.sub && <span className="text-slate-500">{it.sub}</span>}
-                  {it.aor && <span className="text-[8px] font-mono uppercase tracking-wider text-sky-400/80 border border-sky-500/30 rounded px-1 py-0.5">{it.aor}</span>}
-                  {reach && <span className="text-[10px] text-emerald-500/80 font-mono">{reach}</span>}
-                  {it.href && <a href={it.href} target="_blank" rel="noopener noreferrer" aria-label="Open source" className="text-[10px] text-slate-600 hover:text-emerald-400 font-mono"><ExternalLinkIcon size={11} className="inline -mt-px" /></a>}
-                </li>
-              );
-            };
-            // A specific command is selected → items are already that AOR → flat.
-            // "All" → group by AOR under collapsible headers (worst-first).
-            if (aorFilter !== "ALL" || watchGroups.length <= 1) return watchList.map(row);
-            return watchGroups.map((g) => {
-              const collapsed = watchGroupsOpen.has(g.aor);
-              const worst = g.list.some((i) => i.tone === "red") ? "red" : g.list.some((i) => i.tone === "amber") ? "amber" : "sky";
-              return (
-                <li key={`wg-${g.aor}`} className="-mx-1">
-                  <button onClick={() => setWatchGroupsOpen((prev) => { const n = new Set(prev); n.has(g.aor) ? n.delete(g.aor) : n.add(g.aor); return n; })} className="w-full flex items-center gap-2 px-1 py-1 hover:bg-slate-800/40 rounded">
-                    <span className={toneText(worst as Item["tone"])}>●</span>
-                    <span className="text-[9px] font-bold uppercase tracking-widest text-sky-300/90 flex-1 text-left">{g.aor === "—" ? "Other" : g.aor}</span>
-                    <span className="text-[8px] font-mono text-slate-600">{g.list.length}</span>
-                    <span className="text-[9px] text-slate-600">{collapsed ? "▸" : "▾"}</span>
-                  </button>
-                  {!collapsed && <ul className="space-y-1 pl-3">{g.list.map(row)}</ul>}
-                </li>
-              );
-            });
-          })()}
-        </ul>
-        {/* Full disaster feed — the curated Watch above is significant-only
-            (red / near a watched base / HADR≥55); this reveals EVERY disaster
-            (same events as the Weather tab's Global Disaster Watch), each
-            clickable to fly the map to it. Collapsed by default; when the feed
-            is long it gets its own type + AOR filter (independent of the map's
-            AOR filter — this is the "browse everything" surface). */}
-        {allDisasters.length > 0 && (() => {
-          const shown = allDisasters.filter((d) => (disType.size === 0 || disType.has(d.type)) && (disAor === "ALL" || d.aor === disAor));
-          const typesPresent = Array.from(new Set(allDisasters.map((d) => d.type)));
-          const aorsHere = AORS.filter((a) => allDisasters.some((d) => d.aor === a));
-          const typeCount = (t: DisasterEvent["type"]) => allDisasters.filter((d) => d.type === t && (disAor === "ALL" || d.aor === disAor)).length;
-          const aorCount = (a: Aor) => allDisasters.filter((d) => d.aor === a && (disType.size === 0 || disType.has(d.type))).length;
-          const showFilters = allDisasters.length > 8;
-          const filtered = disType.size > 0 || disAor !== "ALL";
-          const toggleType = (t: DisasterEvent["type"]) => setDisType((prev) => { const n = new Set(prev); n.has(t) ? n.delete(t) : n.add(t); return n; });
-          return (
-          <div className="border-t border-slate-800">
-            <button
-              onClick={() => setShowAllDisasters((v) => !v)}
-              className="w-full text-left px-3 py-2 flex items-center gap-2 text-[10px] font-mono text-slate-400 hover:text-slate-200 hover:bg-slate-800/40 transition-colors"
-            >
-              <span className="text-slate-600">{showAllDisasters ? "▾" : "▸"}</span>
-              All disasters ({allDisasters.length})
-              {!showAllDisasters && <span className="text-slate-600">— incl. orange/green not in the watch above</span>}
-            </button>
-            {showAllDisasters && (
-              <div className="px-3 pb-2">
-                {showFilters && (
-                  <div className="flex flex-col gap-1.5 mb-2">
-                    <div className="flex flex-wrap items-center gap-1">
-                      <span className="text-[8px] uppercase tracking-widest text-slate-600 w-8 flex-shrink-0">Type</span>
-                      {typesPresent.map((t) => (
-                        <button key={t} onClick={() => toggleType(t)} className={`text-[9px] font-mono rounded px-1.5 py-0.5 border transition-colors inline-flex items-center gap-1 ${disType.has(t) ? "border-sky-500/50 bg-sky-500/15 text-sky-200" : "border-slate-700 text-slate-500 hover:text-slate-300"}`}>
-                          {DISASTER_GLYPH[t]} {t} <span className="text-slate-600">{typeCount(t)}</span>
-                        </button>
-                      ))}
-                    </div>
-                    {aorsHere.length > 1 && (
-                      <div className="flex flex-wrap items-center gap-1">
-                        <span className="text-[8px] uppercase tracking-widest text-slate-600 w-8 flex-shrink-0">AOR</span>
-                        <button onClick={() => setDisAor("ALL")} className={`text-[9px] font-mono rounded px-1.5 py-0.5 border transition-colors ${disAor === "ALL" ? "border-sky-500/50 bg-sky-500/15 text-sky-200" : "border-slate-700 text-slate-500 hover:text-slate-300"}`}>All</button>
-                        {aorsHere.map((a) => (
-                          <button key={a} onClick={() => setDisAor(a)} className={`text-[9px] font-mono rounded px-1.5 py-0.5 border transition-colors inline-flex items-center gap-1 ${disAor === a ? "border-sky-500/50 bg-sky-500/15 text-sky-200" : "border-slate-700 text-slate-500 hover:text-slate-300"}`}>
-                            {a} <span className="text-slate-600">{aorCount(a)}</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    {filtered && (
-                      <div className="flex items-center gap-2 text-[8px] text-slate-600">
-                        <span>Showing {shown.length} of {allDisasters.length}</span>
-                        <button onClick={() => { setDisType(new Set()); setDisAor("ALL"); }} className="underline hover:text-slate-400">reset</button>
-                      </div>
-                    )}
-                  </div>
-                )}
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-1.5 text-[8px] text-slate-500">
-                  <span><span className="text-red-400">●</span> Red <span className="text-orange-400 ml-1">●</span> Orange <span className="text-emerald-500 ml-1">●</span> Green</span>
-                </div>
-                <ul className="space-y-1 max-h-[28vh] overflow-y-auto">
-                  {shown.length === 0 && <li className="text-[10px] text-slate-600 font-mono">No disasters match this filter.</li>}
-                  {shown.map((d) => (
-                    <li key={`all-${d.id}`} id={`all-row-d-${d.id}`} className={`text-[11px] flex flex-wrap items-baseline gap-x-2 rounded px-1 -mx-1 ${selected === `d-${d.id}` ? "bg-slate-800/70" : ""}`}>
-                      <span className={DISASTER_SEV_TEXT[d.severity]} title={`${d.type} · ${d.severity}`}>{DISASTER_GLYPH[d.type] ?? "●"}</span>
-                      <button onClick={() => pick(`d-${d.id}`, d.lat as number, d.lon as number, 5)} className="text-slate-200 hover:text-emerald-400 font-medium text-left">{d.title}</button>
-                      {d.country && <span className="text-slate-500">{d.country}</span>}
-                      {d.aor !== "UNKNOWN" && <span className="text-[8px] font-mono uppercase tracking-wider text-sky-400/80 border border-sky-500/30 rounded px-1 py-0.5">{d.aor}</span>}
-                      {(d.hadrScore ?? 0) >= 55 && <span className="text-[8px] font-mono uppercase tracking-wider text-orange-300 border border-orange-500/40 rounded px-1">HADR</span>}
-                      {d.nearLocations.length > 0 && <span className="text-[9px] font-bold uppercase tracking-wider text-red-400 border border-red-500/40 rounded px-1">near {d.nearLocations.join(", ")}</span>}
-                      {d.link && <a href={d.link} target="_blank" rel="noopener noreferrer" aria-label="Open source" className="text-[10px] text-slate-600 hover:text-emerald-400 font-mono"><ExternalLinkIcon size={11} className="inline -mt-px" /></a>}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </div>
-          );
-        })()}
-        <div className="px-3 py-1.5 border-t border-slate-800 text-[9px] text-slate-600 leading-relaxed">
+      {/* About these sources — the attribution line (ACLED's is mandatory) and
+          the posture feeds' health, folded under the map. The events list and
+          the posture rail moved to the level panel (OSINT phase 4). */}
+      <details className={`text-[9px] text-slate-600 leading-relaxed ${fullscreen ? "hidden" : ""}`} data-sources>
+        <summary className="cursor-pointer select-none text-slate-500 hover:text-slate-300 font-bold uppercase tracking-wider">About these sources ▾</summary>
+        <div className="mt-1">
           <span className="font-bold uppercase tracking-wider text-slate-500">Sources</span>
           {" · "}Disasters: GDACS / USGS / ReliefWeb{" · "}Hub wx: Open-Meteo (model){" · "}Tropical: NOAA NHC{" · "}NEO: U.S. State Dept{" · "}Conflict events: Uppsala Conflict Data Program (UCDP), ReliefWeb (UN OCHA) fallback{" · "}Structured strikes: Armed Conflict Location &amp; Event Data Project (ACLED) — acleddata.com{" · "}Maritime incidents: UKMTO (UK Maritime Trade Operations) — ukmto.org{" · "}GPS/EW: GPSJam{" · "}GPS tests: DoD DAIP (GPS_WAAS){" · "}SIGMETs: NWS Aviation Weather Center{" · "}Nav warnings: NGA Maritime Safety Information{" · "}Conflict zones: FAA (KICZ / SFAR) and EASA (CZIB){czMeta && on.czones ? ` (${[!czMeta.faa && "FAA UNKNOWN", !czMeta.easa && "EASA UNKNOWN", czMeta.unplaced ? `${czMeta.unplaced} not placed` : null].filter(Boolean).join(", ") || "both live"})` : ""}{" · "}Crisis risk: INFORM Risk (World Bank Data360 / JRC DRMKC){" · "}Radar: RainViewer{" · "}Airfields: AMC hubs + OurAirports{" · "}Command borders: Natural Earth (public domain){" · "}Basemap: Esri / OpenStreetMap{" · "}Nodes, reach rings &amp; airframe figures: internal (illustrative). All open-source, coarse SA — not tasking.
         </div>
-      </section>
-
-      <p className={`text-[10px] text-slate-500 leading-relaxed ${fullscreen ? "hidden" : ""}`}>
-        Disaster watch (GDACS/USGS), hub weather (model, next 30 h), tropical with a ~48 h forecast cone (approx; NHC), and
-        NEO watch (State Dept) over the AMC node network (en route hubs ✈, Contingency Response ★, tracked locations). The
-        Watch pane&apos;s Converging card shows where independent surfaces point at one place; the Demand read is a Claude anticipatory mobility-demand read — where airlift/HADR/NEO demand is emerging by AOR and the airfield-access implication. The Conflict layer
-        surfaces armed-conflict events (UCDP GED, most recent available) — georeferenced battles and organized violence
-        with coordinates and fatality counts — with the top events promoted into the crisis list.
-        The ACLED layer (◆) adds higher-fidelity, human-coded strike events — precise coordinates, sub-event type, named
-        actors, and fatalities (requires an ACLED account configured server-side; data &copy; Armed Conflict Location &amp; Event Data Project (ACLED), acleddata.com).
-        GPS interference / EW (GPSJam) is an optional overlay. Click a
-        list row or marker to fly there and route it to the nearest CRF/hub. Distances, flight times, airframe reach
-        rings (incl. AR), air bridges, and CR associations are <span className="text-slate-500">illustrative coarse SA —
-        nominal figures, no payload/wind/clearance modeling; not a planning product or tasking</span>.
-      </p>
+        {fpSources && (
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5" title="The posture feeds behind Forces and the country rows — red is UNKNOWN, never 'all clear'">
+            <span className="uppercase tracking-wider text-slate-500 font-bold">Posture feeds</span>
+            <FeedDot label={`Conflict${fpSources.conflict !== "none" ? ` (${fpSources.conflict.toUpperCase()})` : ""}`} state={fpSources.conflict === "none" ? "off" : "live"} />
+            <FeedDot label="ACLED" state={fpSources.acled ? "live" : "off"} />
+            <FeedDot label="Aviation Wx" state={fpSources.aviationWx ? "live" : "off"} />
+            <FeedDot label="GPS (GPSJam)" state={fpSources.gps ? "live" : "down"} />
+            <FeedDot label="NOTAMs (DAIP)" state={fpSources.notams === "live" ? "live" : fpSources.notams === "down" ? "down" : "off"} />
+          </div>
+        )}
+        <p className="mt-1">Click a country, strait, board box or your airfield to open it on the board; events are listed, grouped by place, in the panel. Distances, flight times, reach rings (incl. AR), air bridges and CR associations are illustrative coarse SA — nominal figures, no payload / wind / clearance modelling; not a planning product or tasking.</p>
+      </details>
     </div>
   );
+}
+
+function FeedDot({ label, state }: { label: string; state: "live" | "down" | "off" }) {
+  const color = state === "live" ? "#10b981" : state === "down" ? "#ef4444" : "#64748b";
+  const title = state === "live" ? "live" : state === "down" ? "unavailable — status UNKNOWN, not 'all clear'" : "not configured / no data";
+  return <span className="flex items-center gap-0.5 text-slate-500" title={`${label}: ${title}`}><span style={{ color }}>●</span>{label}</span>;
 }
 
 const Z_MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

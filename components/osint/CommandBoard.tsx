@@ -13,17 +13,21 @@ import { Leds, Dot, Star, Untrack, Band72, LVL_CHIP, TRAJ, type EditOps } from "
 import { getForceProtectionData } from "@/lib/forceProtectionClient";
 import type { ForceAssessment } from "@/lib/forceProtection";
 import type { CommandsBody } from "@/lib/commandsAssemble";
-import type { CommandRow, CountryRow, CbBoard, CbEvent, FieldRow, Led } from "@/lib/commandBoard";
+import type { CommandRow, CountryRow, CbBoard, FieldRow, Led } from "@/lib/commandBoard";
+import EventsPanel from "@/components/osint/EventsPanel";
+import type { MapEvents, MapPick } from "@/components/osint/CrisisMap";
+import type { EventRow, EventScope } from "@/lib/eventGroups";
+import { countryCentroid } from "@/lib/countryCentroids";
+import { CHOKEPOINTS } from "@/lib/chokepoints";
 import type { PrimerDoor, PrimerItem } from "@/lib/primer";
 import { toggleMustTrack, SITREP_MAX, type MustTrack } from "@/lib/missionProfile";
 import { AOR_LABELS, type Aor } from "@/lib/aor";
 import { roomSiblings, sameRoom, findField, findCountry, type RoomRef } from "@/lib/room";
-import { WORLD, parseAtParam, atParam, placeFromRoomParam, placeFromRoom, placeRoom, placeFromDoor, resolvePlace, placeCrumbs, placeLevel, samePlace, upPlace, domainPlace, straitsIn, straitName, shortcutStrip, type Place } from "@/lib/osintPlace";
+import { WORLD, parseAtParam, atParam, placeFromRoomParam, placeFromRoom, placeRoom, placeFromDoor, resolvePlace, placeCrumbs, placeLevel, samePlace, upPlace, domainPlace, straitsIn, straitName, straitAor, shortcutStrip, type Place } from "@/lib/osintPlace";
 import FunctionalCommands from "./FunctionalCommands";
 import { FC_LABELS, type FcDoor, type FunctionalCommand } from "@/lib/functionalCommands";
 import { noteOpen } from "@/lib/noteOpenClient";
 import { toast } from "@/lib/feedback";
-import { relTime } from "@/lib/relTime";
 
 // The OSINT command board — option A of the OSINT reorganization: the page
 // reads BIG TO SMALL. ONE selection — the place (lib/osintPlace.ts) — and the
@@ -74,8 +78,6 @@ const lc = (s: string) => s.trim().toLowerCase();
 const AF_KEY = "commands.allAirfieldsOpen";
 /** How many of your airfields the shortcut strip shows before "+N ▾". */
 const STRIP_CAP = 8;
-const EVENT_GLYPH: Record<CbEvent["kind"], string> = { kinetic: "✸", disaster: "●", neo: "⚑", weather: "☁" };
-const EVENT_TONE: Record<CbEvent["severity"], string> = { red: "text-red-300", amber: "text-amber-300", sky: "text-sky-300" };
 
 /** The URL half of the place: `?at=` (removed at the world); the old `?room=` is dropped once read. */
 function writePlaceParam(p: Place) {
@@ -400,15 +402,39 @@ export default function CommandBoard({ active }: { active: boolean }) {
   };
   // The mobility-DEMAND read (one model call, on tap — where airlift / HADR /
   // NEO demand is emerging). It moved off the map's toolbar to the board.
-  const [demandText, setDemandText] = useState<string | null>(null);
-  const [demandBusy, setDemandBusy] = useState(false);
-  const runDemandRead = () => {
-    setDemandBusy(true); setDemandText("Reading the board…");
-    fetch("/api/crisis-read")
+  // …and the MOBILITY read (where to focus to protect your jets and crews —
+  // it was the posture rail's button beside the map; phase 4 moved it here).
+  // One strip, whichever read was asked last; each is one model call, on tap.
+  const [readStrip, setReadStrip] = useState<{ kind: "demand" | "mobility"; text: string } | null>(null);
+  const [readBusy, setReadBusy] = useState<"demand" | "mobility" | null>(null);
+  const runBoardRead = (kind: "demand" | "mobility") => {
+    setReadBusy(kind); setReadStrip({ kind, text: "Reading the board…" });
+    fetch(kind === "demand" ? "/api/crisis-read" : "/api/force-read")
       .then(async (r) => ({ ok: r.ok, status: r.status, d: (await r.json().catch(() => null)) as { text?: string; disabled?: boolean } | null }))
-      .then(({ ok, status, d }) => setDemandText(d?.disabled ? "AI features are off (no API key configured)." : ok && d?.text ? d.text : `Read failed (HTTP ${status}).`))
-      .catch(() => setDemandText("Read failed — the data feed may be unavailable."))
-      .finally(() => setDemandBusy(false));
+      .then(({ ok, status, d }) => setReadStrip({ kind, text: d?.disabled ? "AI features are off (no API key configured)." : ok && d?.text ? d.text : `Read failed (HTTP ${status}).` }))
+      .catch(() => setReadStrip({ kind, text: "Read failed — a data feed may be unavailable." }))
+      .finally(() => setReadBusy(null));
+  };
+
+  // ── Events (phase 4): the map reports them, the panel lists them by place ──
+  const [mapEvents, setMapEvents] = useState<MapEvents | null>(null);
+  const [selEvent, setSelEvent] = useState<string | null>(null);
+  const [hoverEvt, setHoverEvt] = useState<{ lat: number; lon: number } | null>(null);
+  const [hoverCountry, setHoverCountry] = useState<string | null>(null);
+  const [focusEvt, setFocusEvt] = useState<{ id: string; lat: number; lon: number; key: number } | null>(null);
+  const focusOnMap = useCallback((r: EventRow) => { setFocusEvt({ id: r.id, lat: r.lat, lon: r.lon, key: Date.now() }); }, []);
+  const hoverOnMap = useCallback((r: EventRow | null) => setHoverEvt(r ? { lat: r.lat, lon: r.lon } : null), []);
+  // A row unmounts without a mouseleave when the place changes.
+  const placeKeyStr = atParam(place);
+  useEffect(() => { setHoverEvt(null); setHoverCountry(null); }, [placeKeyStr]);
+  // Click = pick: a feature on the map opens its place — only one the board holds.
+  const onMapPick = (p: MapPick): boolean => {
+    const d = dataRef.current; if (!d) return false;
+    if (p.kind === "strait") { const a = straitAor(p.id); if (!a) return false; setPlace({ aor: a, country: null, leaf: { kind: "strait", id: p.id } }); return true; }
+    if (p.kind === "country") { const c = findCountry(d.board, p.id); if (!c) return false; openRoom({ kind: "country", id: c.country }); return true; }
+    if (p.kind === "field") { if (!findField(d.board, p.id)) return false; openRoom({ kind: "field", id: p.id.toUpperCase() }); return true; }
+    if (p.kind === "board") { if (!Object.values(d.board.details).some((x) => x.boards.some((b) => b.problemId === p.id))) return false; openRoom({ kind: "board", id: p.id }); return true; }
+    return false;
   };
   const mapAor = place.aor;
   const airfieldLevel = level === "airfield";
@@ -492,6 +518,40 @@ export default function CommandBoard({ active }: { active: boolean }) {
       <button onClick={() => go(it.door)} className="self-center text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-sky-500/40 text-sky-300 hover:bg-sky-500/10 whitespace-nowrap" title="Open exactly this level">{it.doorLabel}</button>
     </div>
   );
+
+  // ── The level's events: scope by place (lib/eventGroups) ──
+  const evScope: { scope: EventScope; label: string } | null = (() => {
+    const lf = place.leaf;
+    if (level === "world") return { scope: { kind: "world" }, label: "the world · grouped by place" };
+    if (level === "command" && place.aor) return { scope: { kind: "command", aor: place.aor }, label: AOR_LABELS[place.aor] };
+    if (lf?.kind === "strait") {
+      const cp = CHOKEPOINTS.find((x) => x.id === lf.id);
+      return cp ? { scope: { kind: "point", lat: cp.lat, lon: cp.lon, radiusKm: cp.radiusKm ?? 400 }, label: `within ${cp.radiusKm ?? 400} km of ${cp.name}` } : null;
+    }
+    if (lf?.kind === "board") {
+      const b = iwBoardsForMap.find((x) => x.problemId === lf.id);
+      return b?.bbox ? { scope: { kind: "box", ...b.bbox }, label: `inside the ${b.label} board's area` } : null;
+    }
+    if (lf?.kind === "field") {
+      if (fieldAt) return { scope: { kind: "point", lat: fieldAt.lat, lon: fieldAt.lon, radiusKm: 600 }, label: `within 600 km of ${lf.id}` };
+    }
+    if (place.country) {
+      const c = countryCentroid(place.country);
+      return { scope: { kind: "country", country: place.country, centroid: c ? { lat: c[0], lon: c[1] } : null }, label: place.country };
+    }
+    return null;
+  })();
+  const eventsPanel = evScope && level !== "domain" ? (
+    <EventsPanel
+      rows={mapEvents?.rows ?? null} allDisasters={mapEvents?.allDisasters ?? []}
+      scope={evScope.scope} scopeLabel={evScope.label}
+      myFields={myFieldsForMap} sinceMs={data?.sinceMs ?? 0}
+      fetchedAt={mapEvents?.fetchedAt ?? null} loading={mapEvents?.loading ?? true} windowNote={mapEvents?.windowNote ?? null}
+      selectedId={selEvent} onFocus={focusOnMap} onHover={hoverOnMap}
+      onOpenCountry={(c) => onMapPick({ kind: "country", id: c })}
+      canOpenCountry={(c) => !!data && !!findCountry(data.board, c) && !(level === "country" && place.country && lc(place.country) === lc(c))}
+    />
+  ) : null;
 
   // ── World: where to look first → your airfields → commands → domains → all airfields ──
   const worldPage = (
@@ -687,7 +747,7 @@ export default function CommandBoard({ active }: { active: boolean }) {
               {editOps && <button type="button" onClick={() => openTrackPicker({ kind: "country" })} className="text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10">＋ Track a country</button>}
             </div>
             {!detail?.countries.length && <p className="px-3.5 py-3 text-[11px] text-slate-500">Nothing watched in {AOR_LABELS[cmdAor]}. <button type="button" onClick={() => openTrackPicker()} className="text-emerald-400 hover:underline">Track a country or an airfield</button>, or ★ one from the Must-tracks panel.</p>}
-            {detail?.countries.map((c: CountryRow) => <CountryRowView key={c.country} c={c} openRoom={openRoom} star={star} mtBusy={mtBusy} edit={editOps} />)}
+            {detail?.countries.map((c: CountryRow) => <CountryRowView key={c.country} c={c} openRoom={openRoom} star={star} mtBusy={mtBusy} edit={editOps} onHover={setHoverCountry} />)}
           </section>
 
           <CommandAirfields board={data.board} room={room} onOpen={openRoom} star={star} mtBusy={mtBusy} edit={editOps} canEdit={canEdit} partial={partial} aor={cmdAor} />
@@ -704,7 +764,7 @@ export default function CommandBoard({ active }: { active: boolean }) {
             )}
           </section>
 
-          <EventsList events={detail?.events ?? []} aor={cmdAor} onCountry={(c) => openRoom({ kind: "country", id: c })} canOpen={(c) => !!detail?.countries.some((x) => lc(x.country) === lc(c))} />
+          {eventsPanel}
 
           {detail && detail.deltas.length > 0 && (
             <p className="text-[10px] text-slate-500 font-mono px-1">Δ since your last look: {detail.deltas.map((d) => `${d.label}${d.axis ? ` ${d.axis}` : ""} ${d.from ?? "—"}→${d.to}`).join(" · ")}</p>
@@ -720,11 +780,11 @@ export default function CommandBoard({ active }: { active: boolean }) {
       : <p className="text-[11px] text-slate-500 px-1">Assembling the domain picture…</p>
   );
 
-  const page = level === "world" ? worldPage
+  const page = level === "world" ? <>{worldPage}{eventsPanel}</>
     : level === "command" ? commandPage
     : level === "domain" ? domainPage
-    : place.leaf?.kind === "strait" ? <ChokepointBoard active={active} focusId={place.leaf.id} />
-    : room && data ? <RoomBody room={room} board={data.board} forces={forces} active={active} onOpen={openRoom} star={star} mtBusy={mtBusy} edit={editOps} />
+    : place.leaf?.kind === "strait" ? <><ChokepointBoard active={active} focusId={place.leaf.id} />{eventsPanel}</>
+    : room && data ? <><RoomBody room={room} board={data.board} forces={forces} active={active} onOpen={openRoom} star={star} mtBusy={mtBusy} edit={editOps} />{eventsPanel}</>
     : <p className="text-[11px] text-slate-500 px-1">Assembling…</p>;
 
   return (
@@ -753,7 +813,10 @@ export default function CommandBoard({ active }: { active: boolean }) {
         <span className="flex-1" />
         {data && <span className="text-[9.5px] font-mono text-slate-500">as of {data.generatedAt.slice(11, 16)}Z</span>}
         {(level === "world" || level === "command") && (
-          <button onClick={runDemandRead} disabled={demandBusy} title="Mobility-DEMAND read — one model call, on tap: where airlift / HADR / NEO demand is emerging" className="text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-50">{demandBusy ? "Reading…" : "✦ Demand read"}</button>
+          <button onClick={() => runBoardRead("demand")} disabled={!!readBusy} title="Mobility-DEMAND read — one model call, on tap: where airlift / HADR / NEO demand is emerging" className="text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-50">{readBusy === "demand" ? "Reading…" : "✦ Demand read"}</button>
+        )}
+        {(level === "world" || level === "command" || level === "country") && (
+          <button onClick={() => runBoardRead("mobility")} disabled={!!readBusy} title="Mobility read — one model call, on tap: where to focus to protect your jets and crews across the watched bases and countries" className="text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-violet-500/40 text-violet-200 hover:bg-violet-500/10 disabled:opacity-50">{readBusy === "mobility" ? "Reading…" : "✦ Mobility read"}</button>
         )}
         <button onClick={refreshAll} title="Refresh the board and the map's feeds" aria-label="Refresh the board" className="text-[11px] text-slate-500 hover:text-slate-300 border border-slate-700 hover:border-slate-500 rounded-md px-2 py-0.5">↻</button>
         {airfieldLevel && (
@@ -764,11 +827,11 @@ export default function CommandBoard({ active }: { active: boolean }) {
         )}
       </nav>
 
-      {demandText && (
-        <div className="bg-emerald-500/[0.06] border border-emerald-500/30 rounded-md px-3 py-2 text-[12px] text-slate-200 leading-relaxed flex items-start gap-2" data-demand-read>
-          <span className="text-emerald-400 text-[10px] font-bold uppercase tracking-widest flex-shrink-0 mt-0.5">Mobility<br />demand</span>
-          <p className="flex-1 min-w-0 whitespace-pre-line">{demandText}</p>
-          <button onClick={() => setDemandText(null)} aria-label="Dismiss the demand read" className="text-slate-500 hover:text-slate-300 flex-shrink-0">✕</button>
+      {readStrip && (
+        <div className={`${readStrip.kind === "demand" ? "bg-emerald-500/[0.06] border-emerald-500/30" : "bg-violet-500/[0.06] border-violet-500/30"} border rounded-md px-3 py-2 text-[12px] text-slate-200 leading-relaxed flex items-start gap-2`} data-board-read={readStrip.kind}>
+          <span className={`${readStrip.kind === "demand" ? "text-emerald-400" : "text-violet-300"} text-[10px] font-bold uppercase tracking-widest flex-shrink-0 mt-0.5`}>{readStrip.kind === "demand" ? <>Mobility<br />demand</> : <>Mobility<br />read</>}</span>
+          <p className="flex-1 min-w-0 whitespace-pre-line">{readStrip.text}</p>
+          <button onClick={() => setReadStrip(null)} aria-label="Dismiss the read" className="text-slate-500 hover:text-slate-300 flex-shrink-0">✕</button>
         </div>
       )}
 
@@ -790,7 +853,7 @@ export default function CommandBoard({ active }: { active: boolean }) {
         <div className="min-w-0 space-y-1.5 xl:sticky xl:top-2 xl:max-h-[calc(100dvh-1rem)] xl:overflow-y-auto xl:pr-1">
           <p className="text-[9px] font-bold uppercase tracking-[0.18em] text-slate-600">Picture{mapAor ? ` — following ${short(mapAor)}` : openFc ? ` — ${FC_LABELS[openFc]} layers on` : " — the world"}</p>
           <ErrorBoundary label="Crisis map" minHeight="420px">
-            <CrisisMap column place={place} fieldAt={fieldAt} refreshTick={mapTick} onSearch={onMapSearch} boardAor={mapAor} onPickAor={setOpenAor} domain={openFc} starAors={starAors} myFields={myFieldsForMap} sinceMs={data?.sinceMs ?? 0} active={active} commandRows={commandRowsForMap} onOpenRoom={openRoom} iwBoards={iwBoardsForMap} />
+            <CrisisMap column place={place} onEvents={setMapEvents} onPick={onMapPick} focusEvent={focusEvt} hoverEvent={hoverEvt} hoverCountry={hoverCountry} onSelectEvent={setSelEvent} fieldAt={fieldAt} refreshTick={mapTick} onSearch={onMapSearch} boardAor={mapAor} onPickAor={setOpenAor} domain={openFc} starAors={starAors} myFields={myFieldsForMap} sinceMs={data?.sinceMs ?? 0} active={active} commandRows={commandRowsForMap} onOpenRoom={openRoom} iwBoards={iwBoardsForMap} />
           </ErrorBoundary>
         </div>
       </div>
@@ -908,44 +971,19 @@ function FieldCard({ f, partial, onOpen, star, mtBusy }: { f: FieldRow; partial:
   );
 }
 
-// ── The command page's events: the significant events the board placed here ──
-
-function EventsList({ events, aor, onCountry, canOpen }: { events: CbEvent[]; aor: Aor; onCountry: (c: string) => void; canOpen: (c: string) => boolean }) {
-  const [all, setAll] = useState(false);
-  const shown = all ? events : events.slice(0, 10);
-  return (
-    <section aria-label="Events" className="border border-slate-800 rounded-xl bg-slate-900/40 overflow-hidden">
-      <div className="px-3.5 py-2 border-b border-slate-800 flex items-center gap-2 flex-wrap">
-        <span className="text-xs font-bold uppercase tracking-widest text-amber-400">⚠ Events · {events.length}</span>
-        <span className="text-[10px] text-slate-500">significant events the board placed in {AOR_LABELS[aor]} — the map shows them all</span>
-      </div>
-      {events.length === 0 && <p className="px-3.5 py-2.5 text-[11px] text-slate-500">No significant event placed here this pass — absence of signal, not evidence of calm.</p>}
-      {shown.map((e) => (
-        <div key={e.id} className="flex items-start gap-2 px-3.5 py-1.5 border-t border-slate-800/60 first:border-t-0 text-[11px]">
-          <span className={`w-4 text-center ${EVENT_TONE[e.severity]}`} title={e.kind}>{EVENT_GLYPH[e.kind]}</span>
-          <span className="flex-1 min-w-0 text-slate-300">{e.title}</span>
-          {e.country && (canOpen(e.country)
-            ? <button onClick={() => onCountry(e.country!)} className="text-[10px] text-sky-300 hover:underline shrink-0">{e.country}</button>
-            : <span className="text-[10px] text-slate-500 shrink-0">{e.country}</span>)}
-          <span className="text-[9.5px] font-mono text-slate-600 shrink-0 w-[52px] text-right">{e.timeISO ? relTime(e.timeISO) : "undated"}</span>
-        </div>
-      ))}
-      {events.length > 10 && <button onClick={() => setAll((v) => !v)} className="w-full text-left px-3.5 py-1.5 border-t border-slate-800 text-[10px] text-slate-400 hover:text-slate-200">{all ? "show the first 10 ▴" : `show all ${events.length} ▾`}</button>}
-    </section>
-  );
-}
-
 // ── A country on the command page; the field chips open the airfield ──
 // Columns follow the PANEL width (container query) — beside the map the panel is half a screen.
 
 const CQ_ROW = "[@container_panel_(min-width:720px)]:grid-cols-[22px_12px_1.4fr_1fr_1fr_.8fr_.8fr_20px]";
 
-function CountryRowView({ c, openRoom, star, mtBusy, edit }: {
+function CountryRowView({ c, openRoom, star, mtBusy, edit, onHover }: {
   c: CountryRow; openRoom: (ref: RoomRef) => void; star: (k: "aor" | "country" | "icao", v: string) => void; mtBusy: boolean; edit: EditOps | null;
+  /** The pointer is on this row — the map outlines the country. */
+  onHover?: (country: string | null) => void;
 }) {
   const key = `cb-country-${lc(c.country).replace(/\s+/g, "-")}`;
   return (
-    <div id={key} className="border-t border-slate-800/70 first:border-t-0">
+    <div id={key} className="border-t border-slate-800/70 first:border-t-0" onMouseEnter={() => onHover?.(c.country)} onMouseLeave={() => onHover?.(null)}>
       <button onClick={() => openRoom({ kind: "country", id: c.country })} title="Open the country"
         className={`w-full text-left grid grid-cols-[22px_12px_1fr_20px] ${CQ_ROW} gap-2.5 items-center px-3.5 py-2 hover:bg-slate-800/30`}>
         <Star on={c.star} label={c.country} onClick={() => star("country", c.country)} disabled={mtBusy} />

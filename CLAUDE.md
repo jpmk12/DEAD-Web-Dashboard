@@ -1018,7 +1018,7 @@ first); selecting one command narrows the whole tab to it (lists go flat).
 the Watch list groups `items` by `it.aor` ("—"/Other for null). AOR chips carry
 no counts (they span heterogeneous surfaces — counts live on each group header).
 
-### Crisis watch "All disasters (N)" expander
+### Crisis watch "All disasters (N)" expander — SUPERSEDED 2026-12-10 (OSINT phase 4: the fold lives in each level's Events section)
 The Crisis-map side **⚠ Watch** list is curated to mobility-significance
 (`isSignificant` = red severity OR near a watched base OR `hadrScore ≥ 55`, top
 events by HADR), so orange/green far-from-base events are intentionally omitted.
@@ -7098,6 +7098,82 @@ what it draws and where it looks.
   design — they belong with events grouped by place): click-a-marker = pick
   the place, linked hover between list and map, event clusters. No new npm
   dep (esbuild `0`).
+
+### OSINT reorganization — phase 4: events by place, the posture rail into the lists (2026-12-10, "start phase 4")
+The map no longer carries a list or a rail of its own: what it knows goes to
+the level panel, grouped the way the board reads — by place.
+- **`lib/eventGroups.ts` (PURE, tested in `tests/eventGroups.test.ts`)**:
+  `EventRow` (the map's events — strike / kinetic / disaster / hazard / NEO /
+  tropical / maritime — with the `country` the SOURCE names and the `dyad`);
+  `EventScope` (world · command · country · point · box) and `inScope` — a
+  named country decides whatever the distance; an unnamed event joins a
+  country only within `COUNTRY_NEAR_KM` 500 of its centre, never with no
+  centre; 0/0 is not a position; a box may cross the antimeridian. Lenses
+  (`applyLens` / `lensCounts`: near my airfields ≤ `NEAR_MY_KM` 600, new
+  since your look — an undated event never claims new). `groupByPlace`:
+  one group per named country, the rest one "Unplaced · <AOR>" group;
+  worst tone first, a placed group before an unplaced one of the same tone,
+  never alphabetical. `mergeDyads`: kinetic / strike rows sharing a dyad
+  (UCDP dyad, ACLED actors) are ONE line "×N same actors" — the same story
+  told N times is not N stories. `gridClusters` / `clusterCellDeg` (6° at
+  zoom ≤2, 3° at 3, 1.5° at 4, none from 5) for the map.
+- **`CrisisMap`** hands its events up (`onEvents` → `MapEvents {rows,
+  allDisasters, fetchedAt, loading, windowNote}`) and renders NO list:
+  the "⚠ Significant events" box, its AOR groups and the "All disasters (N)"
+  expander are gone from under the map; an **"About these sources"** fold
+  keeps the attribution line (ACLED's is mandatory) and the posture feeds'
+  health dots. **Conflict and ACLED rows feed the list whatever the layer
+  toggles say** (they load always; the list is the picture, the toggles are
+  what is drawn); UKMTO joins as `maritime` rows while its layer is on (by
+  level at a command, a strait and an airfield). **An event's command is its
+  COUNTRY's** (`eventAor` → `classifyAor`), coordinates only when no country
+  is named — the check caught Aleppo (36.2 °N) filed under EUCOM by latitude
+  and dropped from CENTCOM. Conflict and ACLED points **cluster** at low
+  zoom (a ringed count; click fits the cluster).
+- **Click = pick** (`onPick: (MapPick) => boolean`): a country polygon, a
+  strait marker and an I&W board box open their place — only one the board
+  holds (`onMapPick` in `CommandBoard`: `findCountry` / `straitAor` / the
+  board's own boards / `findField`); anything else keeps its popup (a
+  country nobody watches still shows posture UNKNOWN + Track). Straits and
+  boxes carry a Tooltip with the read when they pick. Hubs / CRF / gateways
+  keep their popups with "Open room →".
+- **Linked hover**: an Events row → a dashed sky ring at the event
+  (`hoverEvent`); a Countries row → the country outlined (`hoverCountry`,
+  matched through `normalizeCountryName` on the Natural Earth names); a row's
+  title flies the map there (`focusEvent`); a marker clicked on the map
+  marks and scrolls its row (`onSelectEvent`). Cleared when the place
+  changes (a row unmounts without a mouseleave).
+- **`components/osint/EventsPanel.tsx`** — the Events section of EVERY level
+  (world · command · country · airfield within 600 km of the field, else the
+  country · strait within its `radiusKm` · board inside its bbox; not on a
+  domain page): header with red / total / places, the lenses, the window
+  tally and "as of"; groups of ≤5 lines (+N more), 8 groups then "more
+  places"; a group header opens the country when the board holds it; "All
+  disasters in the feed here (N)" folds open with type chips (the Weather
+  tab's glyph vocabulary, moved here). The command page's old `EventsList`
+  (the board's `detail.events`) is gone — the map's rows replace it.
+- **The posture rail is retired** (`ForceWatchBoard.tsx` deleted): its
+  chronicity / ▲ escalated chips were already on the command's country
+  rows; its per-axis signals and links are **`components/osint/
+  PostureAxes.tsx`** on the country page's Overview ("🛡 Force posture — by
+  axis", the country watch and the pinned base; a dead feed reads UNKNOWN,
+  not clear); its **✦ Mobility read** (`/api/force-read`) is on the
+  breadcrumb at the world, a command and a country, sharing one read strip
+  with ✦ Demand read; its feed dots are in "About these sources". The
+  "✈ N within 400 km" aircraft line stays in the posture popups.
+- **Superseded notes**: "Crisis watch “All disasters (N)” expander" and the
+  ForceWatchBoard parts of "Crisis tab — one AOR control + COCOM grouping"
+  describe the pre-phase-4 map.
+- Verified in headless Chromium against the build with the phase-1 board
+  fixture plus routed conflict / disaster / chokepoint / posture feeds: 28
+  checks (grouping by place, the dyad merge, red first, the hover ring and
+  outline, clusters at world zoom, the country's / board box's / command's
+  own events, Aleppo under CENTCOM, a board box and the Hormuz marker opening
+  their pages, the posture axes with a dead feed as UNKNOWN, phone width with
+  no overflow, no page errors); the phase-2 (53) and phase-3 checks,
+  map-check, lazy-check and the sweep clean (known artefacts only). Next:
+  phase 5 (phone: the map on top; Back on the board → Feeds; stale text).
+  No new npm dep (esbuild `0`).
 
 ### OSINT page loads in tiers; the SITREP first (2026-11-24, "the entire page is useless until the whole thing loads … at least enhance how quickly the SITREP section loads")
 The command board was all-or-nothing: `/api/commands` waited 8 s for the

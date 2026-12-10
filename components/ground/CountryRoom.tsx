@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { openTrackPicker } from "@/lib/trackClient";
 import { lazyClient } from "@/lib/lazyClient";
 import PostureCard from "@/components/osint/PostureCard";
+import PostureAxes from "@/components/osint/PostureAxes";
 import type { ForceAssessment, CategoryAssessment } from "@/lib/forceProtection";
 import type { CountryDossier } from "@/lib/groundTruth";
 import { SEVERITY_DOT as SEV_DOT, SEVERITY_TEXT as SEV_TEXT, type Severity } from "@/lib/severity";
@@ -165,6 +166,15 @@ export default function CountryRoom({ country, sel, base, active = true, section
           </div>
         );
       })()}
+
+      {/* The posture axes — what set the dot (the Force posture rail's
+          expanded card, moved here in OSINT phase 4). */}
+      {show("overview") && (sel || base) && (
+        <Card title="🛡 Force posture — by axis" meta={sel?.topDriver ? sel.topDriver : undefined}>
+          {sel && <PostureAxes a={sel} title={sel.kind === "country" ? `${country} (country watch)` : `${sel.label} (worst base standing in)`} />}
+          {base && base.id !== sel?.id && <div className="mt-2"><PostureAxes a={base} title={`${base.label}${base.icao ? ` (${base.icao})` : ""} — pinned base`} /></div>}
+        </Card>
+      )}
 
       {show("overview") && <Card title="✦ AI SITREP" meta={sLoading ? "reading…" : undefined}>
         {sLoading && <p className="text-[12px] text-slate-500">Generating ground situation read…</p>}
