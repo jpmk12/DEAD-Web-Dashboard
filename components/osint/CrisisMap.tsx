@@ -1139,6 +1139,30 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
   );
   const conflictSingle = useMemo(() => singles(conflictClusters), [conflictClusters]); // eslint-disable-line react-hooks/exhaustive-deps
   const acledSingle = useMemo(() => singles(acledClusters), [acledClusters]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A cluster's popup: zoom in, or OPEN IN EVENTS — the level panel's list,
+  // scrolled to the cluster's first row (the list groups the same events by
+  // place, so the row's group is where the rest of the cluster sits).
+  const clusterPopup = (k: { bounds: Bounds; count: number }, head: string, sub: string, rowIds: string[]) => (
+    <Popup>
+      <div className="text-[12px] font-mono leading-tight max-w-[220px]" data-cluster-popup>
+        <div className="font-bold text-sm">{head}</div>
+        <div className="text-slate-600 mb-1.5">{sub}</div>
+        <div className="flex gap-1.5 flex-wrap">
+          <button type="button" onClick={() => setFitTarget({ bounds: k.bounds, key: Date.now() })} className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border border-slate-400 text-slate-700">Zoom in</button>
+          {onSelectRef.current && (
+            <button type="button" data-open-in-events onClick={() => {
+              const id = rowIds.find(Boolean) ?? null;
+              onSelectRef.current?.(id);
+              setTimeout(() => {
+                const el = (id && document.getElementById(`ev-row-${id}`)) || document.querySelector<HTMLElement>("[data-events]");
+                el?.scrollIntoView({ behavior: "smooth", block: "center" });
+              }, 60);
+            }} className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border border-sky-600 text-sky-700">Open in Events →</button>
+          )}
+        </div>
+      </div>
+    </Popup>
+  );
   useEffect(() => {
     onEventsRef.current?.({
       rows: items, allDisasters, fetchedAt, loading, windowNote,
@@ -1813,8 +1837,9 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
             {/* Conflict events (UCDP GED, most recent available) — drawn first, under the crisis markers. */}
             {on.conflict && conflictClusters && conflictClusters.filter((k) => k.count > 1).map((k) => (
               <Marker key={`cfc-${k.key}`} position={[k.lat, k.lon]} icon={clusterIcon(k.count, "#f43f5e")}
-                title={`${k.count} conflict events here (${k.weight} fatalities, best est.) — click to zoom in`}
-                eventHandlers={{ click: () => setFitTarget({ bounds: k.bounds, key: Date.now() }) }} />
+                title={`${k.count} conflict events here (${k.weight} fatalities, best est.)`}>
+                {clusterPopup(k, `${k.count} conflict events`, `${k.weight} fatalities, best est.`, k.ids.map((i) => { const c = conflictShown[Number(i)]; return c ? kineticId(c) : ""; }))}
+              </Marker>
             ))}
             {on.conflict && conflictShown.map((c, i) => (conflictSingle && !conflictSingle.has(String(i)) ? null :
               <CircleMarker key={`cf-${i}`} center={[c.lat, c.lon]} radius={Math.min(4 + Math.log2(c.count + 1) * 1.6, 16)} pathOptions={{ color: "#f43f5e", fillColor: "#f43f5e", fillOpacity: 0.18, weight: 0.5, opacity: 0.45 }}>
@@ -1823,8 +1848,9 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
             ))}
             {on.acled && acledClusters && acledClusters.filter((k) => k.count > 1).map((k) => (
               <Marker key={`acc-${k.key}`} position={[k.lat, k.lon]} icon={clusterIcon(k.count, "#f87171", "◆")}
-                title={`${k.count} ACLED strikes here (${k.weight} reported killed) — click to zoom in`}
-                eventHandlers={{ click: () => setFitTarget({ bounds: k.bounds, key: Date.now() }) }} />
+                title={`${k.count} ACLED strikes here (${k.weight} reported killed)`}>
+                {clusterPopup(k, `${k.count} ACLED strikes`, `${k.weight} reported killed`, k.ids.map((i) => `a-${i}`))}
+              </Marker>
             ))}
 
             {/* ACLED structured strikes — precise coordinates, sub-event type,

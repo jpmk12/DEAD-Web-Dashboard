@@ -28,6 +28,7 @@ import type { PrimerDoor } from "./primer";
 import type { FunctionalCommand } from "./functionalCommands";
 import { aorFromCoords } from "./aor";
 import { CHOKEPOINTS } from "./chokepoints";
+import { sameCountry } from "./countryNames";
 import { fieldWorst, findCountry, findField, parseRoomParam, type RoomRef } from "./room";
 
 export type PlaceLeafKind = "field" | "board" | "strait" | "domain";
@@ -431,3 +432,67 @@ export function primerLevelTag(door: PrimerDoor): "Airfield" | "Area" | "Country
 
 /** How many primer items show before "N more ▾". */
 export const PRIMER_SHOWN = 4;
+
+// ── Related places (gap step 4): what a page touches, as doors ──
+
+/** The countries whose coast or airspace a strait (or the overflight
+ *  pseudo-chokepoint) is — geography, stated once. */
+export const STRAIT_COUNTRIES: Record<string, string[]> = {
+  hormuz: ["Iran", "Oman", "United Arab Emirates"],
+  babelmandeb: ["Yemen", "Djibouti", "Eritrea"],
+  suez: ["Egypt"],
+  bosphorus: ["Turkey"],
+  malacca: ["Malaysia", "Indonesia", "Singapore"],
+  taiwan: ["Taiwan", "China"],
+  panama: ["Panama"],
+  "russia-ovf": ["Russia", "Belarus"],
+};
+export interface RelatedItem { label: string; place: Place | null; note: string; tone: "r" | "a" | "u" | "g" | null }
+export interface RelatedPlaces { title: string; items: RelatedItem[]; empty: string }
+const IW_TONE = { alert: "r", warning: "a", watch: "a", calm: "g" } as const;
+const inBox = (b: { latMin: number; latMax: number; lonMin: number; lonMax: number }, lat: number, lon: number) =>
+  lat >= b.latMin && lat <= b.latMax && (b.lonMin <= b.lonMax ? lon >= b.lonMin && lon <= b.lonMax : lon >= b.lonMin || lon <= b.lonMax);
+
+/**
+ * What the page touches, as doors: a COUNTRY → the I&W boards whose area
+ * holds its centre and the straits it borders; a BOARD → the countries on the
+ * board whose centre lies in its box; a STRAIT → the countries it touches
+ * (a door only when the board holds the country — otherwise named "not on the
+ * board", never a guessed place). Other levels → null. A country with no
+ * centroid joins no box (never guessed).
+ */
+export function relatedPlaces(place: Place, board: CommandBoard, centroid: (c: string) => [number, number] | null): RelatedPlaces | null {
+  const lf = place.leaf;
+  const allCountries = Object.values(board.details).flatMap((d) => d.countries);
+  if (place.country && !lf) {
+    const c = centroid(place.country);
+    const items: RelatedItem[] = [];
+    if (c) for (const [aor, d] of Object.entries(board.details)) for (const b of d.boards) {
+      if (b.bbox && inBox(b.bbox, c[0], c[1])) items.push({ label: `I&W · ${b.label}`, place: { aor: aor as Aor, country: null, leaf: { kind: "board", id: b.problemId } }, note: `${b.level}${b.learning ? " · learning" : ""}`, tone: IW_TONE[b.level] ?? null });
+    }
+    for (const [id, cs] of Object.entries(STRAIT_COUNTRIES)) {
+      if (!cs.some((x) => sameCountry(x, place.country))) continue;
+      const a = straitAor(id); if (!a) continue;
+      items.push({ label: straitName(id) ?? id, place: { aor: a, country: null, leaf: { kind: "strait", id } }, note: "a strait it borders", tone: null });
+    }
+    return { title: "Areas touching it", items, empty: c ? "No I&W board area or strait touches it." : "No centre known for this country — it joins no board area (never guessed)." };
+  }
+  if (lf?.kind === "board") {
+    const b = Object.values(board.details).flatMap((d) => d.boards).find((x) => x.problemId === lf.id);
+    if (!b?.bbox) return { title: "Countries in the box", items: [], empty: "This board declares no area." };
+    const items: RelatedItem[] = allCountries.flatMap((r) => {
+      const c = centroid(r.country);
+      return c && inBox(b.bbox!, c[0], c[1]) ? [{ label: r.country, place: { aor: r.aor, country: r.country, leaf: null }, note: r.worst ? `posture ${r.worst}` : "not in the posture watch — UNKNOWN", tone: r.worst ? (SEV_TONE[r.worst] as RelatedItem["tone"]) : "u" } as RelatedItem] : [];
+    });
+    return { title: "Countries in the box", items, empty: "No country on the board lies inside this board's area." };
+  }
+  if (lf?.kind === "strait") {
+    const items: RelatedItem[] = (STRAIT_COUNTRIES[lf.id] ?? []).map((name) => {
+      const r = allCountries.find((x) => sameCountry(x.country, name));
+      return r ? { label: r.country, place: { aor: r.aor, country: r.country, leaf: null }, note: r.worst ? `posture ${r.worst}` : "not in the posture watch — UNKNOWN", tone: r.worst ? (SEV_TONE[r.worst] as RelatedItem["tone"]) : "u" }
+        : { label: name, place: null, note: "not on the board — track it to get a page", tone: null };
+    });
+    return { title: "Touches", items, empty: "No country listed for this strait." };
+  }
+  return null;
+}

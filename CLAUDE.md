@@ -7326,6 +7326,37 @@ map, one "✦ Read this ‹level›" button.
     request, no page errors, phone no overflow); earlier checks updated for
     the retired buttons and cards, all clean; map-check, lazy-check, the sweep
     (known artefacts); 2,125 unit tests.
+- **Step 4 — tidy rows and pages.**
+  - **Command rows are ★ · one status dot · name · I&W pill · why**
+    (`CommandRowLink`, `data-cmd-row`): the posture dot string, the demand
+    label and the "11 ✱ · 0 NEO · 0 ●" counts are gone (they live on the
+    command page). The dot is the row's tone (red / amber), else its posture
+    (UNKNOWN when something is watched and nothing answered), slate when
+    nothing is watched.
+  - **The command header names what moved** (`data-cmd-delta`): "Since your
+    last look (3h ago): Yemen posture amber → red · OJAQ wx a → g" from the
+    board's own `CbDelta`s (red when worse, emerald when better, sky when
+    new; six then "+N more"; "nothing moved here" otherwise). The Δ tile and
+    the trailing Δ line are gone.
+  - **Related places** (`relatedPlaces` in `lib/osintPlace.ts`, PURE, tested;
+    `RelatedSection`, `data-related`): a COUNTRY → "Areas touching it" (the
+    I&W boards whose box holds its centre, the straits it borders); a BOARD →
+    "Countries in the box" (countries on the board whose centre is inside);
+    a STRAIT → "Touches" (`STRAIT_COUNTRIES` — geography stated once; a
+    country the board does not hold is named "not on the board", never a
+    door). A country with no centroid joins no box (never guessed). Not on
+    the world, command or airfield pages.
+  - **Clusters open in Events**: a conflict / ACLED cluster on the map opens
+    a popup (`data-cluster-popup`) — "Zoom in" or **"Open in Events →"**,
+    which selects the cluster's first row in the level panel's list and
+    scrolls it into view (the list groups the same events by place).
+  - Verified in headless Chromium (`s4`: the row's single dot and no counts,
+    the header delta naming both moves, Yemen → Iran board + Bab-el-Mandeb, the
+    strait page touching Yemen (door) / Djibouti / Eritrea (named, no door),
+    the board's countries in its box, a cluster → Open in Events marking the
+    row, no page errors, phone no overflow); every earlier check, map-check,
+    lazy-check and the sweep clean; 2,130 unit tests. **The four gap steps
+    are done.**
 
 ### OSINT page loads in tiers; the SITREP first (2026-11-24, "the entire page is useless until the whole thing loads … at least enhance how quickly the SITREP section loads")
 The command board was all-or-nothing: `/api/commands` waited 8 s for the

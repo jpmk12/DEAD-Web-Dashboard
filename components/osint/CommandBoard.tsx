@@ -12,7 +12,7 @@ import { Leds, Dot, Star, Untrack, LVL_CHIP, TRAJ, type EditOps } from "@/compon
 import { getForceProtectionData } from "@/lib/forceProtectionClient";
 import type { ForceAssessment } from "@/lib/forceProtection";
 import type { CommandsBody } from "@/lib/commandsAssemble";
-import type { CommandRow, CountryRow, CbBoard } from "@/lib/commandBoard";
+import type { CommandRow, CountryRow, CbBoard, CbDelta } from "@/lib/commandBoard";
 import EventsPanel from "@/components/osint/EventsPanel";
 import type { MapEvents, MapPick } from "@/components/osint/CrisisMap";
 import type { EventRow, EventScope } from "@/lib/eventGroups";
@@ -22,7 +22,7 @@ import type { PrimerDoor, PrimerItem } from "@/lib/primer";
 import { toggleMustTrack, SITREP_MAX, type MustTrack } from "@/lib/missionProfile";
 import { AOR_LABELS, type Aor } from "@/lib/aor";
 import { roomSiblings, sameRoom, findField, findCountry, fieldWorst, type RoomRef } from "@/lib/room";
-import { WORLD, parseAtParam, atParam, placeFromRoomParam, placeFromRoom, placeRoom, placeFromDoor, resolvePlace, placeCrumbs, placeLevel, samePlace, upPlace, domainPlace, straitsIn, straitName, straitAor, shortcutOrder, levelBands, worldSummary, primerLevelTag, PRIMER_SHOWN, type Place } from "@/lib/osintPlace";
+import { WORLD, parseAtParam, atParam, placeFromRoomParam, placeFromRoom, placeRoom, placeFromDoor, resolvePlace, placeCrumbs, placeLevel, samePlace, upPlace, domainPlace, straitsIn, straitName, straitAor, shortcutOrder, levelBands, worldSummary, primerLevelTag, PRIMER_SHOWN, relatedPlaces, type Place, type RelatedPlaces } from "@/lib/osintPlace";
 import { relTime } from "@/lib/relTime";
 import FunctionalCommands from "./FunctionalCommands";
 import { FC_LABELS, type FcDoor, type FunctionalCommand } from "@/lib/functionalCommands";
@@ -700,7 +700,7 @@ export default function CommandBoard({ active }: { active: boolean }) {
   const straits = cmdAor ? straitsIn(cmdAor) : [];
   const commandPage = cmdAor && (
     <>
-      <CommandHeader aor={cmdAor} row={cmdRow} partial={partial || !data} star={star} mtBusy={mtBusy} />
+      <CommandHeader aor={cmdAor} row={cmdRow} partial={partial || !data} star={star} mtBusy={mtBusy} deltas={detail?.deltas ?? []} sinceMs={data?.sinceMs ?? 0} />
       {data && !partial && (
         <section aria-label="Needs you here" className="border border-emerald-500/30 rounded-xl bg-slate-900/40 overflow-hidden">
           <div className="px-3.5 py-2 border-b border-slate-800 flex items-center gap-2 flex-wrap">
@@ -761,9 +761,6 @@ export default function CommandBoard({ active }: { active: boolean }) {
 
           {eventsPanel}
 
-          {detail && detail.deltas.length > 0 && (
-            <p className="text-[10px] text-slate-500 font-mono px-1">Δ since your last look: {detail.deltas.map((d) => `${d.label}${d.axis ? ` ${d.axis}` : ""} ${d.from ?? "—"}→${d.to}`).join(" · ")}</p>
-          )}
         </>
       )}
     </>
@@ -775,11 +772,12 @@ export default function CommandBoard({ active }: { active: boolean }) {
       : <p className="text-[11px] text-slate-500 px-1">Assembling the domain picture…</p>
   );
 
+  const related = data ? relatedPlaces(place, data.board, (c) => countryCentroid(c)) : null;
   const page = level === "world" ? <>{worldPage}{eventsPanel}</>
     : level === "command" ? commandPage
     : level === "domain" ? domainPage
-    : place.leaf?.kind === "strait" ? <><ChokepointBoard active={active} focusId={place.leaf.id} />{eventsPanel}</>
-    : room && data ? <><RoomBody room={room} board={data.board} forces={forces} active={active} onOpen={openRoom} star={star} mtBusy={mtBusy} edit={editOps} />{eventsPanel}</>
+    : place.leaf?.kind === "strait" ? <><ChokepointBoard active={active} focusId={place.leaf.id} />{related && <RelatedSection rel={related} go={setPlace} />}{eventsPanel}</>
+    : room && data ? <><RoomBody room={room} board={data.board} forces={forces} active={active} onOpen={openRoom} star={star} mtBusy={mtBusy} edit={editOps} />{related && <RelatedSection rel={related} go={setPlace} />}{eventsPanel}</>
     : <p className="text-[11px] text-slate-500 px-1">Assembling…</p>;
 
   return (
@@ -918,13 +916,10 @@ function CommandRowLink({ row: r, onOpen, star, mtBusy }: {
       <button onClick={onOpen} title={`Open ${AOR_LABELS[r.aor]}`} className="w-full text-left grid grid-cols-[22px_minmax(0,1fr)_16px] gap-x-2.5 gap-y-1 items-start px-3.5 py-2.5 hover:bg-slate-800/30">
         <Star on={r.star} label={r.aor} onClick={() => star("aor", r.aor)} disabled={mtBusy} />
         <span className="min-w-0">
-          <span className="flex items-center gap-2 flex-wrap">
+          <span className="flex items-center gap-2 flex-wrap" data-cmd-row>
+            <Dot sev={tone ?? (r.posture.worst === "unknown" || (!r.posture.worst && !r.quiet) ? "unknown" : r.posture.worst)} title={tone ? `${tone} — ${r.why}` : r.posture.worst ? `posture ${r.posture.worst}` : "nothing watched"} />
             <span className="text-[13.5px] font-extrabold tracking-wide text-slate-100">{AOR_LABELS[r.aor]}</span>
-            {r.iw ? <span className={`text-[8.5px] font-bold uppercase tracking-widest border rounded px-1.5 py-px ${LVL_CHIP[r.iw.level]}`} title={`I&W: ${r.iw.worstLabel}`}>{r.iw.level}{r.iw.learning ? " · learning" : ""}</span> : <span className="text-[9px] text-slate-600 italic">no board</span>}
-            <PostureDots p={r.posture} />
-            {r.demand && <span className={`text-[9.5px] font-extrabold uppercase tracking-widest ${DEMAND_CLASS[r.demand.direction]}`} title={`7-day demand ${r.demand.direction} · ${r.demand.confidence}`}>demand {r.demand.direction}</span>}
-            {r.events.total > 0 && <span className="text-[9.5px] font-mono text-slate-400">{r.events.kinetic} ✸ · {r.events.neo} NEO · {r.events.disaster} ●{r.events.fresh ? ` · ${r.events.fresh} new` : ""}</span>}
-            {(r.delta.worse > 0 || r.delta.better > 0) && <span className="text-[9.5px] font-mono"><span className={r.delta.worse ? "text-red-300" : "text-slate-500"}>{r.delta.worse}▲</span> <span className={r.delta.better ? "text-emerald-300" : "text-slate-500"}>{r.delta.better}▼</span></span>}
+            {r.iw && <span className={`text-[8.5px] font-bold uppercase tracking-widest border rounded px-1.5 py-px ${LVL_CHIP[r.iw.level]}`} title={`I&W: ${r.iw.worstLabel}`}>{r.iw.level}{r.iw.learning ? " · learning" : ""}</span>}
           </span>
           <span className={`block text-[10.5px] leading-snug mt-0.5 ${tone === "red" ? "text-red-300/90" : tone === "amber" ? "text-amber-300/90" : "text-slate-500"}`}>{r.why}</span>
         </span>
@@ -953,8 +948,10 @@ function PostureDots({ p }: { p: CommandRow["posture"] }) {
 
 // ── The command page's header: the numbers the world row carried, spelled out ──
 
-function CommandHeader({ aor, row: r, partial, star, mtBusy }: {
+function CommandHeader({ aor, row: r, partial, star, mtBusy, deltas, sinceMs }: {
   aor: Aor; row: CommandRow | null; partial: boolean; star: (k: "aor" | "country" | "icao", v: string) => void; mtBusy: boolean;
+  /** What moved since the user's last look, named (the board's own deltas). */
+  deltas: CbDelta[]; sinceMs: number;
 }) {
   const tone = r ? rowTone(r) : null;
   const tile = "rounded-lg border border-slate-800 bg-slate-950/40 px-2.5 py-1.5 min-w-0";
@@ -983,9 +980,43 @@ function CommandHeader({ aor, row: r, partial, star, mtBusy }: {
           <span className={tile}><span className={lab}>Events</span>
             <span className="text-[10.5px] font-mono text-slate-300">{r.events.total ? `${r.events.kinetic} ✸ · ${r.events.neo} NEO · ${r.events.disaster} ●` : "none significant"}{r.events.fresh ? <span className="text-slate-500"> · {r.events.fresh} new</span> : null}</span>
           </span>
-          <span className={tile}><span className={lab}>Δ since your look</span>
-            <span className="text-[10.5px] font-mono"><span className={r.delta.worse ? "text-red-300 font-bold" : "text-slate-500"}>{r.delta.worse} worse</span><span className="text-slate-600"> · </span><span className={r.delta.better ? "text-emerald-300 font-bold" : "text-slate-500"}>{r.delta.better} better</span>{r.delta.fresh ? <span className="text-slate-500"> · {r.delta.fresh} new</span> : null}</span>
-          </span>
+        </div>
+      )}
+      {!partial && r && (
+        <p className="px-3.5 pb-2.5 -mt-0.5 text-[11px] leading-snug" data-cmd-delta>
+          <span className="text-slate-500">Since your last look{sinceMs ? ` (${relTime(sinceMs)})` : ""}: </span>
+          {deltas.length === 0 ? <span className="text-slate-400">nothing moved here</span> : deltas.slice(0, 6).map((d, i) => {
+            const worse = d.from != null && LEVEL_ORD(d.to) > LEVEL_ORD(d.from);
+            return <span key={`${d.kind}-${d.id}-${d.axis ?? ""}`}>{i > 0 && <span className="text-slate-600"> · </span>}<b className="text-slate-200">{d.label}</b>{d.axis ? ` ${d.axis}` : ""} <span className={worse ? "text-red-300" : d.from == null ? "text-sky-300" : "text-emerald-300"}>{d.from ?? "new"} → {d.to}</span></span>;
+          })}
+          {deltas.length > 6 && <span className="text-slate-500"> · +{deltas.length - 6} more</span>}
+        </p>
+      )}
+    </section>
+  );
+}
+
+// Higher is worse across the delta vocabularies (posture, LED letters, I&W).
+const LEVEL_ORD = (v: string): number => ({ green: 0, g: 0, calm: 0, unknown: 1, u: 1, amber: 2, a: 2, watch: 2, warning: 3, red: 3, r: 3, alert: 4 } as Record<string, number>)[v.toLowerCase()] ?? 1;
+
+// ── Related places: what this page touches, as doors ──
+function RelatedSection({ rel, go }: { rel: RelatedPlaces; go: (p: Place) => void }) {
+  return (
+    <section aria-label={rel.title} data-related className="border border-slate-800 rounded-xl bg-slate-900/40 overflow-hidden">
+      <div className="px-3.5 py-2 border-b border-slate-800 flex items-center gap-2">
+        <span className="text-xs font-bold uppercase tracking-widest text-slate-300">⇢ {rel.title}</span>
+        <span className="text-[10px] text-slate-500">{rel.items.length}</span>
+      </div>
+      {rel.items.length === 0 ? <p className="px-3.5 py-2.5 text-[11px] text-slate-500">{rel.empty}</p> : (
+        <div className="px-3.5 py-2.5 flex flex-wrap gap-1.5">
+          {rel.items.map((it) => it.place ? (
+            <button key={it.label} onClick={() => go(it.place!)} title={it.note} className="inline-flex items-center gap-1.5 text-[11.5px] rounded-lg border border-slate-700 px-2.5 py-1 text-slate-200 hover:border-sky-400 hover:text-sky-200">
+              {it.tone && <span className={`w-2 h-2 rounded-full ${it.tone === "r" ? "bg-red-500" : it.tone === "a" ? "bg-amber-400" : it.tone === "g" ? "bg-emerald-500" : "bg-slate-500"}`} />}
+              {it.label}<span className="text-[10px] text-slate-500">{it.note}</span><span className="text-slate-500">→</span>
+            </button>
+          ) : (
+            <span key={it.label} title={it.note} className="inline-flex items-center gap-1.5 text-[11.5px] rounded-lg border border-dashed border-slate-700 px-2.5 py-1 text-slate-400">{it.label}<span className="text-[10px] text-slate-600">{it.note}</span></span>
+          ))}
         </div>
       )}
     </section>

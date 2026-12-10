@@ -266,3 +266,47 @@ describe("worldSummary", () => {
     expect(primerLevelTag({ aor: "CENTCOM" })).toBe("Command");
   });
 });
+
+// ── Gap step 4: related places ──
+import { relatedPlaces } from "../lib/osintPlace";
+describe("relatedPlaces", () => {
+  const board = {
+    rows: [], myFields: [],
+    details: {
+      CENTCOM: {
+        boards: [{ problemId: "mp-iran", label: "Iran", level: "watch", learning: false, bbox: { latMin: 12, latMax: 40, lonMin: 34, lonMax: 64 } }],
+        countries: [
+          { country: "Jordan", aor: "CENTCOM", worst: "amber" },
+          { country: "Iran", aor: "CENTCOM", worst: null },
+          { country: "Oman", aor: "CENTCOM", worst: "green" },
+        ],
+      },
+      EUCOM: { boards: [], countries: [{ country: "Germany", aor: "EUCOM", worst: "green" }] },
+    },
+  } as unknown as Parameters<typeof relatedPlaces>[1];
+  const cen = (c: string): [number, number] | null => ({ Jordan: [31, 36], Iran: [32, 53], Oman: [21, 57], Germany: [51, 10] } as Record<string, [number, number]>)[c] ?? null;
+  it("a country lists the board areas holding its centre and the straits it borders", () => {
+    const r = relatedPlaces({ aor: "CENTCOM", country: "Iran", leaf: null }, board, cen)!;
+    expect(r.title).toBe("Areas touching it");
+    expect(r.items.map((i) => i.label)).toEqual(["I&W · Iran", "Strait of Hormuz"]);
+    expect(r.items[1].place).toEqual({ aor: "CENTCOM", country: null, leaf: { kind: "strait", id: "hormuz" } });
+  });
+  it("a country with no centre joins no box, and says so", () => {
+    const r = relatedPlaces({ aor: "CENTCOM", country: "Nowhere", leaf: null }, board, cen)!;
+    expect(r.items).toEqual([]);
+    expect(r.empty).toMatch(/never guessed/);
+  });
+  it("a board lists the countries inside its box; unwatched reads UNKNOWN", () => {
+    const r = relatedPlaces({ aor: "CENTCOM", country: null, leaf: { kind: "board", id: "mp-iran" } }, board, cen)!;
+    expect(r.items.map((i) => `${i.label}:${i.tone}`)).toEqual(["Jordan:a", "Iran:u", "Oman:g"]);
+  });
+  it("a strait names what it touches; a country off the board is not a door", () => {
+    const r = relatedPlaces({ aor: "CENTCOM", country: null, leaf: { kind: "strait", id: "hormuz" } }, board, cen)!;
+    expect(r.items.map((i) => [i.label, !!i.place])).toEqual([["Iran", true], ["Oman", true], ["United Arab Emirates", false]]);
+  });
+  it("the world, a command and an airfield have no related list", () => {
+    expect(relatedPlaces({ aor: null, country: null, leaf: null }, board, cen)).toBeNull();
+    expect(relatedPlaces({ aor: "CENTCOM", country: null, leaf: null }, board, cen)).toBeNull();
+    expect(relatedPlaces({ aor: "EUCOM", country: "Germany", leaf: { kind: "field", id: "ETAD" } }, board, cen)).toBeNull();
+  });
+});
