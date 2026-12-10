@@ -18,7 +18,7 @@ import { COCOM_LABEL, type Aor } from "@/lib/aor";
 const LED_DOT: Record<string, string> = LED_CLASS;
 const HIDE_KEY = "commands.afHideGreen";
 
-export default function CommandAirfields({ board, room, onOpen, star, mtBusy, edit, canEdit, partial = false }: {
+export default function CommandAirfields({ board, room, onOpen, star, mtBusy, edit, canEdit, partial = false, aor = null }: {
   board: CommandBoard;
   room: RoomRef | null;
   onOpen: (ref: RoomRef) => void;
@@ -30,8 +30,11 @@ export default function CommandAirfields({ board, room, onOpen, star, mtBusy, ed
    *  fields are here yet, and posture has not been read — say so, never
    *  "not watched". */
   partial?: boolean;
+  /** One command's register (the OSINT command level): no chips, that command only. */
+  aor?: Aor | null;
 }) {
-  const [filter, setFilter] = useState<Aor | "ALL">("ALL");
+  const [pick, setFilter] = useState<Aor | "ALL">("ALL");
+  const filter: Aor | "ALL" = aor ?? pick;
   const [hideGreen, setHideGreen] = useState(false);
   useEffect(() => { try { setHideGreen(localStorage.getItem(HIDE_KEY) === "1"); } catch { /* ignore */ } }, []);
   const toggleHide = () => { setHideGreen((v) => { try { localStorage.setItem(HIDE_KEY, v ? "0" : "1"); } catch { /* ignore */ } return !v; }); };
@@ -40,24 +43,31 @@ export default function CommandAirfields({ board, room, onOpen, star, mtBusy, ed
   const total = groups.reduce((n, g) => n + g.fields.length, 0);
   const shown = groups.filter((g) => filter === "ALL" || g.aor === filter);
 
+  const inCmd = aor ? shown.reduce((n, g) => n + g.fields.length, 0) : total;
   return (
+    // The register's columns follow the PANEL's width, not the screen's —
+    // beside the map at xl the panel is half a screen (container query).
+    <div style={{ containerType: "inline-size", containerName: "panel" }}>
     <section className="border border-slate-800 rounded-xl bg-slate-900/40 overflow-hidden">
       <div className="px-3.5 py-2 border-b border-slate-800 flex items-center gap-2 flex-wrap">
-        <span className="text-xs font-bold uppercase tracking-widest text-slate-300">✈ Airfields by command</span>
-        <span className="text-[10px] text-slate-500">{partial ? `${total} so far — SITREP bases and your own fields; the rest arrive with the posture read` : `${total} tracked · hub › ★ › spokes › rest · worst first`}</span>
+        <span className="text-xs font-bold uppercase tracking-widest text-slate-300">{aor ? `✈ Airfields · ${inCmd}` : "✈ Airfields by command"}</span>
+        <span className="text-[10px] text-slate-500">{partial ? `${inCmd} so far — SITREP bases and your own fields; the rest arrive with the posture read` : `${aor ? "" : `${total} tracked · `}hub › ★ › spokes › rest · worst first`}</span>
         <span className="flex-1" />
+        {!aor && <>
         <button onClick={() => setFilter("ALL")} className={`text-[10px] rounded-full px-2.5 py-0.5 border ${filter === "ALL" ? "border-sky-500/50 bg-sky-500/15 text-sky-200" : "border-slate-700 text-slate-400 hover:text-slate-200"}`}>All <span className="font-mono text-slate-500">{total}</span></button>
         {groups.map((g) => (
           <button key={g.aor} onClick={() => setFilter(g.aor)} className={`text-[10px] rounded-full px-2.5 py-0.5 border ${filter === g.aor ? "border-sky-500/50 bg-sky-500/15 text-sky-200" : "border-slate-700 text-slate-400 hover:text-slate-200"}`}>{g.aor === "UNKNOWN" ? "—" : g.aor} <span className="font-mono text-slate-500">{g.fields.length}</span></button>
         ))}
+        </>}
         <button onClick={toggleHide} className={`text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border ${hideGreen ? "border-sky-500/60 text-sky-300 bg-sky-500/10" : "border-slate-700 text-slate-400 hover:text-slate-200"}`}>hide green</button>
         {canEdit && <button onClick={() => openTrackPicker({ kind: "airfield" })} className="text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10">＋ Track…</button>}
       </div>
 
-      <div className="hidden lg:grid grid-cols-[22px_1.4fr_1.3fr_96px_1fr_.9fr_.7fr_20px] gap-2.5 px-3.5 py-1.5 border-b border-slate-800 text-[10px] font-bold uppercase tracking-widest text-slate-500">
+      <div className="hidden [@container_panel_(min-width:720px)]:grid grid-cols-[22px_1.4fr_1.3fr_96px_1fr_.9fr_.7fr_20px] gap-2.5 px-3.5 py-1.5 border-b border-slate-800 text-[10px] font-bold uppercase tracking-widest text-slate-500">
         <span /><span>airfield</span><span>driver</span><span>wx·ops·thr·inf·spc</span><span>posture</span><span>role</span><span>Δ yesterday</span><span />
       </div>
 
+      {aor && inCmd === 0 && total > 0 && <p className="px-3.5 py-3 text-[11px] text-slate-500">No airfield tracked in {COCOM_LABEL[aor]}. <button type="button" onClick={() => openTrackPicker({ kind: "airfield" })} className="text-emerald-400 hover:underline">＋ Track…</button> one by ICAO, name or country.</p>}
       {total === 0 && <p className="px-3.5 py-3 text-[11px] text-slate-500">No airfield tracked yet. <button type="button" onClick={() => openTrackPicker({ kind: "airfield" })} className="text-emerald-400 hover:underline">＋ Track…</button> one by ICAO, name or country.</p>}
 
       {shown.map((g) => {
@@ -76,6 +86,7 @@ export default function CommandAirfields({ board, room, onOpen, star, mtBusy, ed
         );
       })}
     </section>
+    </div>
   );
 }
 
@@ -84,23 +95,23 @@ function Row({ f, sel, onOpen, star, mtBusy, edit, partial }: { f: FieldRow; sel
   const driver = f.sitrep ? f.sitrep.driver : f.posture ? f.posture.topDriver : partial ? "posture assembling…" : "posture UNKNOWN — not watched";
   return (
     <button onClick={() => onOpen({ kind: "field", id: f.icao })} id={`cb-af-${f.icao}`}
-      className={`w-full text-left grid grid-cols-[22px_1fr_auto_20px] lg:grid-cols-[22px_1.4fr_1.3fr_96px_1fr_.9fr_.7fr_20px] gap-2.5 items-center px-3.5 py-2 border-t border-slate-800/60 hover:bg-slate-800/30 ${sel ? "bg-sky-500/[0.07] shadow-[inset_3px_0_0_#38bdf8]" : ""} ${worst === "r" ? "bg-red-500/[0.03]" : ""}`}>
+      className={`w-full text-left grid grid-cols-[22px_1fr_auto_20px] [@container_panel_(min-width:720px)]:grid-cols-[22px_1.4fr_1.3fr_96px_1fr_.9fr_.7fr_20px] gap-2.5 items-center px-3.5 py-2 border-t border-slate-800/60 hover:bg-slate-800/30 ${sel ? "bg-sky-500/[0.07] shadow-[inset_3px_0_0_#38bdf8]" : ""} ${worst === "r" ? "bg-red-500/[0.03]" : ""}`}>
       <Star on={f.star} label={f.icao} onClick={() => star("icao", f.icao)} disabled={mtBusy} />
       <span className="min-w-0 flex items-center gap-2 flex-wrap">
         <span className="text-[13px] font-extrabold font-mono text-slate-100">{f.icao}</span>
         {f.role && <span className={`text-[8px] font-bold uppercase tracking-widest border rounded px-1 py-px ${f.role === "hub" ? "border-sky-500/50 text-sky-300" : "border-slate-700 text-slate-400"}`}>{f.role}</span>}
         <span className="text-[10px] font-mono text-slate-500 truncate">{f.country || "—"}</span>
-        <span className="lg:hidden text-[10.5px] text-slate-500 truncate w-full">{driver}</span>
+        <span className="[@container_panel_(min-width:720px)]:hidden text-[10.5px] text-slate-500 truncate w-full">{driver}</span>
         {f.sitrep?.band72 && <Band72 band={f.sitrep.band72} className="w-full max-w-[260px]" />}
       </span>
-      <span className={`hidden lg:block text-[11px] truncate ${worst === "r" ? "text-red-300" : worst === "a" ? "text-amber-300" : "text-slate-400"}`}>{driver}{f.sitrep && f.sitrep.worse.length > 0 && <span className="ml-1 text-amber-400 font-bold" title={`worse than yesterday: ${f.sitrep.worse.join(", ")}`}>▲</span>}</span>
-      <span className="hidden lg:block">{f.sitrep ? <Leds status={f.sitrep.status} size="w-2 h-2" /> : <span className="text-[9px] text-slate-600">no SITREP</span>}</span>
-      <span className="hidden lg:flex items-center gap-1.5 text-[10px] font-mono text-slate-400"><Dot sev={f.posture?.composite ?? null} />{f.posture ? f.posture.composite : <span className="text-slate-600">{partial ? "assembling…" : "not watched"}</span>}</span>
-      <span className="hidden lg:flex items-center gap-1.5">
+      <span className={`hidden [@container_panel_(min-width:720px)]:block text-[11px] truncate ${worst === "r" ? "text-red-300" : worst === "a" ? "text-amber-300" : "text-slate-400"}`}>{driver}{f.sitrep && f.sitrep.worse.length > 0 && <span className="ml-1 text-amber-400 font-bold" title={`worse than yesterday: ${f.sitrep.worse.join(", ")}`}>▲</span>}</span>
+      <span className="hidden [@container_panel_(min-width:720px)]:block">{f.sitrep ? <Leds status={f.sitrep.status} size="w-2 h-2" /> : <span className="text-[9px] text-slate-600">no SITREP</span>}</span>
+      <span className="hidden [@container_panel_(min-width:720px)]:flex items-center gap-1.5 text-[10px] font-mono text-slate-400"><Dot sev={f.posture?.composite ?? null} />{f.posture ? f.posture.composite : <span className="text-slate-600">{partial ? "assembling…" : "not watched"}</span>}</span>
+      <span className="hidden [@container_panel_(min-width:720px)]:flex items-center gap-1.5">
         {edit ? <RoleSwitch icao={f.icao} role={f.role} onSet={(r) => edit.setRole(f.icao, r)} disabled={edit.busy} /> : <span className="text-[9px] text-slate-600">{f.role ?? "—"}</span>}
         {edit && <Untrack label={f.icao} onClick={() => edit.untrackField(f.icao, f.role)} disabled={edit.busy} />}
       </span>
-      <span className={`hidden lg:block text-[10px] font-mono ${f.sitrep && f.sitrep.worse.length ? "text-red-300" : "text-slate-500"}`}>{f.sitrep ? (f.sitrep.worse.length ? `${f.sitrep.worse.join("/")} worse` : "same") : "—"}</span>
+      <span className={`hidden [@container_panel_(min-width:720px)]:block text-[10px] font-mono ${f.sitrep && f.sitrep.worse.length ? "text-red-300" : "text-slate-500"}`}>{f.sitrep ? (f.sitrep.worse.length ? `${f.sitrep.worse.join("/")} worse` : "same") : "—"}</span>
       <span className={`text-[10px] justify-self-end ${sel ? "text-sky-300" : "text-slate-600"}`}>→</span>
     </button>
   );

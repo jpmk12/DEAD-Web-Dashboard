@@ -4,6 +4,7 @@ import { EMPTY_MUST_TRACK } from "@/lib/missionProfile";
 import {
   WORLD, asCommand, parseAtParam, atParam, placeFromRoomParam, placeRoom, placeFromDoor,
   resolvePlace, upPlace, placeLevel, samePlace, placeCrumbs, type Place,
+  asDomain, domainPlace, straitAor, straitsIn, shortcutStrip, shortcutOrder,
 } from "@/lib/osintPlace";
 
 const posture = (p: Partial<CbPosture> & { id: string; country: string; aor: CbPosture["aor"] }): CbPosture => ({
@@ -95,11 +96,11 @@ describe("resolving a place against the board", () => {
     expect(resolvePlace(cb, P("CENTCOM", "germany"))).toEqual(P("EUCOM", "Germany"));
     expect(resolvePlace(cb, P(null, "Atlantis"))).toBeNull();
   });
-  it("a command alone is a place even when quiet; a strait needs its command", () => {
+  it("a command alone is a place even when quiet; a strait takes its declared command", () => {
     expect(resolvePlace(cb, P("AFRICOM"))).toEqual(P("AFRICOM"));
     expect(resolvePlace(cb, WORLD)).toEqual(WORLD);
     expect(resolvePlace(cb, P("CENTCOM", null, { kind: "strait", id: "hormuz" }))).toEqual(P("CENTCOM", null, { kind: "strait", id: "hormuz" }));
-    expect(resolvePlace(cb, P(null, null, { kind: "strait", id: "hormuz" }))).toBeNull();
+    expect(resolvePlace(cb, P(null, null, { kind: "strait", id: "hormuz" }))).toEqual(P("CENTCOM", null, { kind: "strait", id: "hormuz" }));
   });
 });
 
@@ -145,5 +146,58 @@ describe("moving between levels", () => {
     expect(c[2].place).toEqual(P("EUCOM", "Germany"));
     expect(placeCrumbs(P("CENTCOM", null, { kind: "board", id: "mp-iran" }), { board: () => "CENTCOM · Iran" }).map((x) => x.label)).toEqual(["World", "CENTCOM", "CENTCOM · Iran"]);
     expect(placeCrumbs(WORLD)).toHaveLength(1);
+  });
+});
+
+describe("domains — a WHAT beside the commands", () => {
+  it("reads TRANSCOM bare or typed and writes it bare", () => {
+    expect(asDomain("ustranscom")).toBe("TRANSCOM");
+    expect(asDomain("CENTCOM")).toBeNull();
+    expect(parseAtParam("TRANSCOM")).toEqual(domainPlace("TRANSCOM"));
+    expect(parseAtParam("domain:spacecom")).toEqual(domainPlace("SPACECOM"));
+    expect(parseAtParam("domain:nope")).toBeNull();
+    expect(atParam(domainPlace("CYBERCOM"))).toBe("CYBERCOM");
+  });
+  it("is its own level, has no room, resolves to itself and goes up to the world", () => {
+    const d = domainPlace("TRANSCOM");
+    expect(placeLevel(d)).toBe("domain");
+    expect(placeRoom(d)).toBeNull();
+    expect(resolvePlace(cb, d)).toEqual(d);
+    expect(upPlace(d)).toEqual(WORLD);
+    expect(placeCrumbs(d).map((c) => c.label)).toEqual(["World", "USTRANSCOM"]);
+  });
+});
+
+describe("straits by command", () => {
+  it("are declared by the country that holds them, not by coordinates", () => {
+    expect(straitAor("babelmandeb")).toBe("CENTCOM");
+    expect(straitAor("panama")).toBe("SOUTHCOM");
+    expect(straitAor("nowhere")).toBeNull();
+    expect(straitsIn("CENTCOM").map((s) => s.id)).toEqual(["hormuz", "babelmandeb", "suez"]);
+    expect(straitsIn("AFRICOM")).toEqual([]);
+  });
+  it("a strait link without its command takes the declared one; an unknown strait is not a place", () => {
+    expect(resolvePlace(cb, P(null, null, { kind: "strait", id: "hormuz" }))).toEqual(P("CENTCOM", null, { kind: "strait", id: "hormuz" }));
+    expect(resolvePlace(cb, P("CENTCOM", null, { kind: "strait", id: "atlantis" }))).toBeNull();
+    expect(placeCrumbs(P("CENTCOM", null, { kind: "strait", id: "hormuz" })).at(-1)?.label).toBe("Strait of Hormuz");
+  });
+});
+
+describe("the Your airfields shortcut strip", () => {
+  const f = (icao: string, aor: Place["aor"], worst: "r" | "a" | "g" | "u", role: "hub" | "spoke" | null = null, star = false) => ({
+    icao, label: icao, country: "X", aor: aor ?? "UNKNOWN", star, role, posture: null, hasSitrep: true,
+    sitrep: worst === "u" ? null : { icao, label: icao, country: "X", aor: aor ?? "UNKNOWN", status: { wx: worst, ops: "g", threat: "g", infra: "g", spectrum: "g" }, driver: "d", worse: [] },
+  }) as never;
+  it("orders worst first, then hub › ★ › spoke, then ICAO", () => {
+    const out = shortcutOrder([f("BBBB", "EUCOM", "g", "spoke"), f("AAAA", "EUCOM", "g", "hub"), f("CCCC", "CENTCOM", "a"), f("DDDD", "EUCOM", "g", null, true), f("EEEE", "CENTCOM", "r")]);
+    expect(out.map((x: { icao: string }) => x.icao)).toEqual(["EEEE", "CCCC", "AAAA", "DDDD", "BBBB"]);
+  });
+  it("shows the first N and groups the overflow by command, worst group first", () => {
+    const many = [f("A1", "EUCOM", "r"), f("A2", "CENTCOM", "a"), f("A3", "EUCOM", "g"), f("A4", "INDOPACOM", "g"), f("A5", "CENTCOM", "a")];
+    const s = shortcutStrip(many, 2);
+    expect(s.shown.map((x) => x.icao)).toEqual(["A1", "A2"]); // red, then the first amber by ICAO
+    expect(s.moreCount).toBe(3);
+    expect(s.more.map((g) => [g.aor, g.fields.map((x) => x.icao)])).toEqual([["CENTCOM", ["A5"]], ["EUCOM", ["A3"]], ["INDOPACOM", ["A4"]]]);
+    expect(shortcutStrip(many, 8).moreCount).toBe(0);
   });
 });

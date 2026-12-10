@@ -319,6 +319,10 @@ export interface CrisisMapProps {
   /** The command board's I&W boards with their declared boxes — the I&W
    *  areas layer outlines them. Absent = no areas. */
   iwBoards?: BoardAreaIn[];
+  /** Rendered in a column beside the OSINT level panel (option A, phase 2):
+   *  the force rail stacks under the map instead of beside it, and the map
+   *  is a little shorter so the toolbar, map and rail share one sticky column. */
+  column?: boolean;
 }
 
 const EMPTY: WeatherThreats = {
@@ -354,7 +358,7 @@ function Fitter({ points, fitKey }: { points: [number, number][]; fitKey: number
   return null;
 }
 
-export default function CrisisMap({ boardAor = null, onPickAor, domain = null, starAors = [], myFields = [], sinceMs = 0, active = true, commandRows = [], onOpenRoom, iwBoards = [] }: CrisisMapProps = {}) {
+export default function CrisisMap({ boardAor = null, onPickAor, domain = null, starAors = [], myFields = [], sinceMs = 0, active = true, commandRows = [], onOpenRoom, iwBoards = [], column = false }: CrisisMapProps = {}) {
   const [data, setData] = useState<WeatherThreats>(EMPTY);
   const [tracked, setTracked] = useState<Tracked[]>([]);
   const [advisories, setAdvisories] = useState<TravelAdvisory[]>([]);
@@ -492,7 +496,7 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
   const [disAor, setDisAor] = useState<Aor | "ALL">("ALL");
   const [search, setSearch] = useState("");
   const [fullscreen, setFullscreen] = useState(false);
-  const [legend, setLegend] = useState(true);
+  const [legend, setLegend] = useState(!column); // folded in the OSINT column (it covered half the map); phase 3 moves it inline
   const [layersOpen, setLayersOpen] = useState(false);
   const [legendOpen, setLegendOpen] = useState(false);
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
@@ -1359,8 +1363,8 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
       {/* Map + Force Protection side panel. On mobile the panel (2nd child) comes
           FIRST via col-reverse — "what I'm watching" above the map; on desktop
           it's a normal row (map left, panel right). */}
-      <div className={`flex flex-col-reverse lg:flex-row gap-2 ${fullscreen ? "flex-1 min-h-0" : ""}`}>
-        <div className={`relative bg-slate-900/60 border border-slate-800 rounded-xl overflow-hidden flex-1 ${fullscreen ? "min-h-0" : "h-[58vh] min-h-[360px] lg:h-[600px]"}`} style={{ isolation: "isolate", zIndex: 0 }}>
+      <div className={`flex gap-2 ${column && !fullscreen ? "flex-col" : "flex-col-reverse lg:flex-row"} ${fullscreen ? "flex-1 min-h-0" : ""}`}>
+        <div className={`relative bg-slate-900/60 border border-slate-800 rounded-xl overflow-hidden ${column && !fullscreen ? "flex-none" : "flex-1"} ${fullscreen ? "min-h-0" : column ? "h-[58vh] min-h-[360px] xl:h-[56vh] xl:min-h-[320px]" : "h-[58vh] min-h-[360px] lg:h-[600px]"}`} style={{ isolation: "isolate", zIndex: 0 }}>
           <MapContainer center={[25, 10]} zoom={2} worldCopyJump style={{ height: "100%", width: "100%", background: "#020617" }} scrollWheelZoom>
             <TileLayer
               key={basemap.id}
@@ -1888,7 +1892,7 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
         {/* Side panel: Force Protection Watch — your countries of interest +
             pinned bases. (Replaces the old generic crisis list; the full
             crisis-event index now lives in the Watch box below the map.) */}
-        <div className={`lg:w-80 flex-shrink-0 overflow-y-auto ${fullscreen ? "min-h-0" : "max-h-[58vh] lg:max-h-[600px]"}`}>
+        <div className={`${column && !fullscreen ? "" : "lg:w-80"} flex-shrink-0 overflow-y-auto ${fullscreen ? "min-h-0" : column ? "max-h-[46vh]" : "max-h-[58vh] lg:max-h-[600px]"}`}>
           {/* The map's AOR dropdown drives the board filter too (one control). */}
           <ForceWatchBoard cocomFilter={aorFilter} />
         </div>

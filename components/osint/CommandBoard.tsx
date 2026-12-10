@@ -6,48 +6,48 @@ import { lazyClient } from "@/lib/lazyClient";
 import { takeDoor } from "@/lib/doorBuffer";
 import ErrorBoundary from "@/components/ErrorBoundary";
 import ReactivationCard from "@/components/osint/ReactivationCard";
-import RoomDrawer from "@/components/osint/RoomDrawer";
+import RoomBody from "@/components/osint/RoomBody";
+import ChokepointBoard from "@/components/markets/ChokepointBoard";
 import CommandAirfields from "@/components/osint/CommandAirfields";
-import { Leds, Dot, Star, RoleSwitch, Untrack, Band72, LVL_CHIP, TRAJ, type EditOps } from "@/components/osint/boardBits";
+import { Leds, Dot, Star, Untrack, Band72, LVL_CHIP, TRAJ, type EditOps } from "@/components/osint/boardBits";
 import { getForceProtectionData } from "@/lib/forceProtectionClient";
 import type { ForceAssessment } from "@/lib/forceProtection";
 import type { CommandsBody } from "@/lib/commandsAssemble";
-import type { CommandRow, CountryRow, CbBoard, Led } from "@/lib/commandBoard";
+import type { CommandRow, CountryRow, CbBoard, CbEvent, FieldRow, Led } from "@/lib/commandBoard";
 import type { PrimerDoor, PrimerItem } from "@/lib/primer";
 import { toggleMustTrack, SITREP_MAX, type MustTrack } from "@/lib/missionProfile";
 import { AOR_LABELS, type Aor } from "@/lib/aor";
-import { sameRoom, type RoomRef } from "@/lib/room";
-import { WORLD, parseAtParam, atParam, placeFromRoomParam, placeFromRoom, placeRoom, placeFromDoor, resolvePlace, placeCrumbs, placeLevel, samePlace, type Place } from "@/lib/osintPlace";
+import { roomSiblings, sameRoom, type RoomRef } from "@/lib/room";
+import { WORLD, parseAtParam, atParam, placeFromRoomParam, placeFromRoom, placeRoom, placeFromDoor, resolvePlace, placeCrumbs, placeLevel, samePlace, upPlace, domainPlace, straitsIn, straitName, shortcutStrip, type Place } from "@/lib/osintPlace";
 import FunctionalCommands from "./FunctionalCommands";
-import type { FcDoor, FunctionalCommand } from "@/lib/functionalCommands";
+import { FC_LABELS, type FcDoor, type FunctionalCommand } from "@/lib/functionalCommands";
 import { noteOpen } from "@/lib/noteOpenClient";
 import { toast } from "@/lib/feedback";
+import { relTime } from "@/lib/relTime";
 
-// The OSINT command board — REVIEW-2026-10 §6, rebuilt around THE ROOM in
-// §11 (decisions C + A′ + C′). One scrolling page of LISTS: WHERE TO LOOK
-// FIRST (the deterministic primer, AI read on tap) → MY AIRFIELDS (hub,
-// spokes, ★ fields pinned) → COMBATANT COMMANDS (one row each, ★ first then
-// worst; a row drills in place to its boards and countries ONLY) → AIRFIELDS
-// BY COMMAND (every tracked field, the full register) → THE PICTURE (the
-// Crisis map and its Significant-events list, which follow whatever is open).
+// The OSINT command board — option A of the OSINT reorganization: the page
+// reads BIG TO SMALL. ONE selection — the place (lib/osintPlace.ts) — and the
+// LEVEL PANEL renders that place's page (phase 2; the room drawer is gone):
 //
-// Every detail — a country's situation room, an airfield's SITREP, a board —
-// opens in the room (components/osint/RoomDrawer.tsx), a drawer that slides
-// over the page from the right (a full-screen sheet on a phone; ⇥ pin docks
-// it as a right column on a wide screen). The page behind never reflows.
-// ONE selection — the place (lib/osintPlace.ts, OSINT reorganization phase
-// 1): the drilled command row, the room and the map's command chips all read
-// and write it, so the map can no longer show one command while the table has
-// another open. It is in the URL as `?at=CENTCOM/Jordan/OJAQ` (the old
+//   world     where to look first · your airfields (the shortcut strip) ·
+//             combatant commands · domains · all airfields (folded)
+//   command   the command's numbers · needs you here · I&W boards ·
+//             countries · airfields · straits · events · Δ since your look
+//   country / airfield / I&W board   the room body (tabs), inline
+//   strait    the chokepoint read for that strait (Economy's own board)
+//   domain    one functional command, open
+//
+// The map is a sticky column beside the panel on a wide screen (xl) and
+// follows the place; at the airfield level the panel goes wide and the map
+// narrows, with a swap button. The breadcrumb at the top is every level as a
+// door; Esc goes up one level, ← → walk the siblings of a room or a strait.
+// The place is in the URL as `?at=CENTCOM/Jordan/OJAQ` (the old
 // `?room=country:Germany` still opens the same place) so ⌘K, the primer's
-// doors, Glance's tiles and a pasted link all land on the same thing, and the
-// breadcrumb bar at the top names it.
+// doors, Glance's tiles and a pasted link all land on the same page.
 //
 // Mount contract: the parent keeps this hidden-mounted after first activation
 // so the map does not re-fetch its ~15 sources on every pane hop; the board
-// arms itself lazily on first activation (all tabs mount at app load). The
-// room renders only while the pane is ACTIVE — it is position:fixed and
-// would otherwise cover the other panes.
+// arms itself lazily on first activation (all tabs mount at app load).
 //
 // Every ★ is a Mission Profile write (owner) through PATCH /api/mission-profile
 // — the board never keeps its own tracking state. Add / remove / hub·spoke
@@ -71,7 +71,11 @@ const DEMAND_CLASS: Record<string, string> = { rise: "text-amber-300", hold: "te
 const TONE_RING: Record<string, string> = { red: "border-red-500/50 text-red-300", amber: "border-amber-500/50 text-amber-300", slate: "border-slate-700 text-slate-400" };
 const short = (aor: Aor) => AOR_LABELS[aor].replace(/^US/, "");
 const lc = (s: string) => s.trim().toLowerCase();
-const PIN_KEY = "commands.roomPinned";
+const AF_KEY = "commands.allAirfieldsOpen";
+/** How many of your airfields the shortcut strip shows before "+N ▾". */
+const STRIP_CAP = 8;
+const EVENT_GLYPH: Record<CbEvent["kind"], string> = { kinetic: "✸", disaster: "●", neo: "⚑", weather: "☁" };
+const EVENT_TONE: Record<CbEvent["severity"], string> = { red: "text-red-300", amber: "text-amber-300", sky: "text-sky-300" };
 
 /** The URL half of the place: `?at=` (removed at the world); the old `?room=` is dropped once read. */
 function writePlaceParam(p: Place) {
@@ -101,17 +105,21 @@ export default function CommandBoard({ active }: { active: boolean }) {
   dataRef.current = data;
   // The ONE selection. The open command row, the room and the map all derive from it.
   const [place, setPlaceState] = useState<Place>(WORLD);
-  const openAor = place.aor;
   const room = useMemo(() => placeRoom(place), [place]);
-  const [pinned, setPinned] = useState(false);
+  const level = placeLevel(place);
+  // A domain is a place too (TRANSCOM…); the map turns its layers on.
+  const openFc: FunctionalCommand | null = place.leaf?.kind === "domain" ? (place.leaf.id as FunctionalCommand) : null;
   const [othersOpen, setOthersOpen] = useState(false);
-  const [openFc, setOpenFc] = useState<FunctionalCommand | null>(null);
+  // The airfield level: the panel goes wide, the map narrows — swap flips it.
+  const [mapWide, setMapWide] = useState(false);
+  const [allAfOpen, setAllAfOpen] = useState(false);
+  const [stripMore, setStripMore] = useState(false);
+  const panelTop = useRef<HTMLElement | null>(null);
   const [mtPanel, setMtPanel] = useState(false);
   const [primerOpen, setPrimerOpen] = useState(true);
   const [mineOpen, setMineOpen] = useState(true);
   const [aiText, setAiText] = useState<string | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
-  const [flash, setFlash] = useState<string | null>(null);
   const [forces, setForces] = useState<ForceAssessment[]>([]);
   const [mtBusy, setMtBusy] = useState(false);
   const [trkBusy, setTrkBusy] = useState(false);
@@ -124,11 +132,12 @@ export default function CommandBoard({ active }: { active: boolean }) {
     try {
       setPrimerOpen(localStorage.getItem("commands.primerOpen") !== "0");
       setMineOpen(localStorage.getItem("commands.mineOpen") !== "0");
-      setPinned(localStorage.getItem(PIN_KEY) === "1");
+      setAllAfOpen(localStorage.getItem(AF_KEY) === "1");
     } catch { /* ignore */ }
   }, []);
   useEffect(() => { try { localStorage.setItem("commands.primerOpen", primerOpen ? "1" : "0"); } catch { /* ignore */ } }, [primerOpen]);
   useEffect(() => { try { localStorage.setItem("commands.mineOpen", mineOpen ? "1" : "0"); } catch { /* ignore */ } }, [mineOpen]);
+  useEffect(() => { try { localStorage.setItem(AF_KEY, allAfOpen ? "1" : "0"); } catch { /* ignore */ } }, [allAfOpen]);
 
   // ── Load (bounded; a 202 means the shared assembly is still cold → poll) ──
   const load = useCallback(() => {
@@ -218,10 +227,10 @@ export default function CommandBoard({ active }: { active: boolean }) {
     const resolved = dataRef.current ? resolvePlace(dataRef.current.board, p) : null;
     setPlace(resolved ?? { ...p, aor: place.aor });
   }, [place.aor, setPlace]);
-  // Closing the drawer leaves the command open (the row stays drilled; the map stays on it).
-  const closeRoom = useCallback(() => setPlace({ aor: place.aor, country: null, leaf: null }), [place.aor, setPlace]);
+  // Up one level (Esc, untracking the field whose page is open).
+  const goUp = useCallback(() => setPlace(upPlace(place)), [place, setPlace]);
   const setOpenAor = useCallback((a: Aor | null) => setPlace(a ? { aor: a, country: null, leaf: null } : WORLD), [setPlace]);
-  const togglePin = () => setPinned((v) => { try { localStorage.setItem(PIN_KEY, v ? "0" : "1"); } catch { /* ignore */ } return !v; });
+  const setDomain = useCallback((d: FunctionalCommand | null) => setPlace(d ? domainPlace(d) : WORLD), [setPlace]);
   // A place opened before the board landed (a field with no command yet) is completed once it does.
   useEffect(() => {
     if (!data) return;
@@ -233,12 +242,7 @@ export default function CommandBoard({ active }: { active: boolean }) {
   // A door names its deepest level; the place opens there, its command row
   // drills open behind it and is flashed.
   const go = useCallback((door: PrimerDoor) => {
-    const p = settle(placeFromDoor(door));
-    setPlace(p);
-    const key = `cb-cmd-${p.aor ?? door.aor}`;
-    setFlash(key);
-    if (!placeRoom(p)) setTimeout(() => document.getElementById(key)?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
-    setTimeout(() => setFlash((f) => (f === key ? null : f)), 3_500);
+    setPlace(settle(placeFromDoor(door)));
   }, [settle, setPlace]);
 
   useEffect(() => {
@@ -285,10 +289,6 @@ export default function CommandBoard({ active }: { active: boolean }) {
     if (resolved) {
       parked.current = null;
       setPlace(resolved);
-      const key = `cb-cmd-${resolved.aor}`;
-      setFlash(key);
-      if (!placeRoom(resolved)) setTimeout(() => document.getElementById(key)?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
-      setTimeout(() => setFlash((fl) => (fl === key ? null : fl)), 3_500);
     } else if (!data.pending && !data.partial) {
       parked.current = null;
       const named = req.place.leaf?.id || req.place.country || req.place.aor || "that place";
@@ -344,7 +344,7 @@ export default function CommandBoard({ active }: { active: boolean }) {
   }, [undoBar]);
   const setRole = (icao: string, role: "hub" | "spoke" | null) => track(roleBody(icao, role), role ? `${icao} → ${role}` : `${icao} role cleared`);
   const untrackField = (icao: string, own: "hub" | "spoke" | null) => {
-    if (room?.kind === "field" && room.id === icao) closeRoom();
+    if (room?.kind === "field" && room.id === icao) goUp();
     return track(untrackAirfieldBody(icao, own), `${icao} untracked`);
   };
   const untrackCountry = (country: string) => track(untrackCountryBody(country), `${country} untracked`);
@@ -371,51 +371,93 @@ export default function CommandBoard({ active }: { active: boolean }) {
     const lat = p?.lat ?? o?.lat; const lon = p?.lon ?? o?.lon;
     return lat != null && lon != null && !(lat === 0 && lon === 0) ? [{ icao: f.icao, label: f.label, lat, lon }] : [];
   }), [data]);
+  const strip = useMemo(() => shortcutStrip(data?.board.myFields ?? [], STRIP_CAP), [data]);
   const mapAor = place.aor;
+  const airfieldLevel = level === "airfield";
+
+  // ── Keys: Esc up one level, ← → the siblings of a room or a strait ──
+  const placeRef = useRef(place);
+  placeRef.current = place;
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable || t.closest?.(".leaflet-container"))) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return; // a modal owns the keys
+      const cur = placeRef.current;
+      const d = dataRef.current;
+      if (e.key === "Escape") { if (placeLevel(cur) !== "world") setPlace(upPlace(cur)); return; }
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      const step = e.key === "ArrowLeft" ? -1 : 1;
+      const r = placeRoom(cur);
+      if (r && d) {
+        const sib = roomSiblings(d.board, r);
+        const ix = sib.findIndex((x) => sameRoom(x, r));
+        const to = ix >= 0 ? sib[ix + step] : undefined;
+        if (to) openRoom(to);
+      } else if (cur.leaf?.kind === "strait" && cur.aor) {
+        const ids = straitsIn(cur.aor).map((x) => x.id);
+        const ix = ids.indexOf(cur.leaf.id);
+        const to = ix >= 0 ? ids[ix + step] : undefined;
+        if (to) setPlace({ aor: cur.aor, country: null, leaf: { kind: "strait", id: to } });
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [active, setPlace, openRoom]);
+
+  // A new place starts at the top of its page (when the page top is scrolled away).
+  const firstPlace = useRef(true);
+  useEffect(() => {
+    if (firstPlace.current) { firstPlace.current = false; return; }
+    const el = panelTop.current;
+    if (el && el.getBoundingClientRect().top < 0) el.scrollIntoView({ block: "start" });
+  }, [place]);
+  // Leaving the airfield level puts the map back to its normal width.
+  useEffect(() => { if (!airfieldLevel) setMapWide(false); }, [airfieldLevel]);
+  // The map's column changed width — Leaflet measures on window resize.
+  useEffect(() => {
+    const id = requestAnimationFrame(() => window.dispatchEvent(new Event("resize")));
+    return () => cancelAnimationFrame(id);
+  }, [airfieldLevel, mapWide]);
 
   if (!armed) return null;
 
-  // The quick tier: My airfields and the room are real; the rest is assembling.
+  // The quick tier: My airfields and the rooms are real; the rest is assembling.
   const partial = !!data?.partial;
-  const level = placeLevel(place);
   const crumbs = placeCrumbs(place, {
     aor: (a) => AOR_LABELS[a],
     board: (id) => Object.values(data?.board.details ?? {}).flatMap((d) => d.boards).find((b) => b.problemId === id)?.label,
+    strait: straitName,
+    domain: (id) => FC_LABELS[id as FunctionalCommand],
   });
-  const roomOpen = !!room && !!data;
+  const detail = place.aor && data ? data.board.details[place.aor] ?? null : null;
+  const cmdRow = place.aor ? rows.find((r) => r.aor === place.aor) ?? null : null;
+  const grid = airfieldLevel
+    ? (mapWide ? "xl:grid-cols-[360px_minmax(0,1fr)]" : "xl:grid-cols-[minmax(0,1fr)_360px]")
+    : "xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]";
 
-  return (
-    <div className={roomOpen && pinned ? "xl:grid xl:grid-cols-[minmax(0,1fr)_minmax(520px,46%)] xl:gap-4 xl:items-start" : ""}>
-    <div className="space-y-4 min-w-0">
-      {error && <div className="text-[11px] text-red-300 font-mono border border-red-500/40 bg-red-500/10 rounded-lg px-3 py-2">Command board: {error}</div>}
-      {pendingNote && !error && <div className="text-[10px] text-slate-500 font-mono px-1">{pendingNote}</div>}
+  const sourcesLine = data && (
+    <p className="text-[9px] text-slate-600 font-mono px-1">
+      as of {data.generatedAt.slice(11, 16)}Z · sources: {Object.entries(data.board.sources).map(([k, v]) => `${k}${v ? "" : " ✕"}`).join(" · ")}{data.primer.sourcesDown.length ? ` · down: ${data.primer.sourcesDown.join(", ")}` : ""} · UNKNOWN is never folded into green
+    </p>
+  );
 
-      {/* ── Where you are: the one selection, written as a breadcrumb ── */}
-      <nav aria-label="Where you are on the OSINT board" className="flex items-center gap-2 flex-wrap rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-1.5">
-        <ol className="flex items-center gap-1 flex-wrap min-w-0 text-[12px]">
-          {crumbs.map((c, i) => {
-            const cur = i === crumbs.length - 1;
-            return (
-              <li key={`${c.level}-${i}`} className="flex items-center gap-1 min-w-0">
-                {i > 0 && <span aria-hidden className="text-slate-600">›</span>}
-                <button onClick={() => setPlace(c.place)} aria-current={cur ? "location" : undefined} disabled={cur}
-                  title={cur ? `You are here — the ${c.level}` : `Back to the ${c.level}`}
-                  className={`truncate max-w-[220px] rounded-md px-1.5 py-0.5 ${cur ? "bg-slate-800 text-slate-100 font-bold cursor-default" : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/60"} ${c.level === "airfield" ? "font-mono" : ""}`}>
-                  {i === 0 ? "◉ " : ""}{c.label}
-                </button>
-              </li>
-            );
-          })}
-        </ol>
-        <span className="flex-1" />
-        {data && <span className="text-[9.5px] font-mono text-slate-500">as of {data.generatedAt.slice(11, 16)}Z</span>}
-        <button onClick={load} title="Refresh the board" aria-label="Refresh the board" className="text-[11px] text-slate-500 hover:text-slate-300 border border-slate-700 hover:border-slate-500 rounded-md px-2 py-0.5">↻</button>
-        {level === "world" && (
-          <button onClick={() => { setPrimerOpen(true); runRead(); }} disabled={aiBusy} className="text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-50" title="One model call, on tap, over the deterministic board + primer">{aiBusy ? "Reading…" : "✦ Read this world"}</button>
-        )}
-      </nav>
+  const primerRow = (it: PrimerItem, i: number) => (
+    <div key={it.key} className="grid grid-cols-[26px_1fr_auto] gap-3 items-start px-3.5 py-2 border-t border-slate-800/70 first:border-t-0">
+      <span className={`w-[22px] h-[22px] rounded-md border flex items-center justify-center text-[11px] font-extrabold font-mono ${TONE_RING[it.tone]}`}>{i + 1}</span>
+      <div className="min-w-0 text-[12.5px] text-slate-300 leading-snug">
+        <b className="text-slate-100">{it.subject}</b> {it.text}
+        <span className={`block text-[10px] mt-0.5 ${it.star ? "text-amber-300" : "text-slate-500"}`}>{it.note}</span>
+      </div>
+      <button onClick={() => go(it.door)} className="self-center text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-sky-500/40 text-sky-300 hover:bg-sky-500/10 whitespace-nowrap" title="Open exactly this level">{it.doorLabel}</button>
+    </div>
+  );
 
-      {/* ── Where to look first ── */}
+  // ── World: where to look first → your airfields → commands → domains → all airfields ──
+  const worldPage = (
+    <>
       <section className="border border-emerald-500/30 rounded-xl bg-slate-900/40 overflow-hidden">
         <div className="px-3.5 py-2 border-b border-slate-800 flex items-center gap-2 flex-wrap">
           <span className="text-xs font-bold uppercase tracking-widest text-emerald-300">⌖ Where to look first</span>
@@ -433,16 +475,7 @@ export default function CommandBoard({ active }: { active: boolean }) {
         {data && !partial && primerOpen && (
           <>
             {data.primer.items.length === 0 && <p className="px-3.5 py-3 text-[11.5px] text-slate-400">Nothing to drill into first. {data.primer.footer}</p>}
-            {data.primer.items.map((it: PrimerItem, i) => (
-              <div key={it.key} className="grid grid-cols-[26px_1fr_auto] gap-3 items-start px-3.5 py-2 border-t border-slate-800/70 first:border-t-0">
-                <span className={`w-[22px] h-[22px] rounded-md border flex items-center justify-center text-[11px] font-extrabold font-mono ${TONE_RING[it.tone]}`}>{i + 1}</span>
-                <div className="min-w-0 text-[12.5px] text-slate-300 leading-snug">
-                  <b className="text-slate-100">{it.subject}</b> {it.text}
-                  <span className={`block text-[10px] mt-0.5 ${it.star ? "text-amber-300" : "text-slate-500"}`}>{it.note}</span>
-                </div>
-                <button onClick={() => go(it.door)} className="self-center text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-sky-500/40 text-sky-300 hover:bg-sky-500/10 whitespace-nowrap" title="Open exactly this level in the room">{it.doorLabel}</button>
-              </div>
-            ))}
+            {data.primer.items.map(primerRow)}
             {aiText !== null && (
               <div className="px-3.5 py-2.5 border-t border-emerald-500/20 bg-emerald-500/[0.04]">
                 <p className="text-[9px] font-bold uppercase tracking-wider text-emerald-400 mb-1">✦ AI read · one call, cached 15 min</p>
@@ -456,6 +489,240 @@ export default function CommandBoard({ active }: { active: boolean }) {
 
       <ReactivationCard active={armed} />
 
+      {/* ── Your airfields: the shortcut strip (own force + ★), worst first, scales with "+N ▾" ── */}
+      {data && (data.board.myFields.length > 0 || canEdit) && (
+        <section aria-label="Your airfields" className="border border-slate-800 rounded-xl bg-slate-900/40 overflow-hidden">
+          <div className="px-3.5 py-2 border-b border-slate-800 flex items-center gap-2 flex-wrap">
+            <span className="text-xs font-bold uppercase tracking-widest text-slate-300">✈ Your airfields</span>
+            <span className="text-[10px] text-slate-500">hubs · spokes · ★ fields — worst first · a SITREP one click away</span>
+            <span className="flex-1" />
+            {canEdit && (
+              <button onClick={() => openTrackPicker({ kind: "airfield" })} title="Track an airfield (search by ICAO, name or country); then set hub / spoke on its page" className="text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10">＋ Track…</button>
+            )}
+            <button onClick={() => setMineOpen((v) => !v)} className="text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-slate-700 text-slate-400 hover:text-slate-200">{mineOpen ? "fold ▴" : "unfold ▾"}</button>
+          </div>
+          {data.board.myFields.length === 0 && (
+            <p className="px-3.5 py-3 text-[11px] text-slate-500">No own-force airfield declared. <button type="button" onClick={() => openTrackPicker({ kind: "airfield" })} className="text-emerald-400 hover:underline">＋ Track…</button> a field, then mark it <b>hub</b> or <b>spoke</b> on its page — or declare them in Preferences → Mission Profile.</p>
+          )}
+          {!mineOpen && data.board.myFields.length > 0 && (
+            <p className="px-3.5 py-2 text-[11px] text-slate-400 flex flex-wrap gap-x-3 gap-y-1">
+              {strip.shown.concat(strip.more.flatMap((g) => g.fields)).map((f) => <button key={f.icao} onClick={() => openRoom({ kind: "field", id: f.icao })} className="flex items-center gap-1.5 hover:text-sky-200"><span className="font-mono font-bold text-slate-200">{f.icao}</span>{f.sitrep ? <Leds status={f.sitrep.status} /> : <Dot sev={f.posture?.composite ?? null} />}</button>)}
+            </p>
+          )}
+          {mineOpen && data.board.myFields.length > 0 && (
+            <>
+              {/* Sideways on a phone, wrapping on a wide screen. */}
+              <div className="px-3.5 py-2.5 flex gap-2 overflow-x-auto sm:flex-wrap sm:overflow-visible">
+                {strip.shown.map((f) => <FieldCard key={f.icao} f={f} partial={partial} onOpen={() => openRoom({ kind: "field", id: f.icao })} star={() => star("icao", f.icao)} mtBusy={mtBusy} />)}
+              </div>
+              {strip.moreCount > 0 && (
+                <div className="border-t border-slate-800">
+                  <button onClick={() => setStripMore((v) => !v)} aria-expanded={stripMore} className="w-full text-left px-3.5 py-1.5 text-[11px] text-slate-400 hover:bg-slate-800/40 flex items-center gap-2">
+                    <b className="text-slate-300">+{strip.moreCount} more</b>
+                    <span className="text-slate-500 truncate">{strip.more.map((g) => `${g.aor === "UNKNOWN" ? "—" : short(g.aor)} ${g.fields.length}`).join(" · ")}</span>
+                    <span className="ml-auto text-[9.5px] font-bold uppercase tracking-wider">{stripMore ? "▴" : "▾"}</span>
+                  </button>
+                  {stripMore && strip.more.map((g) => (
+                    <div key={g.aor} className="px-3.5 pb-2">
+                      <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-slate-500 mb-1">{g.aor === "UNKNOWN" ? "No command" : AOR_LABELS[g.aor]} · {g.fields.length}</p>
+                      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px]">
+                        {g.fields.map((f) => <button key={f.icao} onClick={() => openRoom({ kind: "field", id: f.icao })} className="flex items-center gap-1.5 text-slate-300 hover:text-sky-200"><span className="font-mono font-bold">{f.icao}</span>{f.role && <span className="text-[8px] uppercase tracking-widest text-slate-500">{f.role}</span>}{f.sitrep ? <Leds status={f.sitrep.status} /> : <Dot sev={f.posture?.composite ?? null} />}</button>)}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </section>
+      )}
+
+      {/* ── Combatant commands: one row each; a row is the door to the command's page ── */}
+      <section aria-label="Combatant commands" className="border border-slate-800 rounded-xl bg-slate-900/40 overflow-hidden">
+        <div className="px-3.5 py-2 border-b border-slate-800 flex items-center gap-2 flex-wrap">
+          <span className="text-xs font-bold uppercase tracking-widest text-slate-300">◆ Combatant commands</span>
+          <span className="text-[10px] text-slate-500">★ must-tracks first, then worst · a row opens the command →</span>
+          <span className="flex-1" />
+          <button onClick={() => setMtPanel((v) => !v)} className={`text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border ${mtPanel ? "border-amber-500/50 text-amber-300 bg-amber-500/10" : "border-slate-700 text-slate-400 hover:text-slate-200"}`}>★ Must-tracks {mtPanel ? "▴" : "▾"}</button>
+        </div>
+
+        {mtPanel && data && (
+          <div className="px-3.5 py-2.5 border-b border-slate-800 bg-slate-950/40 text-[11px] space-y-1.5">
+            <p className="text-[10px] text-slate-500">A ★ orders and pins — it never adds tracking. ★ commands sort first and always have a map chip; ★ countries lead their command; ★ airfields take the full-SITREP slots ({SITREP_MAX}, hubs first). {canEdit ? "Saved to the Mission Profile." : "Owner-set team config — read-only for crew."}</p>
+            <div className="flex flex-wrap items-center gap-1.5"><span className="text-[9px] font-bold uppercase tracking-wider text-slate-500 w-20">Commands</span>
+              {rows.map((r) => <button key={r.aor} onClick={() => star("aor", r.aor)} disabled={mtBusy} className={`text-[10px] font-mono rounded px-1.5 py-0.5 border ${r.star ? "border-amber-500/50 text-amber-300 bg-amber-500/10" : "border-slate-700 text-slate-400 hover:text-slate-200"}`}>{r.star ? "★" : "☆"} {r.aor}</button>)}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5"><span className="text-[9px] font-bold uppercase tracking-wider text-slate-500 w-20">Countries</span>
+              {mustTrack.countries.length === 0 && <span className="text-slate-600">none — ★ a country on its command page</span>}
+              {mustTrack.countries.map((c) => <button key={c} onClick={() => star("country", c)} disabled={mtBusy} className="text-[10px] rounded px-1.5 py-0.5 border border-amber-500/50 text-amber-300 bg-amber-500/10">★ {c}</button>)}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5"><span className="text-[9px] font-bold uppercase tracking-wider text-slate-500 w-20">Airfields</span>
+              {mustTrack.icaos.length === 0 && <span className="text-slate-600">none — ★ an airfield on its page</span>}
+              {mustTrack.icaos.map((i) => <button key={i} onClick={() => star("icao", i)} disabled={mtBusy} className="text-[10px] font-mono rounded px-1.5 py-0.5 border border-amber-500/50 text-amber-300 bg-amber-500/10">★ {i}</button>)}
+            </div>
+          </div>
+        )}
+
+        {(partial || (!data && !error)) && <p className="px-3.5 py-4 text-[11px] text-slate-500">Assembling the command picture…{partial ? " (posture, boards, demand and events — your airfields are ready above)" : ""}</p>}
+        {data && !partial && shownRows.length === 0 && quietRows.length === rows.length && (
+          <p className="px-3.5 py-4 text-[11.5px] text-slate-400">Nothing is watched yet. Declare a hub, spokes and an AOI in <b>Preferences → Mission Profile</b>, or <button type="button" onClick={() => openTrackPicker()} className="text-emerald-400 hover:underline">track a country or airfield</button>, and the commands fill in. {quietRows.length} commands are quiet — absence of signal, not evidence of calm.</p>
+        )}
+        {data && !partial && shownRows.map((r) => <CommandRowLink key={r.aor} row={r} onOpen={() => setOpenAor(r.aor)} star={star} mtBusy={mtBusy} />)}
+        {data && !partial && quietRows.length > 0 && (
+          <div className="border-t border-slate-800">
+            <button onClick={() => setOthersOpen((v) => !v)} aria-expanded={othersOpen} className="w-full text-left px-3.5 py-2 flex items-center gap-2 text-[11px] text-slate-400 hover:bg-slate-800/40">
+              <b className="text-slate-300">{quietRows.length} other command{quietRows.length === 1 ? "" : "s"}</b>
+              <span className="text-slate-500 truncate">{quietRows.map((q) => `${q.aor} — ${q.why}`).join(" · ")}</span>
+              <span className="ml-auto text-[9.5px] font-bold uppercase tracking-wider">{othersOpen ? "hide ▴" : "show ▾"}</span>
+            </button>
+            {othersOpen && quietRows.map((r) => <CommandRowLink key={r.aor} row={r} onOpen={() => setOpenAor(r.aor)} star={star} mtBusy={mtBusy} />)}
+          </div>
+        )}
+      </section>
+
+      {/* ── Domains: functional commands — a WHAT, beside the places ── */}
+      {data && (
+        <FunctionalCommands rows={data.functional} open={null} onOpen={setDomain} onDoor={fcDoor} />
+      )}
+
+      {/* ── Every tracked airfield, folded: the full register ── */}
+      {data && (
+        <section className="border border-slate-800 rounded-xl bg-slate-900/40 overflow-hidden">
+          <button onClick={() => setAllAfOpen((v) => !v)} aria-expanded={allAfOpen} className="w-full text-left px-3.5 py-2 flex items-center gap-2 hover:bg-slate-800/40">
+            <span className="text-xs font-bold uppercase tracking-widest text-slate-300">✈ All airfields</span>
+            <span className="text-[10px] text-slate-500">every tracked field by command — the register</span>
+            <span className="ml-auto text-[9.5px] font-bold uppercase tracking-wider text-slate-400">{allAfOpen ? "fold ▴" : "unfold ▾"}</span>
+          </button>
+          {allAfOpen && <div className="border-t border-slate-800"><CommandAirfields board={data.board} room={room} onOpen={openRoom} star={star} mtBusy={mtBusy} edit={editOps} canEdit={canEdit} partial={partial} /></div>}
+        </section>
+      )}
+
+      {data && !partial && sourcesLine}
+    </>
+  );
+
+  // ── Command: its numbers → what needs you here → boards → countries → airfields → straits → events ──
+  const cmdAor = place.aor;
+  const needsHere = data && cmdAor ? data.primer.items.filter((it) => it.door.aor === cmdAor) : [];
+  const straits = cmdAor ? straitsIn(cmdAor) : [];
+  const commandPage = cmdAor && (
+    <>
+      <CommandHeader aor={cmdAor} row={cmdRow} partial={partial || !data} star={star} mtBusy={mtBusy} />
+      {data && !partial && (
+        <section aria-label="Needs you here" className="border border-emerald-500/30 rounded-xl bg-slate-900/40 overflow-hidden">
+          <div className="px-3.5 py-2 border-b border-slate-800 flex items-center gap-2 flex-wrap">
+            <span className="text-xs font-bold uppercase tracking-widest text-emerald-300">⌖ Needs you here</span>
+            <span className="text-[10px] text-slate-500">the world list, this command only — in the same order</span>
+          </div>
+          {needsHere.length ? needsHere.map(primerRow) : <p className="px-3.5 py-2.5 text-[11px] text-slate-500">Nothing in {AOR_LABELS[cmdAor]} made the world list this pass — absence of signal, not evidence of calm.</p>}
+        </section>
+      )}
+      {!data || partial ? (
+        <p className="text-[11px] text-slate-500 px-1">Assembling the command picture — posture, boards and events for {AOR_LABELS[cmdAor]} arrive in a moment.</p>
+      ) : (
+        <>
+          {detail && detail.boards.length > 0 && (
+            <section aria-label="I&W boards" className="space-y-2">
+              <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-slate-500 px-1">I&amp;W boards · {detail.boards.length}</p>
+              <div className="flex flex-wrap gap-2">
+                {detail.boards.map((b: CbBoard) => (
+                  <button key={b.problemId} id={`cb-board-${b.problemId}`} onClick={() => openRoom({ kind: "board", id: b.problemId })}
+                    className={`text-left rounded-xl border px-3 py-2 min-w-[220px] flex-1 max-w-[460px] bg-slate-900/40 hover:bg-slate-800/40 transition-colors ${b.level === "alert" ? "border-red-500/50" : b.level === "warning" ? "border-orange-500/50" : b.level === "watch" ? "border-amber-500/40" : "border-slate-800"}`}>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[12.5px] font-bold text-slate-100 truncate">{b.label}</span>
+                      <span className={`ml-auto text-[9px] font-bold uppercase tracking-widest border rounded px-1.5 py-0.5 ${LVL_CHIP[b.level]}`}>{b.level}</span>
+                      <span className="text-[10px] font-mono text-amber-300">{b.anomaly >= 0 ? "+" : "−"}{Math.abs(b.anomaly).toFixed(2)} {TRAJ[b.trajectory]}</span>
+                      <span className="text-[10px] text-slate-600">→</span>
+                    </div>
+                    <p className="text-[10.5px] text-slate-500 mt-0.5 truncate">{b.learning ? "learning mode — baseline forming" : b.drivers[0] ?? "no active drivers"}</p>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          <section aria-label="Countries" className="border border-slate-800 rounded-xl bg-slate-900/40 overflow-hidden" style={{ containerType: "inline-size", containerName: "panel" }}>
+            <div className="px-3.5 py-2 border-b border-slate-800 flex items-center gap-2 flex-wrap">
+              <span className="text-xs font-bold uppercase tracking-widest text-slate-300">◉ Countries · {detail?.countries.length ?? 0}</span>
+              <span className="text-[10px] text-slate-500">★ first, then worst · a row opens the country →</span>
+              <span className="flex-1" />
+              {editOps && <button type="button" onClick={() => openTrackPicker({ kind: "country" })} className="text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10">＋ Track a country</button>}
+            </div>
+            {!detail?.countries.length && <p className="px-3.5 py-3 text-[11px] text-slate-500">Nothing watched in {AOR_LABELS[cmdAor]}. <button type="button" onClick={() => openTrackPicker()} className="text-emerald-400 hover:underline">Track a country or an airfield</button>, or ★ one from the Must-tracks panel.</p>}
+            {detail?.countries.map((c: CountryRow) => <CountryRowView key={c.country} c={c} openRoom={openRoom} star={star} mtBusy={mtBusy} edit={editOps} />)}
+          </section>
+
+          <CommandAirfields board={data.board} room={room} onOpen={openRoom} star={star} mtBusy={mtBusy} edit={editOps} canEdit={canEdit} partial={partial} aor={cmdAor} />
+
+          <section aria-label="Straits" className="border border-slate-800 rounded-xl bg-slate-900/40 overflow-hidden">
+            <div className="px-3.5 py-2 border-b border-slate-800 flex items-center gap-2 flex-wrap">
+              <span className="text-xs font-bold uppercase tracking-widest text-slate-300">⚓ Straits · {straits.length}</span>
+              <span className="text-[10px] text-slate-500">graded interdiction read · UKMTO · MARAD · AIS transits</span>
+            </div>
+            {straits.length === 0 ? <p className="px-3.5 py-2.5 text-[11px] text-slate-500">No strait on the chokepoint read lies in {AOR_LABELS[cmdAor]}.</p> : (
+              <div className="px-3.5 py-2.5 flex flex-wrap gap-2">
+                {straits.map((x) => <button key={x.id} onClick={() => setPlace({ aor: cmdAor, country: null, leaf: { kind: "strait", id: x.id } })} className="text-[11.5px] rounded-lg border border-slate-700 px-2.5 py-1 text-slate-200 hover:border-sky-400 hover:text-sky-200">{x.name} <span className="text-slate-500">→</span></button>)}
+              </div>
+            )}
+          </section>
+
+          <EventsList events={detail?.events ?? []} aor={cmdAor} onCountry={(c) => openRoom({ kind: "country", id: c })} canOpen={(c) => !!detail?.countries.some((x) => lc(x.country) === lc(c))} />
+
+          {detail && detail.deltas.length > 0 && (
+            <p className="text-[10px] text-slate-500 font-mono px-1">Δ since your last look: {detail.deltas.map((d) => `${d.label}${d.axis ? ` ${d.axis}` : ""} ${d.from ?? "—"}→${d.to}`).join(" · ")}</p>
+          )}
+        </>
+      )}
+    </>
+  );
+
+  // ── Domain: one functional command, open ──
+  const domainPage = openFc && (
+    data ? <FunctionalCommands rows={data.functional ? data.functional.filter((r) => r.cmd === openFc) : null} open={openFc} onOpen={(d) => setDomain(d)} onDoor={fcDoor} />
+      : <p className="text-[11px] text-slate-500 px-1">Assembling the domain picture…</p>
+  );
+
+  const page = level === "world" ? worldPage
+    : level === "command" ? commandPage
+    : level === "domain" ? domainPage
+    : place.leaf?.kind === "strait" ? <ChokepointBoard active={active} focusId={place.leaf.id} />
+    : room && data ? <RoomBody room={room} board={data.board} forces={forces} active={active} onOpen={openRoom} star={star} mtBusy={mtBusy} edit={editOps} />
+    : <p className="text-[11px] text-slate-500 px-1">Assembling…</p>;
+
+  return (
+    <div className="space-y-3">
+      {error && <div className="text-[11px] text-red-300 font-mono border border-red-500/40 bg-red-500/10 rounded-lg px-3 py-2">Command board: {error}</div>}
+      {pendingNote && !error && <div className="text-[10px] text-slate-500 font-mono px-1">{pendingNote}</div>}
+
+      {/* ── Where you are: the one selection, written as a breadcrumb ── */}
+      <nav ref={panelTop} aria-label="Where you are on the OSINT board" className="flex items-center gap-2 flex-wrap rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-1.5 scroll-mt-2">
+        <ol className="flex items-center gap-1 flex-wrap min-w-0 text-[12px]">
+          {crumbs.map((c, i) => {
+            const cur = i === crumbs.length - 1;
+            return (
+              <li key={`${c.level}-${i}`} className="flex items-center gap-1 min-w-0">
+                {i > 0 && <span aria-hidden className="text-slate-600">›</span>}
+                <button onClick={() => setPlace(c.place)} aria-current={cur ? "location" : undefined} disabled={cur}
+                  title={cur ? `You are here — the ${c.level}` : `Back to the ${c.level}`}
+                  className={`truncate max-w-[220px] rounded-md px-1.5 py-0.5 ${cur ? "bg-slate-800 text-slate-100 font-bold cursor-default" : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/60"} ${c.level === "airfield" ? "font-mono" : ""}`}>
+                  {i === 0 ? "◉ " : ""}{c.label}
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+        {level !== "world" && <span className="hidden sm:inline text-[9.5px] text-slate-600">Esc ↑ a level</span>}
+        <span className="flex-1" />
+        {data && <span className="text-[9.5px] font-mono text-slate-500">as of {data.generatedAt.slice(11, 16)}Z</span>}
+        <button onClick={load} title="Refresh the board" aria-label="Refresh the board" className="text-[11px] text-slate-500 hover:text-slate-300 border border-slate-700 hover:border-slate-500 rounded-md px-2 py-0.5">↻</button>
+        {airfieldLevel && (
+          <button onClick={() => setMapWide((v) => !v)} title={mapWide ? "Make the SITREP wide again" : "Make the map wide (the SITREP narrows)"} className="hidden xl:inline-block text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-slate-700 text-slate-400 hover:text-slate-200">⇄ {mapWide ? "wide SITREP" : "wide map"}</button>
+        )}
+        {level === "world" && (
+          <button onClick={() => { setPrimerOpen(true); runRead(); }} disabled={aiBusy} className="text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-50" title="One model call, on tap, over the deterministic board + primer">{aiBusy ? "Reading…" : "✦ Read this world"}</button>
+        )}
+      </nav>
+
       {/* ── Undo strip: the last tracking write, reversible for 20 s ── */}
       {undoBar && (
         <div className="flex items-center gap-3 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 text-[11px] text-sky-100">
@@ -466,262 +733,172 @@ export default function CommandBoard({ active }: { active: boolean }) {
         </div>
       )}
 
-      {/* ── My airfields ── */}
-      {data && (data.board.myFields.length > 0 || canEdit) && (
-        <section className="border border-slate-800 rounded-xl bg-slate-900/40 overflow-hidden">
-          <div className="px-3.5 py-2 border-b border-slate-800 flex items-center gap-2 flex-wrap">
-            <span className="text-xs font-bold uppercase tracking-widest text-slate-300">✈ My airfields</span>
-            <span className="text-[10px] text-slate-500">hub · spokes · ★ must-track fields — a SITREP one click from anywhere</span>
-            <span className="flex-1" />
-            {canEdit && (
-              <button onClick={() => openTrackPicker({ kind: "airfield" })} title="Track an airfield (search by ICAO, name or country); then set hub / spoke on its card" className="text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10">＋ Track…</button>
-            )}
-            <button onClick={() => setMineOpen((v) => !v)} className="text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-slate-700 text-slate-400 hover:text-slate-200">{mineOpen ? "fold ▴" : "unfold ▾"}</button>
-          </div>
-          {data.board.myFields.length === 0 && (
-            <p className="px-3.5 py-3 text-[11px] text-slate-500">No own-force airfield declared. <button type="button" onClick={() => openTrackPicker({ kind: "airfield" })} className="text-emerald-400 hover:underline">＋ Track…</button> a field, then mark it <b>hub</b> or <b>spoke</b> on its card — or declare them in Preferences → Mission Profile.</p>
-          )}
-          {!mineOpen && data.board.myFields.length > 0 && (
-            <p className="px-3.5 py-2 text-[11px] text-slate-400 flex flex-wrap gap-x-3 gap-y-1">
-              {data.board.myFields.map((f) => <button key={f.icao} onClick={() => openRoom({ kind: "field", id: f.icao })} className="flex items-center gap-1.5 hover:text-sky-200"><span className="font-mono font-bold text-slate-200">{f.icao}</span>{f.sitrep ? <Leds status={f.sitrep.status} /> : <Dot sev={f.posture?.composite ?? null} />}</button>)}
-            </p>
-          )}
-          {mineOpen && data.board.myFields.length > 0 && (
-            <div className="px-3.5 py-2.5 flex flex-wrap gap-2">
-              {data.board.myFields.map((f) => {
-                const worst = f.sitrep ? (["r", "a", "u", "g"] as Led[]).find((l) => Object.values(f.sitrep!.status).includes(l)) ?? "u" : null;
-                const sel = sameRoom(room, { kind: "field", id: f.icao });
-                return (
-                  <div key={f.icao} id={`cb-mine-${f.icao}`} className={`min-w-[200px] flex-1 max-w-[320px] rounded-xl border transition-colors ${sel ? "ring-2 ring-sky-400/60" : ""} ${worst === "r" ? "border-red-500/50" : worst === "a" ? "border-amber-500/40" : "border-slate-800"}`}>
-                    <button onClick={() => openRoom({ kind: "field", id: f.icao })} title="Open the SITREP in the room" className="w-full text-left px-3 pt-2 pb-1 rounded-t-xl hover:bg-slate-800/40">
-                      <div className="flex items-center gap-1.5">
-                        <Star on={f.star} label={f.icao} onClick={() => star("icao", f.icao)} disabled={mtBusy} />
-                        <span className="text-[13px] font-extrabold font-mono text-slate-100">{f.icao}</span>
-                        {f.role && !canEdit && <span className="text-[8px] font-bold uppercase tracking-widest border border-slate-700 rounded px-1 py-px text-slate-400">{f.role}</span>}
-                        <span className="ml-auto">{f.sitrep ? <Leds status={f.sitrep.status} size="w-2 h-2" /> : <Dot sev={f.posture?.composite ?? null} />}</span>
-                        {f.sitrep && f.sitrep.worse.length > 0 && <span className="text-[9px] font-bold text-amber-400" title={`worse than yesterday: ${f.sitrep.worse.join(", ")}`}>▲</span>}
-                      </div>
-                      <p className={`text-[10.5px] mt-1 truncate ${worst === "r" ? "text-red-300" : worst === "a" ? "text-amber-300" : "text-slate-400"}`}>{f.sitrep ? f.sitrep.driver : f.posture ? f.posture.topDriver : partial ? "posture assembling…" : "not watched — posture UNKNOWN"}</p>
-                      {f.sitrep?.band72 && <Band72 band={f.sitrep.band72} className="mt-1" />}
-                      <p className="text-[9px] font-mono text-slate-600 mt-0.5 truncate">{f.aor !== "UNKNOWN" ? short(f.aor) : "—"} · {f.country || "—"} · {f.hasSitrep ? "SITREP →" : "★ to get a SITREP"}</p>
-                    </button>
-                    {canEdit && (
-                      <div className="flex items-center gap-2 px-3 pb-1.5 pt-0.5">
-                        <RoleSwitch icao={f.icao} role={f.role} onSet={(r) => setRole(f.icao, r)} disabled={trkBusy} />
-                        <span className="flex-1" />
-                        <Untrack label={f.icao} onClick={() => untrackField(f.icao, f.role)} disabled={trkBusy} />
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* ── Combatant commands ── */}
-      <section className="border border-slate-800 rounded-xl bg-slate-900/40 overflow-hidden">
-        <div className="px-3.5 py-2 border-b border-slate-800 flex items-center gap-2 flex-wrap">
-          <span className="text-xs font-bold uppercase tracking-widest text-slate-300">◆ Combatant commands</span>
-          <span className="text-[10px] text-slate-500">★ must-tracks first, then worst · click a command to drill · a country row opens its room →</span>
-          <span className="flex-1" />
-          {(openAor || room) && <button onClick={() => setPlace(WORLD)} title="Back to the world — closes the command and the room" className="text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-slate-700 text-slate-400 hover:text-slate-200">◉ world</button>}
-          <button onClick={() => setMtPanel((v) => !v)} className={`text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border ${mtPanel ? "border-amber-500/50 text-amber-300 bg-amber-500/10" : "border-slate-700 text-slate-400 hover:text-slate-200"}`}>★ Must-tracks ▾</button>
+      {/* ── The level panel beside the map (a sticky column on a wide screen) ── */}
+      <div className={`space-y-4 xl:space-y-0 xl:grid xl:gap-4 xl:items-start ${grid}`}>
+        <div className="min-w-0 space-y-4" data-level={level}>
+          {page}
         </div>
-
-        {mtPanel && data && (
-          <div className="px-3.5 py-2.5 border-b border-slate-800 bg-slate-950/40 text-[11px] space-y-1.5">
-            <p className="text-[10px] text-slate-500">A ★ orders and pins — it never adds tracking. ★ commands sort first and always have a map chip; ★ countries lead their command; ★ airfields take the full-SITREP slots ({SITREP_MAX}, hubs first). {canEdit ? "Saved to the Mission Profile." : "Owner-set team config — read-only for crew."}</p>
-            <div className="flex flex-wrap items-center gap-1.5"><span className="text-[9px] font-bold uppercase tracking-wider text-slate-500 w-20">Commands</span>
-              {rows.map((r) => <button key={r.aor} onClick={() => star("aor", r.aor)} disabled={mtBusy} className={`text-[10px] font-mono rounded px-1.5 py-0.5 border ${r.star ? "border-amber-500/50 text-amber-300 bg-amber-500/10" : "border-slate-700 text-slate-400 hover:text-slate-200"}`}>{r.star ? "★" : "☆"} {r.aor}</button>)}
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5"><span className="text-[9px] font-bold uppercase tracking-wider text-slate-500 w-20">Countries</span>
-              {mustTrack.countries.length === 0 && <span className="text-slate-600">none — ★ a country row below</span>}
-              {mustTrack.countries.map((c) => <button key={c} onClick={() => star("country", c)} disabled={mtBusy} className="text-[10px] rounded px-1.5 py-0.5 border border-amber-500/50 text-amber-300 bg-amber-500/10">★ {c}</button>)}
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5"><span className="text-[9px] font-bold uppercase tracking-wider text-slate-500 w-20">Airfields</span>
-              {mustTrack.icaos.length === 0 && <span className="text-slate-600">none — ★ an airfield row below</span>}
-              {mustTrack.icaos.map((i) => <button key={i} onClick={() => star("icao", i)} disabled={mtBusy} className="text-[10px] font-mono rounded px-1.5 py-0.5 border border-amber-500/50 text-amber-300 bg-amber-500/10">★ {i}</button>)}
-            </div>
-          </div>
-        )}
-
-        {/* column header */}
-        <div className="hidden lg:grid grid-cols-[22px_1.6fr_1fr_1.1fr_.9fr_.9fr_.9fr_.9fr_20px] gap-2.5 px-3.5 py-1.5 border-b border-slate-800 text-[10px] font-bold uppercase tracking-widest text-slate-500">
-          <span /><span>command</span><span>I&amp;W</span><span>posture</span><span>bases</span><span>demand · 7d</span><span>events</span><span>Δ since look</span><span />
+        <div className="min-w-0 space-y-1.5 xl:sticky xl:top-2 xl:max-h-[calc(100dvh-1rem)] xl:overflow-y-auto xl:pr-1">
+          <p className="text-[9px] font-bold uppercase tracking-[0.18em] text-slate-600">Picture{mapAor ? ` — following ${short(mapAor)}` : openFc ? ` — ${FC_LABELS[openFc]} layers on` : " — the world"}</p>
+          <ErrorBoundary label="Crisis map" minHeight="420px">
+            <CrisisMap column boardAor={mapAor} onPickAor={setOpenAor} domain={openFc} starAors={starAors} myFields={myFieldsForMap} sinceMs={data?.sinceMs ?? 0} active={active} commandRows={commandRowsForMap} onOpenRoom={openRoom} iwBoards={iwBoardsForMap} />
+          </ErrorBoundary>
         </div>
-
-        {(partial || (!data && !error)) && <p className="px-3.5 py-4 text-[11px] text-slate-500">Assembling the command picture…{partial ? " (posture, boards, demand and events — your airfields are ready above)" : ""}</p>}
-        {data && !partial && shownRows.length === 0 && quietRows.length === rows.length && (
-          <p className="px-3.5 py-4 text-[11.5px] text-slate-400">Nothing is watched yet. Declare a hub, spokes and an AOI in <b>Preferences → Mission Profile</b>, or <button type="button" onClick={() => openTrackPicker()} className="text-emerald-400 hover:underline">track a country or airfield</button>, and the commands fill in. {quietRows.length} commands are quiet — absence of signal, not evidence of calm.</p>
-        )}
-        {data && !partial && shownRows.map((r) => (
-          <CommandRowView key={r.aor} row={r} data={data} openAor={openAor} setOpenAor={setOpenAor} room={room} openRoom={openRoom} star={star} mtBusy={mtBusy} flash={flash} edit={editOps} />
-        ))}
-        {data && !partial && quietRows.length > 0 && (
-          <div className="border-t border-slate-800">
-            <button onClick={() => setOthersOpen((v) => !v)} className="w-full text-left px-3.5 py-2 flex items-center gap-2 text-[11px] text-slate-400 hover:bg-slate-800/40">
-              <span className="text-slate-600">{othersOpen ? "▾" : "▸"}</span>
-              <b className="text-slate-300">{quietRows.length} other command{quietRows.length === 1 ? "" : "s"}</b>
-              <span className="text-slate-500 truncate">{quietRows.map((q) => `${q.aor} — ${q.why}`).join(" · ")}</span>
-              <span className="ml-auto text-[9.5px] font-bold uppercase tracking-wider">{othersOpen ? "hide" : "show"}</span>
-            </button>
-            {othersOpen && quietRows.map((r) => (
-              <CommandRowView key={r.aor} row={r} data={data} openAor={openAor} setOpenAor={setOpenAor} room={room} openRoom={openRoom} star={star} mtBusy={mtBusy} flash={flash} edit={editOps} />
-            ))}
-          </div>
-        )}
-        {data && !partial && (
-          <p className="px-3.5 py-1.5 border-t border-slate-800 text-[9px] text-slate-600 font-mono">
-            as of {data.generatedAt.slice(11, 16)}Z · sources: {Object.entries(data.board.sources).map(([k, v]) => `${k}${v ? "" : " ✕"}`).join(" · ")}{data.primer.sourcesDown.length ? ` · down: ${data.primer.sourcesDown.join(", ")}` : ""} · UNKNOWN is never folded into green
-          </p>
-        )}
-      </section>
-
-      {/* ── Functional commands — a domain, not a place ── */}
-      {data && (
-        <FunctionalCommands rows={data.functional} open={openFc} onOpen={setOpenFc}
-          onDoor={(d: FcDoor) => {
-            if (d.kind === "board" || d.kind === "field" || d.kind === "country") openRoom({ kind: d.kind, id: d.id });
-            else window.dispatchEvent(new CustomEvent("app:navigate", { detail: d.tab }));
-          }} />
-      )}
-
-      {/* ── Airfields by command — the full register (A′) ── */}
-      {data && <CommandAirfields board={data.board} room={room} onOpen={openRoom} star={star} mtBusy={mtBusy} edit={editOps} canEdit={canEdit} partial={partial} />}
-
-      {/* ── The picture — follows whatever is open ── */}
-      <p className="text-[9px] font-bold uppercase tracking-[0.18em] text-slate-600 -mb-2">Picture{mapAor ? ` — following ${room ? "the room" : "the board"} · ${short(mapAor)}` : openFc ? ` — ${openFc} layers on` : ""}</p>
-      <ErrorBoundary label="Crisis map" minHeight="420px">
-        <CrisisMap boardAor={mapAor} onPickAor={setOpenAor} domain={openFc} starAors={starAors} myFields={myFieldsForMap} sinceMs={data?.sinceMs ?? 0} active={active} commandRows={commandRowsForMap} onOpenRoom={openRoom} iwBoards={iwBoardsForMap} />
-      </ErrorBoundary>
-    </div>
-
-    {/* ── The room ── */}
-    {roomOpen && (
-      <RoomDrawer room={room!} board={data!.board} forces={forces} active={active} pinned={pinned} onPin={togglePin} onClose={closeRoom} onOpen={openRoom} star={star} mtBusy={mtBusy} edit={editOps} crumbs={crumbs} onGo={setPlace} />
-    )}
+      </div>
     </div>
   );
+
+  function fcDoor(d: FcDoor) {
+    if (d.kind === "board" || d.kind === "field" || d.kind === "country") openRoom({ kind: d.kind, id: d.id });
+    else window.dispatchEvent(new CustomEvent("app:navigate", { detail: d.tab }));
+  }
 }
 
-// ── One command row + its drill (boards + countries; every row is a door) ──
+// ── The world list's command row: one line of numbers and its why; the row is a door ──
 
-function CommandRowView({ row: r, data, openAor, setOpenAor, room, openRoom, star, mtBusy, flash, edit }: {
-  row: CommandRow; data: Body; openAor: Aor | null; setOpenAor: (a: Aor | null) => void; room: RoomRef | null; openRoom: (ref: RoomRef) => void;
-  star: (k: "aor" | "country" | "icao", v: string) => void; mtBusy: boolean; flash: string | null; edit: EditOps | null;
+function CommandRowLink({ row: r, onOpen, star, mtBusy }: {
+  row: CommandRow; onOpen: () => void; star: (k: "aor" | "country" | "icao", v: string) => void; mtBusy: boolean;
 }) {
-  const isOpen = openAor === r.aor;
-  const detail = data.board.details[r.aor];
-  const rowKey = `cb-cmd-${r.aor}`;
-  const toggle = () => setOpenAor(isOpen ? null : r.aor);
-  const worstTone = r.posture.worst === "red" || r.iw?.level === "alert" || r.bases.worst === "r" ? "red" : r.posture.worst === "amber" || r.iw?.level === "warning" || r.iw?.level === "watch" || r.bases.worst === "a" ? "amber" : null;
-
+  const tone = rowTone(r);
   return (
-    <div id={rowKey} className={`border-t border-slate-800 ${flash === rowKey ? "ring-2 ring-sky-400/60" : ""}`}>
-      <button onClick={toggle} className={`w-full text-left grid grid-cols-[22px_1fr_20px] lg:grid-cols-[22px_1.6fr_1fr_1.1fr_.9fr_.9fr_.9fr_.9fr_20px] gap-2.5 items-center px-3.5 py-2.5 transition-colors hover:bg-slate-800/30 ${isOpen ? "bg-slate-800/40" : ""} ${r.star ? "border-l-2 border-l-amber-400/70" : "border-l-2 border-l-transparent"}`}>
+    <div id={`cb-cmd-${r.aor}`} className={`border-t border-slate-800 ${r.star ? "border-l-2 border-l-amber-400/70" : "border-l-2 border-l-transparent"}`}>
+      <button onClick={onOpen} title={`Open ${AOR_LABELS[r.aor]}`} className="w-full text-left grid grid-cols-[22px_minmax(0,1fr)_16px] gap-x-2.5 gap-y-1 items-start px-3.5 py-2.5 hover:bg-slate-800/30">
         <Star on={r.star} label={r.aor} onClick={() => star("aor", r.aor)} disabled={mtBusy} />
         <span className="min-w-0">
-          <span className="block text-[13.5px] font-extrabold tracking-wide text-slate-100">{AOR_LABELS[r.aor]}</span>
-          <span className={`block text-[10.5px] leading-snug ${worstTone === "red" ? "text-red-300/90" : worstTone === "amber" ? "text-amber-300/90" : "text-slate-500"}`}>{r.why}</span>
-        </span>
-        <span className="hidden lg:flex flex-col gap-0.5 min-w-0">
-          {r.iw ? (<>
-            <span className={`text-[9px] font-bold uppercase tracking-widest border rounded px-1.5 py-0.5 w-fit ${LVL_CHIP[r.iw.level]}`}>{r.iw.level}</span>
-            <span className="text-[9.5px] font-mono text-slate-500">{r.iw.anomaly >= 0 ? "+" : "−"}{Math.abs(r.iw.anomaly).toFixed(2)} {TRAJ[r.iw.trajectory]} · {r.iw.boards} board{r.iw.boards === 1 ? "" : "s"}{r.iw.learning ? " · learning" : ""}</span>
-          </>) : <span className="text-[9.5px] text-slate-600 italic">no board</span>}
-        </span>
-        <span className="hidden lg:flex flex-col gap-0.5">
-          <span className="flex gap-0.5">
-            {Array.from({ length: r.posture.red }).map((_, i) => <span key={`r${i}`} className="w-2 h-2 rounded-full bg-red-500" />)}
-            {Array.from({ length: r.posture.amber }).map((_, i) => <span key={`a${i}`} className="w-2 h-2 rounded-full bg-amber-400" />)}
-            {Array.from({ length: r.posture.unknown }).map((_, i) => <span key={`u${i}`} className="w-2 h-2 rounded-full bg-slate-600" />)}
-            {Array.from({ length: Math.min(r.posture.green, 6) }).map((_, i) => <span key={`g${i}`} className="w-2 h-2 rounded-full bg-emerald-500" />)}
-            {r.posture.watched === 0 && <span className="w-2 h-2 rounded-full border border-slate-700" />}
+          <span className="flex items-center gap-2 flex-wrap">
+            <span className="text-[13.5px] font-extrabold tracking-wide text-slate-100">{AOR_LABELS[r.aor]}</span>
+            {r.iw ? <span className={`text-[8.5px] font-bold uppercase tracking-widest border rounded px-1.5 py-px ${LVL_CHIP[r.iw.level]}`} title={`I&W: ${r.iw.worstLabel}`}>{r.iw.level}{r.iw.learning ? " · learning" : ""}</span> : <span className="text-[9px] text-slate-600 italic">no board</span>}
+            <PostureDots p={r.posture} />
+            {r.demand && <span className={`text-[9.5px] font-extrabold uppercase tracking-widest ${DEMAND_CLASS[r.demand.direction]}`} title={`7-day demand ${r.demand.direction} · ${r.demand.confidence}`}>demand {r.demand.direction}</span>}
+            {r.events.total > 0 && <span className="text-[9.5px] font-mono text-slate-400">{r.events.kinetic} ✸ · {r.events.neo} NEO · {r.events.disaster} ●{r.events.fresh ? ` · ${r.events.fresh} new` : ""}</span>}
+            {(r.delta.worse > 0 || r.delta.better > 0) && <span className="text-[9.5px] font-mono"><span className={r.delta.worse ? "text-red-300" : "text-slate-500"}>{r.delta.worse}▲</span> <span className={r.delta.better ? "text-emerald-300" : "text-slate-500"}>{r.delta.better}▼</span></span>}
           </span>
-          <span className="text-[9.5px] font-mono text-slate-500">{r.posture.watched ? `${r.posture.red} red · ${r.posture.amber} amber${r.posture.unknown ? ` · ${r.posture.unknown} UNKNOWN` : ""}${r.posture.escalated ? ` · ${r.posture.escalated} ▲` : ""}` : "none watched"}</span>
+          <span className={`block text-[10.5px] leading-snug mt-0.5 ${tone === "red" ? "text-red-300/90" : tone === "amber" ? "text-amber-300/90" : "text-slate-500"}`}>{r.why}</span>
         </span>
-        <span className="hidden lg:flex flex-col gap-0.5">
-          {r.bases.count ? (<>
-            <span className="flex gap-0.5">{Array.from({ length: r.bases.count }).map((_, i) => <span key={i} className={`w-2 h-2 rounded-full ${i < r.bases.red ? "bg-red-500" : i < r.bases.red + r.bases.amber ? "bg-amber-400" : "bg-emerald-500"}`} />)}</span>
-            <span className="text-[9.5px] font-mono text-slate-500">{r.bases.count} · {r.bases.worse ? `${r.bases.worse} ▲` : "steady"}</span>
-          </>) : <span className="text-[9.5px] text-slate-600 italic">none</span>}
-        </span>
-        <span className="hidden lg:flex flex-col gap-0.5">
-          {r.demand ? (<>
-            <span className={`text-[10px] font-extrabold uppercase tracking-widest ${DEMAND_CLASS[r.demand.direction]}`}>{r.demand.direction}</span>
-            <span className="text-[9.5px] font-mono text-slate-500">{r.demand.score >= 0 ? "+" : ""}{r.demand.score} · {r.demand.confidence}</span>
-          </>) : <span className="text-[9.5px] text-slate-600 italic">—</span>}
-        </span>
-        <span className="hidden lg:flex flex-col gap-0.5">
-          <span className="text-[10.5px] font-mono text-slate-300">{r.events.total ? `${r.events.kinetic} ✸ · ${r.events.neo} NEO · ${r.events.disaster} ●` : "—"}</span>
-          <span className="text-[9.5px] font-mono text-slate-500">{r.events.fresh ? `${r.events.fresh} new` : r.events.total ? "none new" : ""}</span>
-        </span>
-        <span className="hidden lg:block text-[10.5px] font-mono">
-          <span className={r.delta.worse ? "text-red-300 font-bold" : "text-slate-500"}>{r.delta.worse} worse</span>
-          <span className="text-slate-600"> · </span>
-          <span className={r.delta.better ? "text-emerald-300 font-bold" : "text-slate-500"}>{r.delta.better} better</span>
-          {r.delta.fresh ? <span className="text-slate-500"> · {r.delta.fresh} new</span> : null}
-        </span>
-        <span className="text-slate-600 text-[10px] justify-self-end">{isOpen ? "▾" : "▸"}</span>
+        <span className="text-slate-600 text-[11px] justify-self-end">→</span>
       </button>
-
-      {isOpen && detail && (
-        <div className="px-3.5 pb-3 pl-9 space-y-3 bg-slate-950/30">
-          {/* Boards — each a door into the room */}
-          {detail.boards.length > 0 && (
-            <div className="space-y-2">
-              <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-slate-500 pt-2">I&amp;W boards · {detail.boards.length} <span className="normal-case tracking-normal font-normal text-slate-600">— tap opens the full board in the room</span></p>
-              <div className="flex flex-wrap gap-2">
-                {detail.boards.map((b: CbBoard) => {
-                  const sel = sameRoom(room, { kind: "board", id: b.problemId });
-                  return (
-                    <button key={b.problemId} id={`cb-board-${b.problemId}`} onClick={() => openRoom({ kind: "board", id: b.problemId })}
-                      className={`text-left rounded-xl border px-3 py-2 min-w-[220px] flex-1 max-w-[420px] hover:bg-slate-800/40 transition-colors ${sel ? "ring-2 ring-sky-400/60" : ""} ${b.level === "alert" ? "border-red-500/50" : b.level === "warning" ? "border-orange-500/50" : b.level === "watch" ? "border-amber-500/40" : "border-slate-800"}`}>
-                      <div className="flex items-center gap-2">
-                        <span className="text-[12.5px] font-bold text-slate-100 truncate">{b.label}</span>
-                        <span className={`ml-auto text-[9px] font-bold uppercase tracking-widest border rounded px-1.5 py-0.5 ${LVL_CHIP[b.level]}`}>{b.level}</span>
-                        <span className="text-[10px] font-mono text-amber-300">{b.anomaly >= 0 ? "+" : "−"}{Math.abs(b.anomaly).toFixed(2)} {TRAJ[b.trajectory]}</span>
-                        <span className={`text-[10px] ${sel ? "text-sky-300" : "text-slate-600"}`}>→</span>
-                      </div>
-                      <p className="text-[10.5px] text-slate-500 mt-0.5 truncate">{b.learning ? "learning mode — baseline forming" : b.drivers[0] ?? "no active drivers"}</p>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Countries — each a door into the room; the pinned field chips open the field */}
-          <div>
-            <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-slate-500 pt-1 pb-1 flex items-center gap-2 flex-wrap">Countries · {detail.countries.length} <span className="normal-case tracking-normal font-normal text-slate-600">— ★ first, then worst · a row opens its room →</span>
-              {edit && <button type="button" onClick={() => openTrackPicker({ kind: "country" })} className="normal-case tracking-normal text-[9.5px] font-bold text-emerald-400 hover:underline">＋ Track a country</button>}</p>
-            {detail.countries.length === 0 && <p className="text-[11px] text-slate-500">Nothing watched in {AOR_LABELS[r.aor]}. <button type="button" onClick={() => openTrackPicker()} className="text-emerald-400 hover:underline">Track a country or an airfield</button>, or ★ one from the Must-tracks panel.</p>}
-            {detail.countries.map((c: CountryRow) => (
-              <CountryRowView key={c.country} c={c} sel={sameRoom(room, { kind: "country", id: c.country })} room={room} openRoom={openRoom} star={star} mtBusy={mtBusy} flash={flash} edit={edit} />
-            ))}
-          </div>
-
-          {detail.deltas.length > 0 && (
-            <p className="text-[10px] text-slate-500 font-mono">Δ since your last look: {detail.deltas.map((d) => `${d.label}${d.axis ? ` ${d.axis}` : ""} ${d.from ?? "—"}→${d.to}`).join(" · ")}</p>
-          )}
-        </div>
-      )}
     </div>
   );
 }
 
-function CountryRowView({ c, sel, room, openRoom, star, mtBusy, flash, edit }: {
-  c: CountryRow; sel: boolean; room: RoomRef | null; openRoom: (ref: RoomRef) => void; star: (k: "aor" | "country" | "icao", v: string) => void; mtBusy: boolean;
-  flash: string | null; edit: EditOps | null;
+function rowTone(r: CommandRow): "red" | "amber" | null {
+  return r.posture.worst === "red" || r.iw?.level === "alert" || r.bases.worst === "r" ? "red"
+    : r.posture.worst === "amber" || r.iw?.level === "warning" || r.iw?.level === "watch" || r.bases.worst === "a" ? "amber" : null;
+}
+
+function PostureDots({ p }: { p: CommandRow["posture"] }) {
+  return (
+    <span className="flex gap-0.5 items-center" title={p.watched ? `${p.red} red · ${p.amber} amber · ${p.unknown} UNKNOWN · ${p.green} green${p.escalated ? ` · ${p.escalated} escalated` : ""}` : "nothing in the posture watch"}>
+      {Array.from({ length: p.red }).map((_, i) => <span key={`r${i}`} className="w-2 h-2 rounded-full bg-red-500" />)}
+      {Array.from({ length: p.amber }).map((_, i) => <span key={`a${i}`} className="w-2 h-2 rounded-full bg-amber-400" />)}
+      {Array.from({ length: p.unknown }).map((_, i) => <span key={`u${i}`} className="w-2 h-2 rounded-full bg-slate-600" />)}
+      {Array.from({ length: Math.min(p.green, 6) }).map((_, i) => <span key={`g${i}`} className="w-2 h-2 rounded-full bg-emerald-500" />)}
+      {p.watched === 0 && <span className="w-2 h-2 rounded-full border border-slate-700" />}
+    </span>
+  );
+}
+
+// ── The command page's header: the numbers the world row carried, spelled out ──
+
+function CommandHeader({ aor, row: r, partial, star, mtBusy }: {
+  aor: Aor; row: CommandRow | null; partial: boolean; star: (k: "aor" | "country" | "icao", v: string) => void; mtBusy: boolean;
+}) {
+  const tone = r ? rowTone(r) : null;
+  const tile = "rounded-lg border border-slate-800 bg-slate-950/40 px-2.5 py-1.5 min-w-0";
+  const lab = "block text-[8.5px] font-bold uppercase tracking-[0.14em] text-slate-500";
+  return (
+    <section aria-label={`${AOR_LABELS[aor]} — the command`} className={`border rounded-xl bg-slate-900/40 overflow-hidden ${tone === "red" ? "border-red-500/40" : tone === "amber" ? "border-amber-500/30" : "border-slate-800"}`}>
+      <div className="px-3.5 pt-2.5 pb-2 flex items-center gap-2.5 flex-wrap">
+        <Star on={!!r?.star} label={aor} onClick={() => star("aor", aor)} disabled={mtBusy} />
+        <h3 className="text-[19px] font-extrabold text-slate-50 leading-tight">{AOR_LABELS[aor]}</h3>
+        {r && <span className={`text-[11px] leading-snug ${tone === "red" ? "text-red-300" : tone === "amber" ? "text-amber-300" : "text-slate-400"}`}>{r.why}</span>}
+      </div>
+      {partial || !r ? <p className="px-3.5 pb-3 text-[11px] text-slate-500">{partial ? "Assembling the command's numbers…" : "This command is not on the board this pass."}</p> : (
+        <div className="px-3.5 pb-3 grid grid-cols-2 sm:grid-cols-3 gap-2">
+          <span className={tile}><span className={lab}>I&amp;W</span>
+            {r.iw ? <span className="flex items-center gap-1.5 flex-wrap"><span className={`text-[9px] font-bold uppercase tracking-widest border rounded px-1.5 py-px ${LVL_CHIP[r.iw.level]}`}>{r.iw.level}</span><span className="text-[10px] font-mono text-slate-400">{r.iw.anomaly >= 0 ? "+" : "−"}{Math.abs(r.iw.anomaly).toFixed(2)} {TRAJ[r.iw.trajectory]} · {r.iw.boards} board{r.iw.boards === 1 ? "" : "s"}{r.iw.learning ? " · learning" : ""}</span></span> : <span className="text-[10.5px] text-slate-600 italic">no board declared</span>}
+          </span>
+          <span className={tile}><span className={lab}>Posture</span>
+            <span className="flex items-center gap-1.5 flex-wrap"><PostureDots p={r.posture} /><span className="text-[10px] font-mono text-slate-400">{r.posture.watched ? `${r.posture.red} red · ${r.posture.amber} amber${r.posture.unknown ? ` · ${r.posture.unknown} UNKNOWN` : ""}${r.posture.escalated ? ` · ${r.posture.escalated} ▲` : ""}` : "none watched"}</span></span>
+          </span>
+          <span className={tile}><span className={lab}>Bases</span>
+            {r.bases.count ? <span className="flex items-center gap-1.5 flex-wrap"><span className="flex gap-0.5">{Array.from({ length: r.bases.count }).map((_, i) => <span key={i} className={`w-2 h-2 rounded-full ${i < r.bases.red ? "bg-red-500" : i < r.bases.red + r.bases.amber ? "bg-amber-400" : "bg-emerald-500"}`} />)}</span><span className="text-[10px] font-mono text-slate-400">{r.bases.count} · {r.bases.worse ? `${r.bases.worse} worse than yesterday` : "steady"}</span></span> : <span className="text-[10.5px] text-slate-600 italic">no SITREP base</span>}
+          </span>
+          <span className={tile}><span className={lab}>Demand · 7 d</span>
+            {r.demand ? <span className="flex items-baseline gap-1.5"><span className={`text-[11px] font-extrabold uppercase tracking-widest ${DEMAND_CLASS[r.demand.direction]}`}>{r.demand.direction}</span><span className="text-[10px] font-mono text-slate-500">{r.demand.score >= 0 ? "+" : ""}{r.demand.score} · {r.demand.confidence}</span></span> : <span className="text-[10.5px] text-slate-600 italic">—</span>}
+          </span>
+          <span className={tile}><span className={lab}>Events</span>
+            <span className="text-[10.5px] font-mono text-slate-300">{r.events.total ? `${r.events.kinetic} ✸ · ${r.events.neo} NEO · ${r.events.disaster} ●` : "none significant"}{r.events.fresh ? <span className="text-slate-500"> · {r.events.fresh} new</span> : null}</span>
+          </span>
+          <span className={tile}><span className={lab}>Δ since your look</span>
+            <span className="text-[10.5px] font-mono"><span className={r.delta.worse ? "text-red-300 font-bold" : "text-slate-500"}>{r.delta.worse} worse</span><span className="text-slate-600"> · </span><span className={r.delta.better ? "text-emerald-300 font-bold" : "text-slate-500"}>{r.delta.better} better</span>{r.delta.fresh ? <span className="text-slate-500"> · {r.delta.fresh} new</span> : null}</span>
+          </span>
+        </div>
+      )}
+    </section>
+  );
+}
+
+// ── Your airfields: one card in the shortcut strip ──
+
+function FieldCard({ f, partial, onOpen, star, mtBusy }: { f: FieldRow; partial: boolean; onOpen: () => void; star: () => void; mtBusy: boolean }) {
+  const worst = f.sitrep ? (["r", "a", "u", "g"] as Led[]).find((l) => Object.values(f.sitrep!.status).includes(l)) ?? "u" : null;
+  return (
+    <button id={`cb-mine-${f.icao}`} onClick={onOpen} title="Open the airfield — its SITREP" className={`text-left shrink-0 w-[210px] sm:w-auto sm:min-w-[190px] sm:flex-1 sm:max-w-[300px] rounded-xl border px-3 pt-2 pb-1.5 hover:bg-slate-800/40 ${worst === "r" ? "border-red-500/50" : worst === "a" ? "border-amber-500/40" : "border-slate-800"}`}>
+      <span className="flex items-center gap-1.5">
+        <Star on={f.star} label={f.icao} onClick={star} disabled={mtBusy} />
+        <span className="text-[13px] font-extrabold font-mono text-slate-100">{f.icao}</span>
+        {f.role && <span className={`text-[8px] font-bold uppercase tracking-widest border rounded px-1 py-px ${f.role === "hub" ? "border-sky-500/50 text-sky-300" : "border-slate-700 text-slate-400"}`}>{f.role}</span>}
+        <span className="ml-auto">{f.sitrep ? <Leds status={f.sitrep.status} size="w-2 h-2" /> : <Dot sev={f.posture?.composite ?? null} />}</span>
+        {f.sitrep && f.sitrep.worse.length > 0 && <span className="text-[9px] font-bold text-amber-400" title={`worse than yesterday: ${f.sitrep.worse.join(", ")}`}>▲</span>}
+      </span>
+      <span className={`block text-[10.5px] mt-1 truncate ${worst === "r" ? "text-red-300" : worst === "a" ? "text-amber-300" : "text-slate-400"}`}>{f.sitrep ? f.sitrep.driver : f.posture ? f.posture.topDriver : partial ? "posture assembling…" : "not watched — posture UNKNOWN"}</span>
+      {f.sitrep?.band72 && <Band72 band={f.sitrep.band72} className="mt-1" />}
+      <span className="block text-[9px] font-mono text-slate-600 mt-0.5 truncate">{f.aor !== "UNKNOWN" ? short(f.aor) : "—"} · {f.country || "—"} · {f.hasSitrep ? "SITREP →" : "★ to get a SITREP"}</span>
+    </button>
+  );
+}
+
+// ── The command page's events: the significant events the board placed here ──
+
+function EventsList({ events, aor, onCountry, canOpen }: { events: CbEvent[]; aor: Aor; onCountry: (c: string) => void; canOpen: (c: string) => boolean }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? events : events.slice(0, 10);
+  return (
+    <section aria-label="Events" className="border border-slate-800 rounded-xl bg-slate-900/40 overflow-hidden">
+      <div className="px-3.5 py-2 border-b border-slate-800 flex items-center gap-2 flex-wrap">
+        <span className="text-xs font-bold uppercase tracking-widest text-amber-400">⚠ Events · {events.length}</span>
+        <span className="text-[10px] text-slate-500">significant events the board placed in {AOR_LABELS[aor]} — the map shows them all</span>
+      </div>
+      {events.length === 0 && <p className="px-3.5 py-2.5 text-[11px] text-slate-500">No significant event placed here this pass — absence of signal, not evidence of calm.</p>}
+      {shown.map((e) => (
+        <div key={e.id} className="flex items-start gap-2 px-3.5 py-1.5 border-t border-slate-800/60 first:border-t-0 text-[11px]">
+          <span className={`w-4 text-center ${EVENT_TONE[e.severity]}`} title={e.kind}>{EVENT_GLYPH[e.kind]}</span>
+          <span className="flex-1 min-w-0 text-slate-300">{e.title}</span>
+          {e.country && (canOpen(e.country)
+            ? <button onClick={() => onCountry(e.country!)} className="text-[10px] text-sky-300 hover:underline shrink-0">{e.country}</button>
+            : <span className="text-[10px] text-slate-500 shrink-0">{e.country}</span>)}
+          <span className="text-[9.5px] font-mono text-slate-600 shrink-0 w-[52px] text-right">{e.timeISO ? relTime(e.timeISO) : "undated"}</span>
+        </div>
+      ))}
+      {events.length > 10 && <button onClick={() => setAll((v) => !v)} className="w-full text-left px-3.5 py-1.5 border-t border-slate-800 text-[10px] text-slate-400 hover:text-slate-200">{all ? "show the first 10 ▴" : `show all ${events.length} ▾`}</button>}
+    </section>
+  );
+}
+
+// ── A country on the command page; the field chips open the airfield ──
+// Columns follow the PANEL width (container query) — beside the map the panel is half a screen.
+
+const CQ_ROW = "[@container_panel_(min-width:720px)]:grid-cols-[22px_12px_1.4fr_1fr_1fr_.8fr_.8fr_20px]";
+
+function CountryRowView({ c, openRoom, star, mtBusy, edit }: {
+  c: CountryRow; openRoom: (ref: RoomRef) => void; star: (k: "aor" | "country" | "icao", v: string) => void; mtBusy: boolean; edit: EditOps | null;
 }) {
   const key = `cb-country-${lc(c.country).replace(/\s+/g, "-")}`;
-  const pinned = c.fields.find((f) => f.sitrep) ?? c.fields[0];
   return (
-    <div id={key} className={`border-t border-slate-800/70 ${flash === key ? "ring-2 ring-sky-400/60 rounded" : ""}`}>
-      <button onClick={() => openRoom({ kind: "country", id: c.country })} title="Open the situation room"
-        className={`w-full text-left grid grid-cols-[22px_12px_1fr_20px] lg:grid-cols-[22px_12px_1.4fr_1fr_1fr_.8fr_.8fr_20px] gap-2.5 items-center py-2 pr-1 hover:bg-slate-800/30 ${sel ? "bg-sky-500/[0.07] shadow-[inset_3px_0_0_#38bdf8]" : ""}`}>
+    <div id={key} className="border-t border-slate-800/70 first:border-t-0">
+      <button onClick={() => openRoom({ kind: "country", id: c.country })} title="Open the country"
+        className={`w-full text-left grid grid-cols-[22px_12px_1fr_20px] ${CQ_ROW} gap-2.5 items-center px-3.5 py-2 hover:bg-slate-800/30`}>
         <Star on={c.star} label={c.country} onClick={() => star("country", c.country)} disabled={mtBusy} />
         <Dot sev={c.worst} title={c.worst ? `${c.worst}${c.escalated ? " · escalated today" : ""}` : "not in the posture watch — UNKNOWN"} />
         <span className="min-w-0">
@@ -730,23 +907,23 @@ function CountryRowView({ c, sel, room, openRoom, star, mtBusy, flash, edit }: {
           {c.chronicity && c.chronicity !== "new" && c.chronicity !== "unknown" && <span className="ml-1.5 text-[8px] font-mono text-slate-500">{c.chronicity}</span>}
           {c.unwatched && <span role="button" tabIndex={0} onClick={(e) => { e.stopPropagation(); openTrackPicker({ kind: "country", country: c.country }); }} onKeyDown={(e) => { if (e.key === "Enter") { e.stopPropagation(); openTrackPicker({ kind: "country", country: c.country }); } }} title="Not in the posture watch — click to track it" className="ml-1.5 text-[8px] font-mono text-amber-300/80 hover:text-emerald-300 underline decoration-dotted">unwatched · track</span>}
           {edit && (!c.unwatched || c.star) && <span className="ml-1.5 align-middle"><Untrack label={`${c.country} (posture watch${c.star ? " + ★" : ""})`} onClick={() => edit.untrackCountry(c.country)} disabled={edit.busy} /></span>}
+          <span className="block [@container_panel_(min-width:720px)]:hidden text-[10.5px] text-slate-500 truncate">{c.topDriver || "—"}{c.fields.length ? ` · ${c.fields.map((f) => f.icao).slice(0, 3).join(" ")}` : ""}</span>
         </span>
-        <span className="hidden lg:block text-[10.5px] text-slate-400 truncate">{c.topDriver || "—"}</span>
-        <span className="hidden lg:flex items-center gap-1.5 text-[10px] font-mono text-slate-400 min-w-0 flex-wrap">
+        <span className="hidden [@container_panel_(min-width:720px)]:block text-[10.5px] text-slate-400 truncate">{c.topDriver || "—"}</span>
+        <span className="hidden [@container_panel_(min-width:720px)]:flex items-center gap-1.5 text-[10px] font-mono text-slate-400 min-w-0 flex-wrap">
           {c.fields.length ? c.fields.slice(0, 3).map((f) => (
-            <span key={f.icao} role="button" tabIndex={0} title={`Open ${f.icao} in the room`}
+            <span key={f.icao} role="button" tabIndex={0} title={`Open ${f.icao}`}
               onClick={(e) => { e.stopPropagation(); openRoom({ kind: "field", id: f.icao }); }}
               onKeyDown={(e) => { if (e.key === "Enter") { e.stopPropagation(); openRoom({ kind: "field", id: f.icao }); } }}
-              className={`inline-flex items-center gap-1 border rounded px-1.5 py-px bg-slate-950/50 hover:border-sky-400 hover:text-sky-200 ${sameRoom(room, { kind: "field", id: f.icao }) ? "border-sky-400 text-sky-200" : "border-slate-700 text-slate-300"}`}>
+              className="inline-flex items-center gap-1 border rounded px-1.5 py-px bg-slate-950/50 border-slate-700 text-slate-300 hover:border-sky-400 hover:text-sky-200">
               {f.icao}{f.sitrep ? <Leds status={f.sitrep.status} /> : <Dot sev={f.posture?.composite ?? null} />}
             </span>
           )) : <span className="text-slate-600">no field</span>}
           {c.fields.length > 3 && <span className="text-slate-600">+{c.fields.length - 3}</span>}
-          {pinned && c.fields.length === 0 && null}
         </span>
-        <span className="hidden lg:block text-[10px] font-mono"><span className={c.delta.worse ? "text-red-300" : "text-slate-500"}>{c.delta.worse} worse</span><span className="text-slate-600"> · </span><span className={c.delta.better ? "text-emerald-300" : "text-slate-500"}>{c.delta.better} better</span></span>
-        <span className="hidden lg:block text-[10px] font-mono text-slate-500">{c.events ? `${c.events} event${c.events === 1 ? "" : "s"}` : "—"}</span>
-        <span className={`text-[10px] justify-self-end ${sel ? "text-sky-300" : "text-slate-600"}`}>→</span>
+        <span className="hidden [@container_panel_(min-width:720px)]:block text-[10px] font-mono"><span className={c.delta.worse ? "text-red-300" : "text-slate-500"}>{c.delta.worse} worse</span><span className="text-slate-600"> · </span><span className={c.delta.better ? "text-emerald-300" : "text-slate-500"}>{c.delta.better} better</span></span>
+        <span className="hidden [@container_panel_(min-width:720px)]:block text-[10px] font-mono text-slate-500">{c.events ? `${c.events} event${c.events === 1 ? "" : "s"}` : "—"}</span>
+        <span className="text-[10px] justify-self-end text-slate-600">→</span>
       </button>
     </div>
   );

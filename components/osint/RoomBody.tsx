@@ -1,8 +1,7 @@
 "use client";
 
 import { SITREP_MAX } from "@/lib/missionProfile";
-import { useEffect, useMemo, useState } from "react";
-import { CloseIcon } from "@/lib/icons";
+import { useMemo, useState } from "react";
 import CountryRoom, { type CountrySection } from "@/components/ground/CountryRoom";
 import SitrepPanel, { type SitrepSection } from "@/components/osint/SitrepPanel";
 import WarningBoard from "@/components/osint/WarningBoard";
@@ -12,15 +11,16 @@ import type { ForceAssessment } from "@/lib/forceProtection";
 import type { CommandBoard, CountryRow, FieldRow, CbBoard } from "@/lib/commandBoard";
 import { roomSiblings, roomAor, findCountry, findField, sameRoom, fieldWorst, type RoomRef } from "@/lib/room";
 import { AOR_LABELS } from "@/lib/aor";
-import type { Crumb, Place } from "@/lib/osintPlace";
 import { SEVERITY_TEXT, type Severity } from "@/lib/severity";
 
-// THE ROOM — one detail surface for the command board (REVIEW-2026-10 §11,
-// C + C′). A country's situation room, an airfield's SITREP or an I&W board
-// slides in from the right; the board page behind never reflows. Tabs replace
-// the five-screen scroll, ‹ › walk the command (countries / fields / boards in
-// board order), ⇥ pin docks it as a right column on wide screens, Esc closes.
-// The room holds no data of its own: the subject comes from the board the
+// THE ROOM BODY — a country's situation room, an airfield's SITREP or an I&W
+// board, rendered INLINE as the OSINT panel's page for that level (option A,
+// phase 2 — it was a drawer that slid over the board; the page behind now IS
+// the board at a deeper level, so nothing needs covering). Tabs replace the
+// five-screen scroll, ‹ › walk the command (countries / fields / boards in
+// board order). The board's breadcrumb above names the place; Esc goes up a
+// level and ← → walk siblings (handled by the board, which owns the place).
+// The body holds no data of its own: the subject comes from the board the
 // parent already has, and the pages are the existing components
 // (CountryRoom, SitrepPanel single, WarningBoard only) rendered by section.
 
@@ -35,30 +35,20 @@ const FIELD_TABS: { key: SitrepSection; label: string }[] = [
 const short = (aor: string) => (AOR_LABELS[aor as keyof typeof AOR_LABELS] ?? aor).replace(/^US/, "");
 const SEV_WORD: Record<string, string> = { red: "RED", amber: "AMBER", green: "GREEN", unknown: "UNKNOWN" };
 
-export interface RoomDrawerProps {
+export interface RoomBodyProps {
   room: RoomRef;
   board: CommandBoard;
   forces: ForceAssessment[];
   active: boolean;
-  pinned: boolean;
-  onPin: () => void;
-  onClose: () => void;
   onOpen: (ref: RoomRef) => void;
   star: (k: "aor" | "country" | "icao", v: string) => void;
   mtBusy: boolean;
   edit: EditOps | null;
-  /** The board's breadcrumb for the ONE place (lib/osintPlace.ts) and its
-   *  setter — the drawer shows the same path, every level a door. Absent =
-   *  the drawer's own short crumb. */
-  crumbs?: Crumb[];
-  onGo?: (p: Place) => void;
 }
 
-export default function RoomDrawer({ room, board, forces, active, pinned, onPin, onClose, onOpen, star, mtBusy, edit, crumbs, onGo }: RoomDrawerProps) {
+export default function RoomBody({ room, board, forces, active, onOpen, star, mtBusy, edit }: RoomBodyProps) {
   const [countryTab, setCountryTab] = useState<CountrySection | "airfields">("overview");
   const [fieldTab, setFieldTab] = useState<SitrepSection>("sitrep");
-  const [shown, setShown] = useState(false);
-  useEffect(() => { const t = requestAnimationFrame(() => setShown(true)); return () => cancelAnimationFrame(t); }, []);
 
   const siblings = useMemo(() => roomSiblings(board, room), [board, room]);
   const ix = siblings.findIndex((s) => sameRoom(s, room));
@@ -69,20 +59,6 @@ export default function RoomDrawer({ room, board, forces, active, pinned, onPin,
   const field = room.kind === "field" ? findField(board, room.id) : null;
   const iwBoard: CbBoard | null = room.kind === "board" ? Object.values(board.details).flatMap((d) => d.boards).find((b) => b.problemId === room.id) ?? null : null;
 
-  // Keyboard: Esc closes, ← → walk the command.
-  useEffect(() => {
-    if (!active) return;
-    const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement | null;
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
-      if (e.key === "Escape") onClose();
-      else if (e.key === "ArrowLeft" && prev) onOpen(prev);
-      else if (e.key === "ArrowRight" && next) onOpen(next);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [active, prev, next, onClose, onOpen]);
-
   if (!active) return null;
 
   // The force assessments the country room reads (not re-fetched).
@@ -91,48 +67,21 @@ export default function RoomDrawer({ room, board, forces, active, pinned, onPin,
   const baseRow = country?.fields.find((f) => f.posture)?.posture;
   const base = baseRow ? forceById.get(baseRow.id) ?? null : null;
 
-  const crumb = crumbs && onGo ? (
-    <ol aria-label="Where you are" className="min-w-0 flex items-center gap-1 flex-wrap text-[10.5px] font-mono text-slate-500">
-      {crumbs.map((c, i) => {
-        const cur = i === crumbs.length - 1;
-        return (
-          <li key={`${c.level}-${i}`} className="flex items-center gap-1 min-w-0">
-            {i > 0 && <span aria-hidden>›</span>}
-            {cur ? <b aria-current="location" className="text-slate-100 truncate max-w-[200px]">{c.label}</b>
-              : <button onClick={() => onGo(c.place)} title={`Back to the ${c.level}`} className="text-sky-300 hover:underline truncate max-w-[160px]">{i === 0 ? "◉ " : ""}{c.label}</button>}
-          </li>
-        );
-      })}
-    </ol>
-  ) : (
-    <span className="min-w-0 truncate text-[10.5px] font-mono text-slate-500">
-      {aor ? short(aor) : "—"}
-      {room.kind === "field" && field?.country && <> › <button onClick={() => onOpen({ kind: "country", id: field.country })} className="text-sky-300 hover:underline">{field.country}</button></>}
-      {" › "}<b className="text-slate-100">{room.kind === "board" ? (iwBoard?.label ?? room.id) : room.id}</b>
-    </span>
-  );
-
-  const shell = `${pinned ? "xl:static xl:sticky xl:top-0 xl:h-[100dvh] xl:w-auto xl:max-w-none xl:shadow-none xl:border-l-slate-800" : ""} fixed inset-y-0 right-0 z-50 w-full md:w-[62%] max-w-[960px] bg-slate-950 border-l border-sky-500/40 shadow-[-24px_0_60px_rgba(0,0,0,.55)] flex flex-col transition-[transform,opacity] duration-150 ${shown ? "translate-x-0 opacity-100" : "translate-x-6 opacity-0"}`;
-
   return (
-    <>
-      <div onClick={onClose} aria-hidden className={`fixed inset-0 z-40 bg-slate-950/55 backdrop-blur-[1px] ${pinned ? "xl:hidden" : ""}`} />
-      <aside role="dialog" aria-modal="true" aria-label="the room" className={shell}>
-        {/* header */}
-        <div className="flex items-center gap-2.5 px-3.5 py-2 border-b border-slate-800 bg-sky-500/[0.04] flex-wrap flex-shrink-0">
-          <span className="text-[9.5px] font-extrabold uppercase tracking-[0.16em] text-sky-300">◉ Room</span>
-          {crumb}
+    <section aria-label={`${room.kind === "board" ? "I&W board" : room.kind === "field" ? "Airfield" : "Country"} — ${room.id}`} className="border border-slate-800 rounded-xl bg-slate-900/40 overflow-hidden">
+        {/* siblings */}
+        <div className="flex items-center gap-2 px-3.5 py-1.5 border-b border-slate-800 bg-sky-500/[0.04] flex-wrap">
+          <span className="text-[9.5px] font-extrabold uppercase tracking-[0.16em] text-sky-300">{room.kind === "country" ? "◉ Country" : room.kind === "field" ? "✈ Airfield" : "◈ I&W board"}</span>
+          <span className="text-[10px] text-slate-500 truncate">{aor ? `${short(aor)} · ` : ""}{ix >= 0 ? `${ix + 1} of ${siblings.length} in the command` : "not on the board"} · ← → to walk · Esc up a level</span>
           <span className="flex-1" />
           <span className="flex items-center gap-1">
             <button onClick={() => prev && onOpen(prev)} disabled={!prev} title={prev ? `← ${prev.id}` : "first in the command"} className="text-[10px] font-mono px-2 py-0.5 rounded border border-slate-700 text-slate-400 hover:text-slate-100 disabled:opacity-35 max-w-[150px] truncate">‹ {prev ? prev.id : ""}</button>
             <button onClick={() => next && onOpen(next)} disabled={!next} title={next ? `→ ${next.id}` : "last in the command"} className="text-[10px] font-mono px-2 py-0.5 rounded border border-slate-700 text-slate-400 hover:text-slate-100 disabled:opacity-35 max-w-[150px] truncate">{next ? next.id : ""} ›</button>
           </span>
-          <button onClick={onPin} title={pinned ? "Unpin — the room slides over the board again" : "Pin as a side column on a wide screen"} className={`hidden xl:inline-block text-[9.5px] font-bold uppercase tracking-wider px-2 py-0.5 rounded border ${pinned ? "border-sky-500/60 text-sky-300 bg-sky-500/10" : "border-slate-700 text-slate-400 hover:text-slate-200"}`}>⇥ pin</button>
-          <button onClick={onClose} title="Close the room (Esc) — nothing is removed" aria-label="Close the room" className="h-7 rounded-md inline-flex items-center gap-1 px-2 border border-slate-700 text-[10px] font-bold uppercase tracking-wider text-slate-300 hover:text-slate-50 hover:bg-slate-800"><CloseIcon size={13} />Close</button>
         </div>
 
         {/* title line */}
-        <div className="px-3.5 pt-2.5 pb-1 flex items-center gap-2.5 flex-wrap flex-shrink-0">
+        <div className="px-3.5 pt-2.5 pb-1 flex items-center gap-2.5 flex-wrap">
           {room.kind === "country" && (
             <>
               <span className="text-lg">🌐</span>
@@ -182,7 +131,7 @@ export default function RoomDrawer({ room, board, forces, active, pinned, onPin,
 
         {/* tabs */}
         {room.kind === "country" && (
-          <div className="flex gap-0.5 px-2.5 border-b border-slate-800 flex-wrap flex-shrink-0">
+          <div className="flex gap-0.5 px-2.5 border-b border-slate-800 flex-wrap">
             {COUNTRY_TABS.map((t) => {
               const n = t.key === "incidents" ? country?.events : t.key === "airfields" ? country?.fields.length : undefined;
               return <button key={t.key} onClick={() => setCountryTab(t.key)} className={`text-[10px] font-bold uppercase tracking-wider px-2 py-1.5 border-b-2 ${countryTab === t.key ? "text-sky-300 border-sky-400" : "text-slate-500 border-transparent hover:text-slate-300"}`}>{t.label}{n != null && n > 0 ? <i className="not-italic font-mono font-normal ml-1 text-slate-600">{n}</i> : null}</button>;
@@ -190,13 +139,13 @@ export default function RoomDrawer({ room, board, forces, active, pinned, onPin,
           </div>
         )}
         {room.kind === "field" && field?.hasSitrep && (
-          <div className="flex gap-0.5 px-2.5 border-b border-slate-800 flex-wrap flex-shrink-0">
+          <div className="flex gap-0.5 px-2.5 border-b border-slate-800 flex-wrap">
             {FIELD_TABS.map((t) => <button key={t.key} onClick={() => setFieldTab(t.key)} className={`text-[10px] font-bold uppercase tracking-wider px-2 py-1.5 border-b-2 ${fieldTab === t.key ? "text-sky-300 border-sky-400" : "text-slate-500 border-transparent hover:text-slate-300"}`}>{t.label}</button>)}
           </div>
         )}
 
         {/* body */}
-        <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-3">
+        <div className="px-3.5 py-3">
           {room.kind === "country" && (
             <>
               {countryTab === "airfields" ? (
@@ -237,8 +186,7 @@ export default function RoomDrawer({ room, board, forces, active, pinned, onPin,
             iwBoard ? <WarningBoard active={active} only={[room.id]} /> : <p className="text-[11px] text-slate-500">That board is not on the command picture this pass.</p>
           )}
         </div>
-      </aside>
-    </>
+    </section>
   );
 }
 

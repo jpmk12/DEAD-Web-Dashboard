@@ -23,15 +23,18 @@
 // from the board, never from a guess.
 
 import type { Aor } from "./aor";
-import type { CommandBoard } from "./commandBoard";
+import type { CommandBoard, FieldRow } from "./commandBoard";
 import type { PrimerDoor } from "./primer";
-import { findCountry, findField, parseRoomParam, type RoomRef } from "./room";
+import type { FunctionalCommand } from "./functionalCommands";
+import { aorFromCoords } from "./aor";
+import { CHOKEPOINTS } from "./chokepoints";
+import { fieldWorst, findCountry, findField, parseRoomParam, type RoomRef } from "./room";
 
-export type PlaceLeafKind = "field" | "board" | "strait";
+export type PlaceLeafKind = "field" | "board" | "strait" | "domain";
 
 export interface PlaceLeaf {
   kind: PlaceLeafKind;
-  /** ICAO (upper case) · I&W problem id · chokepoint id. */
+  /** ICAO (upper case) · I&W problem id · chokepoint id · functional command (TRANSCOM…). */
   id: string;
 }
 
@@ -44,7 +47,43 @@ export interface Place {
 export const WORLD: Place = { aor: null, country: null, leaf: null };
 
 const COMMANDS: Aor[] = ["NORTHCOM", "SOUTHCOM", "EUCOM", "CENTCOM", "AFRICOM", "INDOPACOM"];
-const LEAF_KINDS: PlaceLeafKind[] = ["field", "board", "strait"];
+const LEAF_KINDS: PlaceLeafKind[] = ["field", "board", "strait", "domain"];
+const DOMAINS: FunctionalCommand[] = ["TRANSCOM", "SPACECOM", "CYBERCOM"];
+
+/** "transcom", "USTRANSCOM" → TRANSCOM; anything else → null. A domain is a
+ *  WHAT, not a where — it sits beside the commands, never under one. */
+export function asDomain(raw: string | null | undefined): FunctionalCommand | null {
+  const s = (raw ?? "").trim().toUpperCase().replace(/^US/, "");
+  return (DOMAINS as string[]).includes(s) ? (s as FunctionalCommand) : null;
+}
+
+/** A domain as a place: no command, no country. */
+export function domainPlace(d: FunctionalCommand): Place {
+  return { aor: null, country: null, leaf: { kind: "domain", id: d } };
+}
+
+/**
+ * The command a strait belongs to — DECLARED by the country that holds it
+ * (the UCP rule), not by its coordinates: Bab-el-Mandeb sits between Yemen
+ * (CENTCOM) and Djibouti (AFRICOM) and the coordinate rule would split the
+ * difference. An id not in the list falls back to the coordinates.
+ */
+const STRAIT_AOR: Record<string, Aor> = {
+  hormuz: "CENTCOM", babelmandeb: "CENTCOM", suez: "CENTCOM", bosphorus: "EUCOM",
+  malacca: "INDOPACOM", taiwan: "INDOPACOM", panama: "SOUTHCOM", "russia-ovf": "EUCOM",
+};
+export function straitAor(id: string): Aor | null {
+  if (STRAIT_AOR[id]) return STRAIT_AOR[id];
+  const c = CHOKEPOINTS.find((x) => x.id === id);
+  return c ? aorFromCoords(c.lat, c.lon) : null;
+}
+/** The straits (and the overflight pseudo-chokepoint) in a command, in catalogue order. */
+export function straitsIn(aor: Aor): { id: string; name: string }[] {
+  return CHOKEPOINTS.filter((c) => straitAor(c.id) === aor).map((c) => ({ id: c.id, name: c.name }));
+}
+export function straitName(id: string): string | undefined {
+  return CHOKEPOINTS.find((c) => c.id === id)?.name;
+}
 const ICAO_RX = /^[A-Za-z0-9]{4}$/;
 const lc = (s: string) => s.trim().toLowerCase();
 const clip = (s: string) => s.trim().slice(0, 120);
@@ -58,6 +97,7 @@ export function asCommand(raw: string | null | undefined): Aor | null {
 function leafOf(kind: PlaceLeafKind, id: string): PlaceLeaf | null {
   const v = clip(id);
   if (!v) return null;
+  if (kind === "domain") { const d = asDomain(v); return d ? { kind, id: d } : null; }
   return { kind, id: kind === "field" ? v.toUpperCase() : v };
 }
 
@@ -90,6 +130,8 @@ export function parseAtParam(raw: string | null | undefined): Place | null {
   if (!segs.length) return null;
   const place: Place = { aor: null, country: null, leaf: null };
   let i = 0;
+  const dom = asDomain(segs[0]);
+  if (dom) return domainPlace(dom);
   const cmd = asCommand(segs[0]);
   if (cmd) { place.aor = cmd; i = 1; }
   for (; i < segs.length; i++) {
@@ -105,6 +147,7 @@ export function parseAtParam(raw: string | null | undefined): Place | null {
 
 /** A place → the `?at=` value; the world → "" (the param is removed). */
 export function atParam(p: Place): string {
+  if (p.leaf?.kind === "domain") return p.leaf.id;
   const segs: string[] = [];
   if (p.aor && p.aor !== "UNKNOWN") segs.push(p.aor);
   if (p.country) segs.push(p.country);
@@ -170,7 +213,12 @@ export function resolvePlace(board: CommandBoard, p: Place): Place | null {
     }
     return null;
   }
-  if (p.leaf?.kind === "strait") return p.aor ? { aor: p.aor, country: null, leaf: p.leaf } : null;
+  if (p.leaf?.kind === "strait") {
+    if (!straitName(p.leaf.id)) return null;
+    const aor = p.aor ?? straitAor(p.leaf.id);
+    return aor ? { aor, country: null, leaf: p.leaf } : null;
+  }
+  if (p.leaf?.kind === "domain") return asDomain(p.leaf.id) ? domainPlace(asDomain(p.leaf.id)!) : null;
   if (p.country) {
     const c = findCountry(board, p.country);
     if (!c) return null;
@@ -186,10 +234,10 @@ export function upPlace(p: Place): Place {
   return { ...WORLD };
 }
 
-export type PlaceLevel = "world" | "command" | "country" | "airfield" | "area";
+export type PlaceLevel = "world" | "command" | "country" | "airfield" | "area" | "domain";
 
 export function placeLevel(p: Place): PlaceLevel {
-  if (p.leaf) return p.leaf.kind === "field" ? "airfield" : "area";
+  if (p.leaf) return p.leaf.kind === "field" ? "airfield" : p.leaf.kind === "domain" ? "domain" : "area";
   if (p.country) return "country";
   if (p.aor) return "command";
   return "world";
@@ -213,15 +261,49 @@ export interface Crumb {
  * (a command's display name, a board's label, a strait's name); a missing
  * label falls back to the id.
  */
-export function placeCrumbs(p: Place, labels: { aor?: (a: Aor) => string; board?: (id: string) => string | undefined; strait?: (id: string) => string | undefined } = {}): Crumb[] {
+export function placeCrumbs(p: Place, labels: { aor?: (a: Aor) => string; board?: (id: string) => string | undefined; strait?: (id: string) => string | undefined; domain?: (id: string) => string | undefined } = {}): Crumb[] {
   const out: Crumb[] = [{ label: "World", place: { ...WORLD }, level: "world" }];
   if (p.aor) out.push({ label: labels.aor ? labels.aor(p.aor) : p.aor, place: { aor: p.aor, country: null, leaf: null }, level: "command" });
   if (p.country) out.push({ label: p.country, place: { aor: p.aor, country: p.country, leaf: null }, level: "country" });
   if (p.leaf) {
     const label = p.leaf.kind === "board" ? labels.board?.(p.leaf.id) ?? p.leaf.id
-      : p.leaf.kind === "strait" ? labels.strait?.(p.leaf.id) ?? p.leaf.id
+      : p.leaf.kind === "strait" ? labels.strait?.(p.leaf.id) ?? straitName(p.leaf.id) ?? p.leaf.id
+      : p.leaf.kind === "domain" ? labels.domain?.(p.leaf.id) ?? `US${p.leaf.id}`
       : p.leaf.id;
     out.push({ label, place: { ...p }, level: placeLevel(p) });
   }
   return out;
 }
+
+// ── The "Your airfields" shortcut strip ──
+// Own-force and ★ fields only (the board's myFields). It must hold as more
+// fields are added: worst first (red › amber › UNKNOWN › green), then hub ›
+// ★ › spoke › the rest, then ICAO; the first `cap` are shown, the overflow is
+// grouped by command (worst group first) behind "+N ▾".
+
+const WORST_ORDER: Record<string, number> = { r: 0, a: 1, u: 2, g: 3 };
+const roleRank = (f: FieldRow) => (f.role === "hub" ? 0 : f.star ? 1 : f.role === "spoke" ? 2 : 3);
+
+export function shortcutOrder(fields: FieldRow[]): FieldRow[] {
+  return [...fields].sort((a, b) =>
+    WORST_ORDER[fieldWorst(a)] - WORST_ORDER[fieldWorst(b)]
+    || roleRank(a) - roleRank(b)
+    || a.icao.localeCompare(b.icao));
+}
+
+export interface ShortcutStrip {
+  shown: FieldRow[];
+  more: { aor: Aor; fields: FieldRow[] }[];
+  moreCount: number;
+}
+
+export function shortcutStrip(fields: FieldRow[], cap = 8): ShortcutStrip {
+  const ordered = shortcutOrder(fields);
+  const n = Math.max(1, cap);
+  const shown = ordered.slice(0, n);
+  const rest = ordered.slice(n);
+  const groups = new Map<Aor, FieldRow[]>();
+  for (const f of rest) { const g = groups.get(f.aor) ?? []; g.push(f); groups.set(f.aor, g); }
+  return { shown, more: [...groups.entries()].map(([aor, fs]) => ({ aor, fields: fs })), moreCount: rest.length };
+}
+

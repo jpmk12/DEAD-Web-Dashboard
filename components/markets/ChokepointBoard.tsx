@@ -90,7 +90,12 @@ function scoreTone(n: number): string {
   return "text-slate-600";
 }
 
-export default function ChokepointBoard({ active }: { active: boolean }) {
+/**
+ * `focusId` renders ONE strait as a page (the OSINT board's strait level,
+ * option A phase 2): the same read, the same UKMTO / MARAD / ACLED door chips,
+ * no strip — and a door to the full board on the Economy tab.
+ */
+export default function ChokepointBoard({ active, focusId }: { active: boolean; focusId?: string }) {
   const [signals, setSignals] = useState<Signal[] | null>(null);
   // The UKMTO door's state: the board must say whether the official record
   // was read, and through which door — an empty strait with a dead UKMTO
@@ -121,17 +126,21 @@ export default function ChokepointBoard({ active }: { active: boolean }) {
 
   useEffect(() => { if (armed) load(); }, [armed, load]);
 
-  if (!signals) return null;
+  if (!signals) return focusId ? <p className="text-[11px] text-slate-500 border border-slate-800 rounded-xl px-3.5 py-3">Reading the chokepoints…</p> : null;
   const live = signals.filter((s) => s.score > 0);
+  const focused = !!focusId;
 
-  const sel = signals.find((s) => s.id === open) ?? null;
+  const sel = signals.find((s) => s.id === (focusId ?? open)) ?? null;
 
   return (
     <div className="bg-slate-900/60 border border-slate-800 rounded-xl overflow-hidden">
       <div className="flex items-center gap-2 px-3.5 py-2 border-b border-slate-800 bg-slate-800/30">
-        <span className="text-[11px] font-bold uppercase tracking-widest text-orange-300">⚓ Chokepoint interdiction</span>
+        <span className="text-[11px] font-bold uppercase tracking-widest text-orange-300">⚓ {focused ? "Strait read" : "Chokepoint interdiction"}</span>
+        {focused && sel && <span className={`text-[15px] font-bold font-mono leading-none ${scoreTone(sel.score)}`} title="graded score — an act outscores a threat, which outscores commentary">{sel.score}</span>}
         <span className="ml-auto text-[10px] text-slate-600">
-          {live.length > 0 ? `${live.length} of ${signals.length} showing activity` : "nothing interdiction-shaped reported"}
+          {focused
+            ? <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("app:navigate", { detail: "markets" }))} className="text-sky-300 hover:underline">all {signals.length} chokepoints on Economy →</button>
+            : live.length > 0 ? `${live.length} of ${signals.length} showing activity` : "nothing interdiction-shaped reported"}
         </span>
         {ukmto && (
           <span
@@ -164,7 +173,8 @@ export default function ChokepointBoard({ active }: { active: boolean }) {
       </div>
 
       {/* One row of tiles — the strip. Detail is one click away, below. */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-px bg-slate-800/60">
+      {focused && !sel && <p className="px-3.5 py-3 text-[11px] text-slate-500">{focusId} is not on the chokepoint read this pass — UNKNOWN, not quiet.</p>}
+      <div className={`${focused ? "hidden" : "grid"} grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-px bg-slate-800/60`}>
         {signals.map((s) => {
           const isOpen = open === s.id;
           return (

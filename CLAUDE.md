@@ -6839,7 +6839,7 @@ only; every tracked airfield has a register of its own by command.
   inside). `findField` / `findCountry` / `allFields` search the board's
   rows AND the ★-only pinned strip (a ★ ICAO with no posture row is still
   a page).
-- **`components/osint/RoomDrawer.tsx`**: fixed right drawer (62 % wide on
+- **`components/osint/RoomDrawer.tsx`** *(RETIRED 2026-12-10, OSINT phase 2 — the same content is now `RoomBody.tsx`, inline in the level panel; see "OSINT reorganization … phase 2")*: fixed right drawer (62 % wide on
   desktop, full width on a phone) with a scrim; header = breadcrumb
   (command › country › field), ‹ › through `roomSiblings`, **⇥ pin** (xl
   only — the board becomes `xl:grid-cols-[minmax(0,1fr)_minmax(520px,46%)]`
@@ -6940,11 +6940,10 @@ CENTCOM open (the 10 Dec export did exactly that).
   of the board (`nav[aria-label="Where you are on the OSINT board"]`): every
   level a door, "as of", ↻, and "✦ Read this world" at the world (the
   primer's Read button moved here). The command / room / map now cannot
-  disagree. `openFc` (functional commands) is still its own state — domains
-  join the place in phase 2.
-- **`RoomDrawer`** takes `crumbs` + `onGo` and shows the SAME breadcrumb (the
-  scrim covers the board's bar while the drawer is open, so the drawer must
-  carry its own doors).
+  disagree. `openFc` (functional commands) was still its own state — domains
+  joined the place in phase 2.
+- **`RoomDrawer`** took `crumbs` + `onGo` and showed the SAME breadcrumb (the
+  scrim covered the board's bar). Retired in phase 2 — there is no scrim.
 - **`CrisisMap`**: `aorFilter` is DERIVED from `boardAor` — the map keeps no
   command selection; a chip, a command tag or "My AO" calls `onPickAor`, which
   moves the board's place. "Follow the board" and the per-user `crisisMap.aor`
@@ -6955,6 +6954,85 @@ CENTCOM open (the 10 Dec export did exactly that).
   drawer crumbs, Esc, `watch:focus`, `regional:select`, pasted `?at=` in
   lower case, the old `?room=`, phone width, no page errors); map-check,
   lazy-check and the sweep clean. No new npm dep (esbuild `0`).
+
+### OSINT reorganization — phase 2: the level panel replaces the room drawer (2026-12-10, "start phase 2")
+The board no longer opens anything OVER itself: the panel IS the page for
+the place, and the map sits beside it.
+- **Layout** (`CommandBoard`): breadcrumb → undo strip → a two-column grid on
+  `xl` — the LEVEL PANEL (`[data-level]`) left, the map column right
+  (`xl:sticky xl:top-2`, its own scroll, `CrisisMap column`). Columns
+  `1.1fr / 1fr`; at the AIRFIELD level `1fr / 360px` (the SITREP wide, the map
+  narrow) and the breadcrumb's **⇄ wide map** flips it to `360px / 1fr` (the
+  SITREP stays left, narrow); leaving the airfield level resets it; a width
+  change dispatches a window `resize` so Leaflet re-measures. Below `xl` the
+  map follows the panel (phone map-on-top is phase 5).
+- **Pages by level**:
+  - **world**: Where to look first (the primer, unchanged) · Back on the
+    board · **Your airfields** (`shortcutStrip`, see below) · Combatant
+    commands (`CommandRowLink` — one compact line of numbers + its why; a
+    row is a door to the command, no in-place drill; quiet ones fold;
+    ★ Must-tracks panel unchanged) · Functional commands (a row opens the
+    DOMAIN) · **All airfields** (the register, folded,
+    `localStorage commands.allAirfieldsOpen`) · the sources line.
+  - **command**: `CommandHeader` (★, why, six tiles: I&W · posture · bases ·
+    demand 7 d · events · Δ since your look) · **Needs you here** (the
+    world primer filtered to `door.aor` — same order, never re-ranked;
+    "absence of signal, not evidence of calm" when none) · I&W boards ·
+    Countries (`CountryRowView`, compact) · Airfields (`CommandAirfields
+    aor=` — no chips, that command only) · **Straits** (`straitsIn`) ·
+    **Events** (`EventsList`: the board's `detail.events`, first 10, a
+    country on the board is a door) · Δ line.
+  - **country / airfield / I&W board**: `components/osint/RoomBody.tsx` —
+    the drawer's title line, tabs and body, inline, with a sibling bar
+    (‹ › and "N of M in the command"). `RoomDrawer.tsx` is deleted; the pin
+    (`commands.roomPinned`) is gone.
+  - **strait**: `ChokepointBoard focusId=<id>` — the Economy board's own read
+    for that one strait (score, UKMTO / MARAD / ACLED chips, AIS, lead,
+    incidents) with "all N chokepoints on Economy →" (`app:navigate
+    markets`); an id not on the read says UNKNOWN, not quiet.
+  - **domain**: the one `FunctionalCommands` row, open; its collapse goes to
+    the world.
+- **Keys** (board-wide, only while the pane is active; ignored in inputs,
+  inside `.leaflet-container`, with a modifier, or while an `aria-modal`
+  dialog is open): **Esc** = `upPlace` (airfield → country → command →
+  world; area / domain → command / world); **← →** walk `roomSiblings` for
+  a room and `straitsIn(aor)` for a strait. A new place scrolls the
+  breadcrumb into view when it was scrolled away.
+- **`lib/osintPlace.ts` additions (PURE, tested)**: a **domain** is a leaf
+  (`{kind: "domain", id: "TRANSCOM"}`, no command) — `?at=TRANSCOM` (also
+  `USTRANSCOM`, `domain:spacecom`), level `domain`, crumbs "World ›
+  USTRANSCOM", up = the world; `asDomain`, `domainPlace`. **Straits are
+  placed by the country that holds them** (`STRAIT_AOR`: Hormuz /
+  Bab-el-Mandeb / Suez CENTCOM, Bosphorus / Russian overflight EUCOM,
+  Malacca / Taiwan INDOPACOM, Panama SOUTHCOM — coordinates only for an
+  unlisted id); `straitAor`, `straitsIn`, `straitName`; a strait link
+  without its command now resolves to the declared one, an unknown strait
+  is not a place. **`shortcutStrip(fields, cap = 8)`** / `shortcutOrder`:
+  worst first (red › amber › UNKNOWN › green), then hub › ★ › spoke ›
+  rest, then ICAO; the overflow grouped by command (worst group first)
+  behind "+N more ▾". The strip is own-force + ★ only (`board.myFields`),
+  scrolls sideways on a phone and wraps on a wide screen; its cards are
+  shortcuts (open / ★) — hub·spoke and untrack live on the airfield page
+  and the register.
+- **Container queries**: the register (`CommandAirfields`) and the country
+  rows switch to their many-column grid by the PANEL's width
+  (`[@container_panel_(min-width:720px)]:…`, `containerType: inline-size`
+  on a wrapper — Tailwind 3.4 compiles arbitrary `@container` variants),
+  not the screen's: beside the map the panel is half a screen. Never put
+  `container-type` on an element that holds `position: fixed` UI — layout
+  containment makes it their containing block.
+- `CrisisMap column`: the force rail stacks UNDER the map (`max-h-[46vh]`),
+  the map is `xl:h-[56vh]`, and the glyph legend starts FOLDED (it covered
+  half the narrower map; phase 3 moves it inline).
+- Verified in headless Chromium against the build with the phase-1 fixture
+  plus functional rows and a routed chokepoint read: 53 checks (every level,
+  the swap, Esc / ← →, the map chip, primer doors, `watch:focus`, pasted
+  `?at=strait:hormuz` / `?at=uscybercom` / the old `?room=`, phone width at
+  three levels with no overflow, no page errors); map-check, lazy-check and
+  the sweep clean (only the known no-data artefacts). Next: phase 3 (map
+  auto-layers by level, fit to the place, the legend inline, the toolbar
+  above the map, the AOR chips and Demand read retired). No new npm dep
+  (esbuild `0`).
 
 ### OSINT page loads in tiers; the SITREP first (2026-11-24, "the entire page is useless until the whole thing loads … at least enhance how quickly the SITREP section loads")
 The command board was all-or-nothing: `/api/commands` waited 8 s for the
