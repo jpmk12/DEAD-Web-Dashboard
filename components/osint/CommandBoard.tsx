@@ -17,7 +17,7 @@ import type { CommandRow, CountryRow, CbBoard, CbEvent, FieldRow, Led } from "@/
 import type { PrimerDoor, PrimerItem } from "@/lib/primer";
 import { toggleMustTrack, SITREP_MAX, type MustTrack } from "@/lib/missionProfile";
 import { AOR_LABELS, type Aor } from "@/lib/aor";
-import { roomSiblings, sameRoom, type RoomRef } from "@/lib/room";
+import { roomSiblings, sameRoom, findField, findCountry, type RoomRef } from "@/lib/room";
 import { WORLD, parseAtParam, atParam, placeFromRoomParam, placeFromRoom, placeRoom, placeFromDoor, resolvePlace, placeCrumbs, placeLevel, samePlace, upPlace, domainPlace, straitsIn, straitName, shortcutStrip, type Place } from "@/lib/osintPlace";
 import FunctionalCommands from "./FunctionalCommands";
 import { FC_LABELS, type FcDoor, type FunctionalCommand } from "@/lib/functionalCommands";
@@ -372,6 +372,44 @@ export default function CommandBoard({ active }: { active: boolean }) {
     return lat != null && lon != null && !(lat === 0 && lon === 0) ? [{ icao: f.icao, label: f.label, lat, lon }] : [];
   }), [data]);
   const strip = useMemo(() => shortcutStrip(data?.board.myFields ?? [], STRIP_CAP), [data]);
+  // The open airfield's position — the map's extent at the airfield level.
+  // Posture or the declared own-force coordinates; none known → the map
+  // falls back to the country, never a guessed point.
+  const fieldId = place.leaf?.kind === "field" ? place.leaf.id : null;
+  const fieldAt = useMemo(() => {
+    if (!fieldId || !data) return null;
+    const f = findField(data.board, fieldId);
+    const o = data.ownFields.find((x) => x.icao === fieldId);
+    const lat = f?.posture?.lat ?? o?.lat; const lon = f?.posture?.lon ?? o?.lon;
+    return lat != null && lon != null && !(lat === 0 && lon === 0) ? { lat, lon } : null;
+  }, [fieldId, data]);
+  // The board's ↻ refreshes the map's feeds too.
+  const [mapTick, setMapTick] = useState(0);
+  const refreshAll = () => { load(); setMapTick((t) => t + 1); };
+  // The map's search selects a PLACE when the board holds it: an ICAO, a
+  // country, a command — else the map flies to an AMC hub by name.
+  const onMapSearch = (raw: string): boolean => {
+    const d = dataRef.current; if (!d) return false;
+    const q = raw.trim();
+    const cmd = (Object.keys(AOR_LABELS) as Aor[]).find((a) => a.toLowerCase() === q.toLowerCase() || AOR_LABELS[a].toLowerCase() === q.toLowerCase() || `us${a}`.toLowerCase() === q.toLowerCase());
+    if (cmd) { setOpenAor(cmd); return true; }
+    if (/^[a-z0-9]{4}$/i.test(q) && findField(d.board, q)) { openRoom({ kind: "field", id: q.toUpperCase() }); return true; }
+    const c = findCountry(d.board, q);
+    if (c) { openRoom({ kind: "country", id: c.country }); return true; }
+    return false;
+  };
+  // The mobility-DEMAND read (one model call, on tap — where airlift / HADR /
+  // NEO demand is emerging). It moved off the map's toolbar to the board.
+  const [demandText, setDemandText] = useState<string | null>(null);
+  const [demandBusy, setDemandBusy] = useState(false);
+  const runDemandRead = () => {
+    setDemandBusy(true); setDemandText("Reading the board…");
+    fetch("/api/crisis-read")
+      .then(async (r) => ({ ok: r.ok, status: r.status, d: (await r.json().catch(() => null)) as { text?: string; disabled?: boolean } | null }))
+      .then(({ ok, status, d }) => setDemandText(d?.disabled ? "AI features are off (no API key configured)." : ok && d?.text ? d.text : `Read failed (HTTP ${status}).`))
+      .catch(() => setDemandText("Read failed — the data feed may be unavailable."))
+      .finally(() => setDemandBusy(false));
+  };
   const mapAor = place.aor;
   const airfieldLevel = level === "airfield";
 
@@ -714,7 +752,10 @@ export default function CommandBoard({ active }: { active: boolean }) {
         {level !== "world" && <span className="hidden sm:inline text-[9.5px] text-slate-600">Esc ↑ a level</span>}
         <span className="flex-1" />
         {data && <span className="text-[9.5px] font-mono text-slate-500">as of {data.generatedAt.slice(11, 16)}Z</span>}
-        <button onClick={load} title="Refresh the board" aria-label="Refresh the board" className="text-[11px] text-slate-500 hover:text-slate-300 border border-slate-700 hover:border-slate-500 rounded-md px-2 py-0.5">↻</button>
+        {(level === "world" || level === "command") && (
+          <button onClick={runDemandRead} disabled={demandBusy} title="Mobility-DEMAND read — one model call, on tap: where airlift / HADR / NEO demand is emerging" className="text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-50">{demandBusy ? "Reading…" : "✦ Demand read"}</button>
+        )}
+        <button onClick={refreshAll} title="Refresh the board and the map's feeds" aria-label="Refresh the board" className="text-[11px] text-slate-500 hover:text-slate-300 border border-slate-700 hover:border-slate-500 rounded-md px-2 py-0.5">↻</button>
         {airfieldLevel && (
           <button onClick={() => setMapWide((v) => !v)} title={mapWide ? "Make the SITREP wide again" : "Make the map wide (the SITREP narrows)"} className="hidden xl:inline-block text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-slate-700 text-slate-400 hover:text-slate-200">⇄ {mapWide ? "wide SITREP" : "wide map"}</button>
         )}
@@ -722,6 +763,14 @@ export default function CommandBoard({ active }: { active: boolean }) {
           <button onClick={() => { setPrimerOpen(true); runRead(); }} disabled={aiBusy} className="text-[9.5px] font-bold uppercase tracking-wider px-2 py-1 rounded border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-50" title="One model call, on tap, over the deterministic board + primer">{aiBusy ? "Reading…" : "✦ Read this world"}</button>
         )}
       </nav>
+
+      {demandText && (
+        <div className="bg-emerald-500/[0.06] border border-emerald-500/30 rounded-md px-3 py-2 text-[12px] text-slate-200 leading-relaxed flex items-start gap-2" data-demand-read>
+          <span className="text-emerald-400 text-[10px] font-bold uppercase tracking-widest flex-shrink-0 mt-0.5">Mobility<br />demand</span>
+          <p className="flex-1 min-w-0 whitespace-pre-line">{demandText}</p>
+          <button onClick={() => setDemandText(null)} aria-label="Dismiss the demand read" className="text-slate-500 hover:text-slate-300 flex-shrink-0">✕</button>
+        </div>
+      )}
 
       {/* ── Undo strip: the last tracking write, reversible for 20 s ── */}
       {undoBar && (
@@ -741,7 +790,7 @@ export default function CommandBoard({ active }: { active: boolean }) {
         <div className="min-w-0 space-y-1.5 xl:sticky xl:top-2 xl:max-h-[calc(100dvh-1rem)] xl:overflow-y-auto xl:pr-1">
           <p className="text-[9px] font-bold uppercase tracking-[0.18em] text-slate-600">Picture{mapAor ? ` — following ${short(mapAor)}` : openFc ? ` — ${FC_LABELS[openFc]} layers on` : " — the world"}</p>
           <ErrorBoundary label="Crisis map" minHeight="420px">
-            <CrisisMap column boardAor={mapAor} onPickAor={setOpenAor} domain={openFc} starAors={starAors} myFields={myFieldsForMap} sinceMs={data?.sinceMs ?? 0} active={active} commandRows={commandRowsForMap} onOpenRoom={openRoom} iwBoards={iwBoardsForMap} />
+            <CrisisMap column place={place} fieldAt={fieldAt} refreshTick={mapTick} onSearch={onMapSearch} boardAor={mapAor} onPickAor={setOpenAor} domain={openFc} starAors={starAors} myFields={myFieldsForMap} sinceMs={data?.sinceMs ?? 0} active={active} commandRows={commandRowsForMap} onOpenRoom={openRoom} iwBoards={iwBoardsForMap} />
           </ErrorBoundary>
         </div>
       </div>

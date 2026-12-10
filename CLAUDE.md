@@ -7034,6 +7034,71 @@ the place, and the map sits beside it.
   above the map, the AOR chips and Demand read retired). No new npm dep
   (esbuild `0`).
 
+### OSINT reorganization — phase 3: the map follows the place (2026-12-10, "start phase 3")
+The map no longer keeps any notion of where you are: the board's place sets
+what it draws and where it looks.
+- **`lib/mapLevel.ts` (PURE, tested in `tests/mapLevel.test.ts`)**:
+  `MapLayerKey` / `MAP_LAYER_KEYS` (the map's 34 layers — `CrisisMap`'s
+  `LayerKey` is now this type); `autoLayers(place)` — the layers per level:
+  world = commands, straits, I&W areas, NEO, forces, labels; command adds
+  conflict, ACLED, maritime, disasters, tropical + cone, hazards, hubs, lines;
+  country adds GPS, GPS tests, overflight, conflict zones, gateways; airfield
+  = the local picture (SIGMETs, nav warnings, radar, conflict zones, GPS,
+  overflight, hazards, lines…, no straits); strait = maritime, nav warnings,
+  conflict, conflict zones; board = I&W areas, conflict, GPS, NEO, forces;
+  domain = commands + `FC_MAP_LAYERS[d]` + `DOMAIN_EXTRA` (TRANSCOM straits /
+  lines / forces, SPACECOM GPS tests). `mergeLayers` (your toggles over the
+  level's), `toggleOverride` (a toggle back to the level's value is no
+  override at all, so the next level can move that layer), `sanitizeOverrides`,
+  `autoName`. Extents: `WORLD_BOUNDS`, hand-set `COMMAND_BOUNDS` (the UCP
+  areas, not the bbox of every point), a country's own geometry box
+  (`geometryBounds` — the largest ring when a country spans the antimeridian)
+  with `COUNTRY_MIN_SPAN` 7°, ~16°×11° around a field, ~12°×9° around a strait,
+  a board's bbox; `levelBounds(place, ctx)` falls back field → country →
+  command → world — never a guessed point.
+- **`CrisisMap`**: props `place`, `fieldAt`, `refreshTick`, `onSearch`. The
+  View menu leads with **Auto · by level** (the default; the button reads
+  "Auto · country +2" with your toggle count; "↺ reset my toggles"); a preset
+  still PINS a set (`manual`, the old `crisisMap.layers` key) and survives a
+  level change. Your Auto toggles are their own cross-device key
+  **`crisisMap.autoLayers`**; a chip says `auto` (on by level) or `yours`. A
+  saved view of "View" (the old build's unset label) reads as Auto. **At the
+  world, Auto draws a strait only at act / threat and an I&W box only at
+  warning / alert** — the world view is the commands and what needs a look.
+  `BoundsFitter` fits `levelBounds` when the extent CHANGES (a new place, the
+  country geometry landing) or Fit is pressed — a data refresh never moves a
+  map you panned. The country box is matched through `normalizeCountryName`
+  against the Natural Earth names the Commands layer already loads.
+- **Toolbar cleanup**: the AOR chips are gone (the breadcrumb is the one
+  control); the Legend popover is gone — an **inline legend** (top-right of
+  the map) names what is drawn (six, then "+N · key ▾") and folds open the
+  full glyph key; the Demand read and its panel moved to the board's
+  breadcrumb bar ("✦ Demand read" at the world and command levels, the read in
+  a strip under it); the map's ↻ moved to the breadcrumb (one refresh for
+  the board AND the map's feeds, via `refreshTick`); Fit refits the place.
+  **Search selects the level** (`onSearch` in `CommandBoard`): a command name
+  (CENTCOM / USCENTCOM), an ICAO the board holds, or a country on the board
+  opens that place; anything else flies to an AMC hub as before. The View and
+  Layers popovers carry `aria-expanded` and close on Esc — the popover takes
+  the key (`preventDefault`, capture phase) so the board does not also go up a
+  level. The domain effect (turning a functional command's layers on) runs
+  only in a pinned preset — in Auto the domain IS the place. `AOR_VIEW` and
+  the fit-to-every-event `Fitter` are gone.
+- **Superseded notes**: "Crisis map toolbar (decluttered)" (Legend popover,
+  Demand read on the bar) and "Crisis tab — one AOR control" (the AOR chips)
+  describe the pre-phase-3 toolbar.
+- `tools/ui-sweep/map-check.cjs` now also checks: the map opens in Auto, the
+  inline legend exists, Auto returns from the menu, a toggle in Auto reads
+  `yours`, and ↺ reset clears it. Verified in headless Chromium against the
+  build with the phase-1 fixture: per-level layer sets, the CENTCOM fit
+  (its tag in view, NORTHCOM / INDOPACOM not), search to country / ICAO /
+  command, a pinned preset across a level change, the legend fold, the board ↻
+  re-reading the map's feeds; the phase-2 check (53), map-check, lazy-check
+  and the sweep clean (known artefacts only). **Deferred to phase 4** (by
+  design — they belong with events grouped by place): click-a-marker = pick
+  the place, linked hover between list and map, event clusters. No new npm
+  dep (esbuild `0`).
+
 ### OSINT page loads in tiers; the SITREP first (2026-11-24, "the entire page is useless until the whole thing loads … at least enhance how quickly the SITREP section loads")
 The command board was all-or-nothing: `/api/commands` waited 8 s for the
 shared gather (posture for every base, every I&W board, demand, events,

@@ -42,6 +42,12 @@ import type { NavWarning } from "@/lib/navWarnParse";
 import type { ConflictZone } from "@/lib/conflictZones";
 import type { LineRead } from "@/lib/lineRead";
 import type { RoomRef } from "@/lib/room";
+import type { Place } from "@/lib/osintPlace";
+import { normalizeCountryName } from "@/lib/countryNames";
+import {
+  autoLayers, autoName, mergeLayers, toggleOverride, sanitizeOverrides, levelBounds, geometryBounds,
+  WORLD_BOUNDS, type MapLayerKey, type Bounds,
+} from "@/lib/mapLevel";
 
 // Crisis / situation map + synced list — the spatial twin of the Global Reach
 // Watch. What's happening (disasters, hub weather, tropical, NEO) over the AMC
@@ -54,16 +60,6 @@ const ENROUTE = HUBS.filter((h) => !h.crf);
 const CRF = HUBS.filter((h) => h.crf);
 const EARTH_NM = 3440.065;
 const AORS: Aor[] = ["NORTHCOM", "SOUTHCOM", "EUCOM", "CENTCOM", "AFRICOM", "INDOPACOM"];
-// Approximate map view per combatant command — used to recenter the map when an
-// AOR chip is selected. Coarse framing of each region, not a precise boundary.
-const AOR_VIEW: Partial<Record<Aor, { lat: number; lon: number; zoom: number }>> = {
-  NORTHCOM: { lat: 40, lon: -100, zoom: 3 },
-  SOUTHCOM: { lat: -15, lon: -65, zoom: 3 },
-  EUCOM: { lat: 50, lon: 18, zoom: 4 },
-  CENTCOM: { lat: 30, lon: 50, zoom: 4 },
-  AFRICOM: { lat: 3, lon: 20, zoom: 3 },
-  INDOPACOM: { lat: 12, lon: 130, zoom: 3 },
-};
 const TOGGLE_KEY = "crisisMap:layers";
 
 // Natural Earth 1:110m countries (public/geo, ~56 KB gzip) — fetched once per
@@ -196,7 +192,8 @@ const acledIcon = glyph(`<span style="color:#f87171;font-size:12px;font-weight:9
 const ukmtoIcon = glyph(`<span style="color:#fb7185;font-size:13px;font-weight:900">⚓</span>`, 13);
 const ukmtoAreaIcon = glyph(`<span style="color:#fb7185;font-size:13px;font-weight:900;opacity:.55">⚓</span>`, 13);
 
-type LayerKey = "commands" | "iwareas" | "straits" | "routes" | "sigmets" | "navwarn" | "czones" | "disasters" | "hazards" | "tropical" | "cone" | "radar" | "neo" | "conflict" | "acled" | "maritime" | "gps" | "gpstests" | "overflight" | "outages" | "launches" | "informRisk" | "forces" | "milair" | "ships" | "enroute" | "crf" | "airfields" | "tracked" | "lines" | "rings" | "ar" | "bridges" | "labels";
+// The layer keys live in lib/mapLevel (the auto-by-level table reads them).
+type LayerKey = MapLayerKey;
 
 interface MilAc { hex: string; flight: string; type: string; reg: string; lat: number; lon: number; altFt: number | null; onGround: boolean; gs: number | null; track: number | null; squawk: string; desc: string }
 interface Vessel { mmsi: number; name: string; shipType: number; lat: number; lon: number; cog: number; sog: number; heading: number | null }
@@ -289,6 +286,8 @@ interface Item { id: string; kind: "disaster" | "hazard" | "tropical" | "neo" | 
 type EventLens = "all" | "near" | "new";
 /** "Near my airfields" lens radius. */
 const NEAR_MY_KM = 600;
+/** How many drawn layers the folded inline legend names before "+N". */
+const LEGEND_SHORT = 6;
 
 export interface CrisisMapProps {
   /** The command board pane is shown (polls pause while it is hidden). */
@@ -323,6 +322,18 @@ export interface CrisisMapProps {
    *  the force rail stacks under the map instead of beside it, and the map
    *  is a little shorter so the toolbar, map and rail share one sticky column. */
   column?: boolean;
+  /** The board's ONE place (lib/osintPlace). "Auto · by level" draws the
+   *  place's layers and the map fits to its extent (lib/mapLevel). Absent =
+   *  the world. */
+  place?: Place | null;
+  /** The open airfield's position, when the board knows it — the extent at
+   *  the airfield level. */
+  fieldAt?: { lat: number; lon: number } | null;
+  /** Bumps when the board's ↻ is pressed — one refresh for the page. */
+  refreshTick?: number;
+  /** A search the board can answer by SELECTING a place (an ICAO or a
+   *  country on the board) — true when it did; else the map flies to a hub. */
+  onSearch?: (q: string) => boolean;
 }
 
 const EMPTY: WeatherThreats = {
@@ -351,14 +362,20 @@ function Flyer({ target }: { target: { lat: number; lon: number; zoom: number; k
   useEffect(() => { if (target) map.flyTo([target.lat, target.lon], target.zoom, { duration: 0.7 }); }, [target?.key]); // eslint-disable-line react-hooks/exhaustive-deps
   return null;
 }
-// Fits bounds to the given points when fitKey changes (auto on first data + Fit button).
-function Fitter({ points, fitKey }: { points: [number, number][]; fitKey: number }) {
+// Fits the place's extent when its key changes (a new place, its geometry
+// landing, the Fit button). The column may have just changed width, so the
+// map re-measures first.
+function BoundsFitter({ target }: { target: { bounds: Bounds; key: number } | null }) {
   const map = useMap();
-  useEffect(() => { if (points.length > 0) map.fitBounds(points, { padding: [40, 40], maxZoom: 5 }); }, [fitKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!target) return;
+    const id = requestAnimationFrame(() => { map.invalidateSize(); map.fitBounds(target.bounds, { padding: [12, 12], animate: true }); });
+    return () => cancelAnimationFrame(id);
+  }, [target?.key]); // eslint-disable-line react-hooks/exhaustive-deps
   return null;
 }
 
-export default function CrisisMap({ boardAor = null, onPickAor, domain = null, starAors = [], myFields = [], sinceMs = 0, active = true, commandRows = [], onOpenRoom, iwBoards = [], column = false }: CrisisMapProps = {}) {
+export default function CrisisMap({ boardAor = null, onPickAor, domain = null, starAors = [], myFields = [], sinceMs = 0, active = true, commandRows = [], onOpenRoom, iwBoards = [], column = false, place = null, fieldAt = null, refreshTick = 0, onSearch }: CrisisMapProps = {}) {
   const [data, setData] = useState<WeatherThreats>(EMPTY);
   const [tracked, setTracked] = useState<Tracked[]>([]);
   const [advisories, setAdvisories] = useState<TravelAdvisory[]>([]);
@@ -480,7 +497,6 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
   const [zoom, setZoom] = useState(2);
   const [selected, setSelected] = useState<string | null>(null);
   const [flyTo, setFlyTo] = useState<{ lat: number; lon: number; zoom: number; key: number } | null>(null);
-  const [fitKey, setFitKey] = useState(0);
   // The command filter IS the board's place (OSINT reorganization phase 1):
   // a chip, a tag or "My AO" moves the board's place, and the board hands the
   // command back as `boardAor`. Before this the map kept its own filter
@@ -496,35 +512,44 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
   const [disAor, setDisAor] = useState<Aor | "ALL">("ALL");
   const [search, setSearch] = useState("");
   const [fullscreen, setFullscreen] = useState(false);
-  const [legend, setLegend] = useState(!column); // folded in the OSINT column (it covered half the map); phase 3 moves it inline
+  // The legend sits inline on the map: what is drawn, always; the full key folds open.
+  const [legendFull, setLegendFull] = useState(false);
   const [layersOpen, setLayersOpen] = useState(false);
-  const [legendOpen, setLegendOpen] = useState(false);
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
-  const [viewName, setViewName] = useState("View");
+  // "Auto" = layers by level (the default); any other name is a pinned preset.
+  const [viewName, setViewName] = useState("Auto");
   const [milGearOpen, setMilGearOpen] = useState(false);
   const [ringsGearOpen, setRingsGearOpen] = useState(false);
   const [milMobility, setMilMobility] = useState(true);
-  const [aiText, setAiText] = useState("");
-  const [aiLoading, setAiLoading] = useState(false);
-  const [aiOpen, setAiOpen] = useState(false);
   const [airframe, setAirframe] = useState<AirframeKey>("C-17");
   const [payload, setPayload] = useState<PayloadKey>("max");
   const [tankerOnly, setTankerOnly] = useState(false);
   const AF = AIRFRAMES[airframe];
   const reach = reachOf(AF, payload);
-  const didFit = useRef(false);
-  const [on, setOn] = useState<Record<LayerKey, boolean>>(() => {
+  // The PINNED set — what a named preset (and the toggles made on it) draws.
+  const [manual, setManual] = useState<Record<LayerKey, boolean>>(() => {
     const base = { commands: true, iwareas: true, straits: true, routes: true, sigmets: false, navwarn: false, czones: false, disasters: true, hazards: true, tropical: true, cone: true, radar: false, neo: true, conflict: true, acled: true, maritime: true, gps: false, gpstests: false, overflight: false, outages: false, launches: false, informRisk: false, forces: true, milair: false, ships: false, enroute: true, crf: true, airfields: false, tracked: true, lines: true, rings: false, ar: false, bridges: false, labels: true };
     if (typeof window !== "undefined") { try { return { ...base, ...(JSON.parse(localStorage.getItem(TOGGLE_KEY) || "{}")) }; } catch { /* ignore */ } }
     return base;
   });
-  // A functional command opening on the board turns its domain layers ON
-  // (never off — the user's other toggles stand).
+  // Auto · by level: the place's layers (lib/mapLevel) with the user's own
+  // toggles on top — remembered across devices, cleared by "↺ reset".
+  const [autoOver, setAutoOver] = useState<Partial<Record<LayerKey, boolean>>>({});
+  const placeKey = place ? `${place.aor ?? ""}|${place.country ?? ""}|${place.leaf?.kind ?? ""}:${place.leaf?.id ?? ""}` : "";
+  const autoKeys = useMemo(() => autoLayers(place ?? { aor: null, country: null, leaf: null }), [placeKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const isAuto = viewName === "Auto";
+  const on = useMemo(() => (isAuto ? mergeLayers(autoKeys, autoOver) : manual), [isAuto, autoKeys, autoOver, manual]);
+  // At the world, Auto draws a strait or a board box only once it is elevated —
+  // the world view is the commands and what needs a look, not every quiet ring.
+  const worldAuto = isAuto && !place?.aor && !place?.leaf;
+  // A functional command opening on the board turns its domain layers ON in a
+  // pinned preset (never off — the user's other toggles stand). In Auto the
+  // domain IS the place, so its layers are already the level's.
   useEffect(() => {
-    if (!domain) return;
+    if (!domain || isAuto) return;
     const keys = (FC_MAP_LAYERS[domain] ?? []).filter((k): k is LayerKey => (ALL_KEYS as string[]).includes(k));
-    if (keys.length) setOn((p) => ({ ...p, ...Object.fromEntries(keys.map((k) => [k, true])) }));
-  }, [domain]);
+    if (keys.length) setManual((p) => ({ ...p, ...Object.fromEntries(keys.map((k) => [k, true])) }));
+  }, [domain]); // eslint-disable-line react-hooks/exhaustive-deps
   // Server-sync the layer toggles so the map config follows the user across
   // devices. `didHydrate` keeps the initial (local-only) render from POSTing
   // before we've read the server copy; localStorage still saves immediately.
@@ -538,12 +563,14 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
         if (userTouched.current) return;
         const sv = st[UI_KEYS.crisisLayers];
         if (sv && typeof sv === "object" && !Array.isArray(sv)) {
-          setOn((prev) => ({ ...prev, ...(sv as Partial<Record<LayerKey, boolean>>) }));
+          setManual((prev) => ({ ...prev, ...(sv as Partial<Record<LayerKey, boolean>>) }));
         }
+        setAutoOver(sanitizeOverrides(st[UI_KEYS.crisisAutoLayers]));
         // The higher-level working state — view preset + AOR filter — used to
         // reset on every reload; restore it alongside the layer booleans.
+        // "View" was the old build's unset label — it reads as Auto now.
         const vw = st[UI_KEYS.crisisView];
-        if (typeof vw === "string" && vw) setViewName(vw);
+        if (typeof vw === "string" && vw && vw !== "View") setViewName(vw);
         // Basemap style. Validated against the known list rather than cast —
         // a stale id from an older build must fall back to the default, not
         // leave the map with no provider.
@@ -553,9 +580,12 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
       .finally(() => { didHydrate.current = true; });
   }, []);
   useEffect(() => {
-    try { localStorage.setItem(TOGGLE_KEY, JSON.stringify(on)); } catch { /* ignore */ }
-    if (didHydrate.current) patchUiState({ [UI_KEYS.crisisLayers]: on });
-  }, [on]);
+    try { localStorage.setItem(TOGGLE_KEY, JSON.stringify(manual)); } catch { /* ignore */ }
+    if (didHydrate.current) patchUiState({ [UI_KEYS.crisisLayers]: manual });
+  }, [manual]);
+  useEffect(() => { if (didHydrate.current) patchUiState({ [UI_KEYS.crisisAutoLayers]: autoOver }); }, [autoOver]);
+  // The board's ↻ refreshes the map's feeds too — one refresh for the page.
+  useEffect(() => { if (refreshTick) setRefreshKey((k) => k + 1); }, [refreshTick]);
   useEffect(() => { if (didHydrate.current) patchUiState({ [UI_KEYS.crisisBasemap]: styleId }); }, [styleId]);
   useEffect(() => { if (didHydrate.current) patchUiState({ [UI_KEYS.crisisView]: viewName }); }, [viewName]);
 
@@ -912,8 +942,8 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
     const t = windowTally([...conflict.map((c) => c.date ?? null), ...(on.acled ? acled.map((e) => e.date) : []), ...(on.maritime ? maritime.map((m) => m.date) : [])], winNow, winH);
     return t.hidden || t.undated ? `${t.hidden} older hidden${t.undated ? ` · ${t.undated} undated kept` : ""}` : null;
   }, [conflict, acled, maritime, on.acled, on.maritime, winNow, winH]);
-  const straitsShown = useMemo(() => straits.filter((x) => passAor(aorFromCoords(x.lat, x.lon))), [straits, aorFilter]); // eslint-disable-line react-hooks/exhaustive-deps
-  const areas = useMemo(() => boardAreas(iwBoards), [iwBoards]);
+  const straitsShown = useMemo(() => straits.filter((x) => passAor(aorFromCoords(x.lat, x.lon)) && (!worldAuto || ["act", "threat"].includes(straitTone(x)))), [straits, aorFilter, worldAuto]); // eslint-disable-line react-hooks/exhaustive-deps
+  const areas = useMemo(() => boardAreas(iwBoards).filter((a) => !worldAuto || a.level === "warning" || a.level === "alert"), [iwBoards, worldAuto]);
   const routes = useMemo(() => lineRoutes(lineReads ?? []), [lineReads]);
   const sigmetsShown = useMemo(() => sigmets.filter((x) => x.points.length && passAor(aorFromCoords(x.points[0][0], x.points[0][1]))), [sigmets, aorFilter]); // eslint-disable-line react-hooks/exhaustive-deps
   const czShown = useMemo(() => czones.map((z) => ({ ...z, points: z.points.filter((p) => passAor(aorFromCoords(p.lat, p.lon))) })).filter((z) => z.points.length), [czones, aorFilter]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1002,7 +1032,6 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
     }
     return m;
   }, [forces, milShown]);
-  useEffect(() => { if (!didFit.current && crisisPoints.length > 0) { didFit.current = true; setFitKey((k) => k + 1); } }, [crisisPoints]);
   // Scroll the list to the selected row.
   useEffect(() => { if (selected) document.getElementById(`row-${selected}`)?.scrollIntoView({ block: "nearest" }); }, [selected]);
 
@@ -1020,40 +1049,36 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
     [gpsjam],
   );
 
-  const runRead = () => {
-    setAiOpen(true); setAiLoading(true);
-    fetch("/api/crisis-read")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { text?: string; disabled?: boolean } | null) => setAiText(d?.disabled ? "AI features are off (no API key configured)." : d?.text || "Couldn't generate a read."))
-      .catch(() => setAiText("Read failed — the data feed may be unavailable."))
-      .finally(() => setAiLoading(false));
+  const toggle = (k: LayerKey) => {
+    userTouched.current = true;
+    if (isAuto) setAutoOver((o) => toggleOverride(autoKeys, o, k));
+    else setManual((p) => ({ ...p, [k]: !p[k] }));
   };
-
-  // AORs to offer as filter chips — drawn from ALL data (not the aor-filtered
-  // sets) so the chip row stays stable when a command is selected, and includes
-  // the watched Force posture commands.
-  // Every ★ command keeps a chip even when quiet (REVIEW-2026-10 §6 O6: a
-  // chip row that shows only commands with an event hides the one you
-  // declared you care about on exactly the day it is quiet).
-  const aorsPresent = useMemo(
-    () => AORS.filter((a) => starAors.includes(a) || forces.some((f) => f.cocom === a) || allDisasters.some((d) => d.aor === a) || neoAll.some((x) => x.a.aor === a)),
-    [forces, allDisasters, neoAll, starAors],
-  );
-  const toggle = (k: LayerKey) => { userTouched.current = true; setOn((p) => ({ ...p, [k]: !p[k] })); };
-  const applyPreset = (layers: Record<LayerKey, boolean>, name: string) => { userTouched.current = true; setOn(layers); setViewName(name); setViewMenuOpen(false); };
+  const applyPreset = (layers: Record<LayerKey, boolean>, name: string) => { userTouched.current = true; setManual(layers); setViewName(name); setViewMenuOpen(false); };
+  const applyAuto = (reset = false) => { userTouched.current = true; setViewName("Auto"); if (reset) setAutoOver({}); setViewMenuOpen(false); };
+  const overrideCount = Object.keys(autoOver).length;
+  const drawnKeys = LAYER_GROUPS.flatMap((g) => g.keys).filter((x) => on[x.k] && x.k !== "labels" && x.k !== "cone");
   const showNodeLabels = on.labels && zoom >= 4;
   const pick = (id: string, lat: number, lon: number, z = 4) => { setSelected(id); setFlyTo({ lat, lon, zoom: z, key: Date.now() }); };
 
-  // Recenter the map when an AOR chip is picked: fly to that command's region;
-  // back to "All" re-fits to the active crises. Skips the initial mount so it
-  // doesn't fight the first-data auto-fit.
-  const aorDidMount = useRef(false);
-  useEffect(() => {
-    if (!aorDidMount.current) { aorDidMount.current = true; return; }
-    if (aorFilter === "ALL") { setFitKey((k) => k + 1); return; }
-    const v = AOR_VIEW[aorFilter];
-    if (v) setFlyTo({ lat: v.lat, lon: v.lon, zoom: v.zoom, key: Date.now() });
-  }, [aorFilter]);
+  // Fit to the place (lib/mapLevel): hand-set command extents, a country's
+  // own box with a minimum span, ~16° around a field, a strait, a board's box.
+  // Re-fits only when the extent CHANGES (a new place, the country's geometry
+  // landing) or Fit is pressed — a data refresh never moves a map you panned.
+  const countryGeomBounds = useMemo((): Bounds | null => {
+    if (!place?.country || !countriesFc) return null;
+    const want = normalizeCountryName(place.country).toLowerCase();
+    const f = countriesFc.features.find((x) => [x.properties.name, x.properties.admin].some((n) => n && normalizeCountryName(n).toLowerCase() === want));
+    return f ? geometryBounds(f.geometry) : null;
+  }, [place?.country, countriesFc]);
+  const boardBox = place?.leaf?.kind === "board" ? iwBoards.find((b) => b.problemId === place.leaf!.id)?.bbox ?? null : null;
+  const extent = useMemo((): Bounds => (place ? levelBounds(place, {
+    fieldAt, countryBounds: countryGeomBounds, countryCentroid: place.country ? countryCentroid(place.country) : null, boardBox,
+  }) : WORLD_BOUNDS), [placeKey, fieldAt?.lat, fieldAt?.lon, countryGeomBounds, boardBox?.latMin, boardBox?.latMax, boardBox?.lonMin, boardBox?.lonMax]); // eslint-disable-line react-hooks/exhaustive-deps
+  const extentKey = JSON.stringify(extent);
+  const [fitTarget, setFitTarget] = useState<{ bounds: Bounds; key: number } | null>(null);
+  useEffect(() => { setFitTarget({ bounds: extent, key: Date.now() }); }, [extentKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const refit = () => setFitTarget({ bounds: extent, key: Date.now() });
 
   // Close the toolbar popovers (View / Layers / Legend) on an OUTSIDE click —
   // decided by DOM containment, never by stopPropagation. The first cut put
@@ -1067,21 +1092,28 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
   // ZonePin: `ref.contains(target)`.
   const viewWrapRef = useRef<HTMLDivElement>(null);
   const layersWrapRef = useRef<HTMLDivElement>(null);
-  const legendWrapRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!layersOpen && !legendOpen && !viewMenuOpen) return;
+    if (!layersOpen && !viewMenuOpen) return;
     const close = (e: MouseEvent) => {
       const t = e.target as Node | null;
-      if (t && [viewWrapRef, layersWrapRef, legendWrapRef].some((r) => r.current?.contains(t))) return;
-      setLayersOpen(false); setLegendOpen(false); setViewMenuOpen(false);
+      if (t && [viewWrapRef, layersWrapRef].some((r) => r.current?.contains(t))) return;
+      setLayersOpen(false); setViewMenuOpen(false);
     };
+    // Esc closes an open popover and stops there — the board's own Esc
+    // (up a level) skips a key already handled (defaultPrevented).
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); setLayersOpen(false); setViewMenuOpen(false); } };
     document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
-  }, [layersOpen, legendOpen, viewMenuOpen]);
+    document.addEventListener("keydown", onKey, true);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", onKey, true); };
+  }, [layersOpen, viewMenuOpen]);
 
   const doSearch = () => {
-    const q = search.trim().toUpperCase();
-    if (!q) return;
+    const raw = search.trim();
+    if (!raw) return;
+    // A field or country the board holds is SELECTED (the level changes); only
+    // a name the board does not hold just flies the map.
+    if (onSearch?.(raw)) { setSearch(""); return; }
+    const q = raw.toUpperCase();
     const h = HUBS.find((x) => x.icao === q || x.name.toUpperCase().includes(q));
     if (h) setFlyTo({ lat: h.lat, lon: h.lon, zoom: 6, key: Date.now() });
   };
@@ -1125,8 +1157,10 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
   const chip = (k: LayerKey, label: string, n?: number, dot?: string) => {
     const zero = typeof n === "number" && n === 0; // dim layers with nothing to show
     return (
-      <button onClick={() => toggle(k)} title={LAYER_DESC[k]} className={`flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider border transition-all ${on[k] ? "border-sky-500/50 bg-sky-500/15 text-sky-200" : `bg-slate-800/80 text-slate-400 border-slate-700 hover:text-slate-200${zero ? " opacity-45" : ""}`}`}>
+      <button onClick={() => toggle(k)} aria-pressed={on[k]} data-layer={k} title={LAYER_DESC[k] + (isAuto ? (k in autoOver ? " — your own toggle (↺ reset in View)" : autoKeys.includes(k) ? " — on by level (Auto)" : "") : "")} className={`flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider border transition-all ${on[k] ? "border-sky-500/50 bg-sky-500/15 text-sky-200" : `bg-slate-800/80 text-slate-400 border-slate-700 hover:text-slate-200${zero ? " opacity-45" : ""}`}`}>
         {dot && <span style={{ color: dot }}>●</span>}{label}{typeof n === "number" && n > 0 ? ` ${n}` : ""}
+        {isAuto && autoKeys.includes(k) && !(k in autoOver) && <span className="text-[7px] font-mono text-emerald-400/80 normal-case tracking-normal">auto</span>}
+        {isAuto && k in autoOver && <span className="text-[7px] font-mono text-violet-300/90 normal-case tracking-normal">yours</span>}
       </button>
     );
   };
@@ -1165,9 +1199,16 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
         <span className="text-[9px] font-bold uppercase tracking-widest text-slate-500">View</span>
         {/* View preset dropdown */}
         <div className="relative" ref={viewWrapRef}>
-          <button onClick={() => { setViewMenuOpen((v) => !v); setLayersOpen(false); setLegendOpen(false); }} title="Apply a curated layer preset" className="px-2 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider border border-slate-700 text-slate-300 hover:border-emerald-500/40 hover:text-emerald-300 transition-all">{viewName} ▾</button>
+          <button onClick={() => { setViewMenuOpen((v) => !v); setLayersOpen(false); }} aria-expanded={viewMenuOpen} data-view={isAuto ? "auto" : viewName} title={isAuto ? "Auto — the layers follow the level you are looking at; pick a preset to pin a set" : "A pinned preset — pick Auto to let the layers follow the level"} className="px-2 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider border border-slate-700 text-slate-300 hover:border-emerald-500/40 hover:text-emerald-300 transition-all">{isAuto ? `Auto · ${autoName(place ?? { aor: null, country: null, leaf: null })}${overrideCount ? ` +${overrideCount}` : ""}` : viewName} ▾</button>
           {viewMenuOpen && (
-            <div className="absolute left-0 top-full mt-1 z-[55] w-48 bg-slate-900/95 backdrop-blur border border-slate-700 rounded-lg p-1 shadow-2xl">
+            <div className="absolute left-0 top-full mt-1 z-[55] w-52 bg-slate-900/95 backdrop-blur border border-slate-700 rounded-lg p-1 shadow-2xl">
+              <button onClick={() => applyAuto(false)} title="The layers follow the level: the world, a command, a country, an airfield, a strait, a board" className={`block w-full text-left px-2.5 py-1.5 rounded text-[11px] font-bold uppercase tracking-wider hover:bg-emerald-500/15 hover:text-emerald-100 ${isAuto ? "text-emerald-200" : "text-emerald-300"}`}>
+                {isAuto ? "✓ " : ""}Auto · by level<span className="block text-[9px] text-slate-500 normal-case font-normal tracking-normal">the layers follow where you are{overrideCount ? ` · ${overrideCount} of your own toggles` : ""}</span>
+              </button>
+              {isAuto && overrideCount > 0 && (
+                <button onClick={() => applyAuto(true)} title="Drop your own toggles — draw exactly the level's layers" className="block w-full text-left px-2.5 py-1 rounded text-[10px] text-slate-400 hover:bg-slate-800 hover:text-slate-200">↺ reset my toggles ({overrideCount})</button>
+              )}
+              <div className="my-1 border-t border-slate-800" />
               {myAoAor && (
                 <button
                   onClick={() => {
@@ -1192,7 +1233,7 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
         </div>
         {/* Layers popover (overlays the map; contextual ⚙ for Mil air + Rings) */}
         <div className="relative" ref={layersWrapRef}>
-          <button onClick={() => { setLayersOpen((v) => !v); setLegendOpen(false); setViewMenuOpen(false); }} title="Map layers" className={`px-2 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider border transition-all ${layersOpen ? "border-sky-500/50 bg-sky-500/15 text-sky-200" : "border-slate-700 text-slate-400 hover:text-slate-200"}`}>⚙ Layers <span className="text-slate-500">({activeCount})</span></button>
+          <button onClick={() => { setLayersOpen((v) => !v); setViewMenuOpen(false); }} aria-expanded={layersOpen} title="Map layers" className={`px-2 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider border transition-all ${layersOpen ? "border-sky-500/50 bg-sky-500/15 text-sky-200" : "border-slate-700 text-slate-400 hover:text-slate-200"}`}>⚙ Layers <span className="text-slate-500">({activeCount})</span></button>
           {layersOpen && (
             <div className="absolute left-0 top-full mt-1 z-[55] w-[min(580px,calc(100vw-2.5rem))] max-h-[62vh] overflow-auto bg-slate-900/95 backdrop-blur border border-slate-700 rounded-lg p-3 shadow-2xl">
               <div className="flex items-center mb-2">
@@ -1281,35 +1322,6 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
             </div>
           )}
         </div>
-        {/* Legend popover */}
-        <div className="relative" ref={legendWrapRef}>
-          <button onClick={() => { setLegendOpen((v) => !v); setLayersOpen(false); setViewMenuOpen(false); }} title="Marker glyph legend" className={`px-2 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider border transition-all ${legendOpen ? "border-sky-500/50 bg-sky-500/15 text-sky-200" : "border-slate-700 text-slate-400 hover:text-slate-200"}`}>Legend ▾</button>
-          {legendOpen && (
-            <div className="absolute left-0 top-full mt-1 z-[55] w-[min(520px,calc(100vw-2.5rem))] bg-slate-900/95 backdrop-blur border border-slate-700 rounded-lg px-3 py-2.5 shadow-2xl flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] text-slate-400">
-              <span><span className="text-red-400">●</span> disaster (size=HADR)</span>
-              <span><span style={{ color: "#ef4444" }}>◯</span> hub wx</span>
-              <span>🌀 tropical</span>
-              <span><span className="text-rose-300">🛫</span> NEO / <span className="text-rose-300">⛔</span> L4</span>
-              <span><span className="text-red-400">◆</span> ACLED strike</span>
-              <span><span className="text-purple-400">▰</span> GPS interference</span>
-              <span><span className="text-emerald-400">✈</span> hub / <span className="text-sky-400">✈</span> gateway</span>
-              <span><span className="text-teal-300">★</span> CRF</span>
-              <span><span className="text-emerald-400">⌂</span> home / <span className="text-slate-400">◇</span> tracked</span>
-              <span><span style={{ color: "#a3e635" }}>✈</span> mil aircraft</span>
-              <span><span style={{ color: "#22d3ee" }}>▲</span> vessel (AIS)</span>
-              <span className="text-slate-300 w-full">Force posture: 🛡 base · 🌐 country — ring <span className="text-red-400">red</span>/<span className="text-amber-400">amber</span>/<span className="text-emerald-400">green</span>/<span className="text-slate-400">grey=unknown</span></span>
-            </div>
-          )}
-        </div>
-        {/* AOR filter chips — one control for the whole tab: map dots, Mobility
-            posture board, and the ⚠ Significant-disasters list all follow this. */}
-        <div className="flex items-center gap-1 flex-wrap" title="The board's command — picking one here opens it on the board too (one selection for the map, the Force posture list and the Significant-events list)">
-          <span className="text-[8px] font-bold uppercase tracking-wider text-slate-600">AOR</span>
-          <button onClick={() => pickAor("ALL")} aria-pressed={aorFilter === "ALL"} className={`text-[10px] font-mono rounded px-1.5 py-1 border transition-colors ${aorFilter === "ALL" ? "border-sky-500/55 bg-sky-500/15 text-sky-200" : "border-slate-700 text-slate-400 hover:text-slate-200"}`}>All</button>
-          {aorsPresent.map((a) => (
-            <button key={a} onClick={() => pickAor(a)} aria-pressed={aorFilter === a} className={`text-[10px] font-mono rounded px-1.5 py-1 border transition-colors ${aorFilter === a ? "border-sky-500/55 bg-sky-500/15 text-sky-200" : "border-slate-700 text-slate-400 hover:text-slate-200"}`}>{a}{starAors.includes(a) ? " ★" : ""}</button>
-          ))}
-        </div>
         <label className="flex items-center gap-1 text-[8px] font-bold uppercase tracking-wider text-slate-600" title="Event time window — filters strikes, conflict events and maritime incidents by when they happened. Standing conditions (NEO, storms, hazards, disasters, chokepoint reads) are never hidden, and an undated event is always kept.">
           Events
           <select value={timeWindow} onChange={(e) => setTimeWindow(e.target.value as TimeWindowKey)} className="bg-slate-800/80 border border-slate-700 rounded-md px-1 py-0.5 text-[10px] font-mono text-slate-300 normal-case tracking-normal">
@@ -1317,11 +1329,9 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
           </select>
           {windowNote && <span className="font-mono normal-case tracking-normal text-slate-500">{windowNote}</span>}
         </label>
-        <input value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") doSearch(); }} placeholder="ICAO / base…" title="Fly to an AMC base by ICAO or name (Enter)" className="w-24 bg-slate-800/80 border border-slate-700 rounded-md px-1.5 py-1 text-[10px] text-slate-300 placeholder-slate-600 outline-none focus:border-slate-500" />
-        <button onClick={() => setFitKey((k) => k + 1)} title="Fit the map to the active crises" className="px-2 py-1 rounded-md text-[10px] font-bold uppercase border border-slate-700 text-slate-400 hover:text-slate-200">Fit</button>
-        <button onClick={() => setRefreshKey((k) => k + 1)} className="px-2 py-1 rounded-md text-[10px] font-bold uppercase border border-slate-700 text-slate-400 hover:text-slate-200" title="Refresh all feeds now">↻</button>
+        <input value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") doSearch(); }} placeholder="ICAO / country…" title="Open a field or country on the board (Enter) — a name the board does not hold flies the map to an AMC hub" className="w-24 bg-slate-800/80 border border-slate-700 rounded-md px-1.5 py-1 text-[10px] text-slate-300 placeholder-slate-600 outline-none focus:border-slate-500" />
+        <button onClick={refit} title="Fit the map back to where you are on the board" className="px-2 py-1 rounded-md text-[10px] font-bold uppercase border border-slate-700 text-slate-400 hover:text-slate-200">Fit</button>
         <button onClick={() => setFullscreen((v) => !v)} title="Toggle fullscreen" className="px-2 py-1 rounded-md text-[10px] font-bold uppercase border border-slate-700 text-slate-400 hover:text-slate-200">{fullscreen ? "Exit" : "Full"}</button>
-        <button onClick={runRead} title="Claude MOBILITY-DEMAND read — where airlift/HADR/NEO demand is emerging (distinct from the side panel's force-protection 'Force read')" className="px-2 py-1 rounded-md text-[10px] font-bold uppercase border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20">Demand read</button>
         <span className="flex-1" />
         {failedCount > 0 && (
           <span
@@ -1350,15 +1360,6 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
         )}
         <span className="text-slate-500 font-mono">{loading ? "loading…" : fetchedAt ? `updated ${Math.max(0, Math.round((Date.now() - fetchedAt) / 1000))}s ago` : "GDACS·USGS·NWS·NHC"}</span>
       </div>
-
-      {/* AI map read */}
-      {aiOpen && (
-        <div className="bg-emerald-500/[0.06] border border-emerald-500/30 rounded-md px-3 py-2 text-[12px] text-slate-200 leading-relaxed flex items-start gap-2">
-          <span className="text-emerald-400 text-[10px] font-bold uppercase tracking-widest flex-shrink-0 mt-0.5">Mobility<br/>demand</span>
-          <p className="flex-1 min-w-0 whitespace-pre-line">{aiLoading ? "Reading the board…" : aiText}</p>
-          <button onClick={() => setAiOpen(false)} className="text-slate-500 hover:text-slate-300 flex-shrink-0">×</button>
-        </div>
-      )}
 
       {/* Map + Force Protection side panel. On mobile the panel (2nd child) comes
           FIRST via col-reverse — "what I'm watching" above the map; on desktop
@@ -1403,7 +1404,7 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
             ))}
             <ZoomWatcher onZoom={setZoom} />
             <Flyer target={flyTo} />
-            <Fitter points={crisisPoints} fitKey={fitKey} />
+            <BoundsFitter target={fitTarget} />
 
             {/* Combatant commands — a pane under every other vector layer
                 (overlayPane is 400) so posture tints never cover a marker. */}
@@ -1873,9 +1874,16 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
             );
           })()}
 
-          {legend ? (
-            <div className="absolute bottom-3 left-3 z-[400] bg-slate-950/85 border border-slate-700 rounded-md px-2.5 py-2 text-[9px] text-slate-400 font-mono leading-relaxed">
-              <div className="flex items-center justify-between gap-3 mb-1"><span className="text-slate-500 uppercase tracking-wider font-bold">Legend</span><button onClick={() => setLegend(false)} className="text-slate-600 hover:text-slate-300">×</button></div>
+          {/* Inline legend: what is drawn now, always visible; the full glyph key folds open. */}
+          <div className="absolute top-3 right-3 z-[400] max-w-[min(26rem,calc(100%-4.5rem))] bg-slate-950/85 border border-slate-700 rounded-md px-2 py-1 text-[9px] text-slate-400 font-mono leading-relaxed" data-legend>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              {drawnKeys.length === 0 ? <span className="text-slate-500">no layers drawn</span> : drawnKeys.slice(0, legendFull ? drawnKeys.length : LEGEND_SHORT).map((d) => (
+                <span key={d.k} className="whitespace-nowrap">{d.dot && <span style={{ color: d.dot }}>●</span>} {d.label}</span>
+              ))}
+              <button onClick={() => setLegendFull((v) => !v)} aria-expanded={legendFull} title="The glyph key for every layer" className="text-slate-500 hover:text-slate-200 whitespace-nowrap">{legendFull ? "key ▴" : `${drawnKeys.length > LEGEND_SHORT ? `+${drawnKeys.length - LEGEND_SHORT} · ` : ""}key ▾`}</button>
+            </div>
+            {legendFull && (
+              <div className="mt-1 pt-1 border-t border-slate-800 max-h-[38vh] overflow-auto">
               <div><span className="text-red-400">●</span>/<span className="text-orange-400">●</span> disaster (size=HADR) · <span className="text-amber-400">◯</span> hub wx</div>
               <div><span className="text-sky-400">🌀</span> tropical · <span className="text-sky-400">▱</span> ~48h cone (approx) / <span className="text-sky-400">– –</span> 24h motion · <span className="text-red-300">🛫</span>/<span className="text-red-300">⛔</span> NEO · <span style={{ color: "#f43f5e" }}>●</span> kinetic/conflict (✸ top events) · <span style={{ color: "#f87171" }}>◆</span> ACLED strike · <span style={{ color: "#c084fc" }}>⬡</span> GPS/EW · <span style={{ color: "#a78bfa" }}>◎</span> GPS test (bold = approach level · dashed = not in effect)</div>
               <div><span style={{ color: "#38bdf8" }}>▭</span> I&amp;W board area (dashed = learning) · <span style={{ color: "#f59e0b" }}>⚓</span> strait: red act · amber threat · grey reporting · dark no reporting · <span style={{ color: "#10b981" }}>—</span> your line (dashed = planned) · <span style={{ color: "#fb7185" }}>▱</span> SIGMET · <span style={{ color: "#fbbf24" }}>▱</span> nav warning · <span style={{ color: "#ef4444" }}>◯</span> conflict zone: red FAA prohibited · sky FAA advisory · amber dashed EASA should-not-operate (pin at FIR / country, not the boundary)</div>
@@ -1883,10 +1891,9 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
               <div><span className="text-emerald-400">✈</span> hub · <span style={{ color: "#5eead4" }}>★</span> CRF · <span style={{ color: "#34d399", fontWeight: 900 }}>⌂</span> home · <span className="text-slate-400">◇</span> tracked</div>
               <div>node ring = flight cat: <span style={{ color: CAT_COLOR.VFR }}>●</span> VFR · <span style={{ color: CAT_COLOR.MVFR }}>●</span> MVFR · <span style={{ color: CAT_COLOR.IFR }}>●</span> IFR · <span style={{ color: CAT_COLOR.LIFR }}>●</span> LIFR <span className="italic text-slate-500">(METAR; no ring = unknown)</span></div>
               <div><span style={{ color: "#5eead4" }}>– –</span> reach (→ nearest CRF) · <span style={{ color: "#5eead4" }}>···</span> {airframe} ring {reach.toLocaleString()} nm ({payload === "max" ? "max payload" : "light"}) · <span className="text-sky-400">···</span> +AR · <span className="text-slate-400">··</span> air bridge · <span className="italic">planning-grade, no wind/clearance</span></div>
-            </div>
-          ) : (
-            <button onClick={() => setLegend(true)} className="absolute bottom-3 left-3 z-[400] bg-slate-950/85 border border-slate-700 rounded-md px-2 py-1 text-[9px] text-slate-400 font-mono hover:text-slate-200">legend</button>
-          )}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Side panel: Force Protection Watch — your countries of interest +

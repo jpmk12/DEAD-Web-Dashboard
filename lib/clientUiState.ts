@@ -8,6 +8,8 @@ export const UI_KEYS = {
   osintDismissed: "osint.dismissed",
   crisisLayers: "crisisMap.layers",
   crisisView: "crisisMap.view",
+  /** The user's own layer toggles on top of "Auto · by level" (lib/mapLevel). */
+  crisisAutoLayers: "crisisMap.autoLayers",
   crisisBasemap: "crisisMap.basemap",
   newsletterQuietDismissed: "newsletter.quietDismissed",
   mailDatesDismissed: "calendar.mailDatesDismissed",
