@@ -14,6 +14,7 @@ import { WORKS_RE } from "./runwayClosure";
 import type { SitrepPayload } from "./sitrep";
 import { closureWindows, type ClosureWindow } from "./sitrepSignals";
 import { notamSubject } from "./notamSubject";
+import { readApproachNotam, precisionOutageCover } from "./approachNotam";
 
 export type Capability = "fmc" | "pmc" | "nmc" | "unknown";
 
@@ -274,14 +275,34 @@ export function deriveMissionImpact(p: SitrepPayload, manual: ManualLimfac[] = [
   // 2. All-Weather / Night — the NAVAID × forecast-weather fusion ─────────────
   {
     const navaidGroup = p.ops.groups.find((g) => g.key === "navaid");
-    const navaidWin = windows.find((w) => NAVAID_RE.test(w.label) && !isSurfaceOnly(w.text));
-    const navaidItems = (navaidGroup?.items ?? []).filter((it) => OUTAGE_RE.test(it.text) && !isSurfaceOnly(it.text));
+    // Only a NOTAM that takes the aid away is an outage: an ILS MONITOR out,
+    // a CAT II restriction, a lighting component or an obstacle light on an
+    // aid's mast leaves the approach (lib/approachNotam, ETAD 2026-12-13).
+    const isOutage = (text: string) => !isSurfaceOnly(text) && OUTAGE_RE.test(text) && readApproachNotam(text).effect === "outage";
+    const navaidWin = windows.find((w) => NAVAID_RE.test(w.label) && isOutage(w.text));
+    const navaidItems = (navaidGroup?.items ?? []).filter((it) => isOutage(it.text));
+    const reads = navaidItems.map((it) => readApproachNotam(it.text));
+    const notes = (navaidGroup?.items ?? []).map((it) => readApproachNotam(it.text))
+      .filter((a) => a.effect === "restricted" || (a.effect === "advisory" && /monitor/i.test(a.why)));
+    const noteLine = notes.length
+      ? ` — ${[...new Set(notes.map((a) => `${a.aid ?? "approach"}${a.runway ? ` RWY ${a.runway}` : ""}: ${a.effect === "restricted" ? "CAT II/III not authorised" : "monitor out, CAT I usable"}`))].slice(0, 2).join("; ")}`
+      : "";
     const navaidOut = Boolean(navaidWin) || navaidItems.length > 0;
+    // A precision outage on ONE runway end, at a field whose other end(s) the
+    // NOTAMs leave alone, is not "no usable precision approach".
+    const ends = p.ops.runwayEnds ?? [];
+    const cover = precisionOutageCover(reads, ends);
+    const otherEnds = navaidOut && !cover.all && cover.others.length > 0 ? cover.others : null;
     const tafBad = p.weather.tafWorst?.worst === "IFR" || p.weather.tafWorst?.worst === "LIFR"
       || p.weather.now?.flightCategory === "IFR" || p.weather.now?.flightCategory === "LIFR";
     const win = navaidWin ? windowLabelFor(navaidWin, nowMs) : null;
     if (!daipUp) {
       addFn("all_weather_night", "unknown", "DAIP unreachable — approach/NAVAID status UNKNOWN", null, []);
+    } else if (navaidOut && tafBad && otherEnds) {
+      const drv = navaidWin ? `${navaidWin.label} U/S` : (navaidItems[0]?.text.slice(0, 60) ?? "NAVAID/approach U/S");
+      const ends2 = otherEnds.map((e) => `RWY ${e.padStart(2, "0")}`).join(" / ");
+      const id = push({ fn: "all_weather_night", capability: "pmc", window: win, driver: `${drv} × TAF ${p.weather.tafWorst?.worst ?? p.weather.now?.flightCategory} — ${ends2} not reported out`, impact: `Precision approach to the affected end lost in forecast instrument conditions; recovery relies on ${ends2} — tailwind and crosswind decide whether it can be flown.`, mitigation: `Confirm the ${ends2} approach is up and its minimums with the field; check the wind for ${ends2}; pre-coordinate an alternate if it is out of limits.` });
+      addFn("all_weather_night", "pmc", `${drv} × forecast IFR — ${ends2} approach not reported out`, win, [id], true);
     } else if (navaidOut && tafBad) {
       const drv = navaidWin ? `${navaidWin.label} U/S` : (navaidItems[0]?.text.slice(0, 60) ?? "NAVAID/approach U/S");
       const id = push({ fn: "all_weather_night", capability: "nmc", window: win, driver: `${drv} × TAF ${p.weather.tafWorst?.worst ?? p.weather.now?.flightCategory}`, impact: "No usable precision approach in forecast instrument conditions; night/IFR arrivals at divert risk.", mitigation: "Request ASR/GCA from approach control; pre-coordinate an alternate.", status: "new", ccir: true });
@@ -302,7 +323,7 @@ export function deriveMissionImpact(p: SitrepPayload, manual: ManualLimfac[] = [
     } else {
       // A field whose TAF verifies as under-forecasting is noted, never
       // downgraded — the capability is real, the forecast is the caveat.
-      addFn("all_weather_night", "fmc", p.weather.tafSkill?.warn ? `Approaches available (TAF under-forecasts here: ${p.weather.tafSkill.under} of ${p.weather.tafSkill.paired} days)` : "Approaches available", null, []);
+      addFn("all_weather_night", "fmc", (p.weather.tafSkill?.warn ? `Approaches available (TAF under-forecasts here: ${p.weather.tafSkill.under} of ${p.weather.tafSkill.paired} days)` : "Approaches available") + noteLine, null, []);
     }
   }
 

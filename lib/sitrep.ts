@@ -147,6 +147,10 @@ export interface SitrepPayload {
     closure: FieldClosure;
     /** Runways at the field per OurAirports (0 = unknown) — a closure of the only one is NMC, not single-runway ops. */
     runwayCount: number;
+    /** Runway-end idents per OurAirports ("04", "22") — an ILS out on one end
+     *  is not "no precision approach" while another end has one. Absent on
+     *  older payloads (= unknown). */
+    runwayEnds?: string[];
     capability: RunwayCap | null;
     // Enroute/center NOTAM picture for the owning ARTCC (base.artcc), when set.
     center: { code: string; live: boolean; count: number; items: { text: string; amber: boolean }[] } | null;
@@ -672,6 +676,7 @@ async function assembleSitrepOnce(base: SitrepBase, cacheKey: string): Promise<S
       fieldClosed,
       closure,
       runwayCount: new Set(runways.map((r) => r.pair)).size,
+      runwayEnds: [...new Set(runways.flatMap((r) => [r.leIdent, r.heIdent]).filter(Boolean))],
       capability: caps[icao] ?? null,
       center,
       runwayWinds: runwayWinds(runways, obs?.windDir ?? null, Boolean(obs?.windVariable), obs?.windSpeedKt ?? nowWx?.windKt ?? null, obs?.windGustKt ?? nowWx?.gustKt ?? null),

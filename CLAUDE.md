@@ -2671,6 +2671,29 @@ ICAO curated-hubs → gateways → OurAirports (`airportByIdent`).
   weather strip, the H-hour read): a TEMPO "-SHRA" with no sky read
   UNKNOWN before. Verified rendered with an ETAD-shaped fixture (desktop +
   phone, no overflow). No new npm dep (esbuild `0`).
+- **NMC from NOTAMs that do not take the approach (2026-12-13, ETAD: "why is
+  the SITREP showing NMC? I don't see the ILS as out").** The all-weather
+  fusion called ANY approach-group NOTAM carrying an outage word an outage,
+  and one outage × forecast IFR = NMC "no usable precision approach". At
+  ETAD three NOTAMs tripped it, none an outage: P7950 "RWY 04 ILS FAR FIELD
+  MONITOR OUT OF SERVICE" (the monitor, not the localizer), P8966 "OBST LGT
+  OTS ON … RWY 22 ILS GS-MONITOR" (an obstacle light on a mast), V0157 "…
+  NOT AUTHORIZED ILS RWY 22 CATII" (CAT II only). `lib/approachNotam.ts`
+  (PURE, tested in `tests/approachNotam.test.ts` against the verbatim texts)
+  `readApproachNotam` → `outage | restricted | advisory | none`: an obstacle
+  lead → none; a monitor out / unmonitored → advisory ("CAT I usable unless
+  the NOTAM says otherwise"); CAT II/III NA → restricted; lighting or changed
+  minimums → advisory; only then an aid with an outage word is an outage.
+  `deriveMissionImpact` counts only outages, names the restrictions on the FMC
+  driver, and **an outage on one runway end with another end untouched is PMC,
+  not NMC** (`precisionOutageCover` over `ops.runwayEnds`, new from
+  OurAirports; absent / unknown ends keep the old conservative NMC; an outage
+  naming no runway is every end). Closure windows: `windowKind` draws no U/S
+  bar for a non-outage approach NOTAM, `LIGHTING_RE` reads `LIGHT[A-Z]*` /
+  `LGT[A-Z]*` / THR / THRESHOLD (W0277 "THRESHOLD LIGHTIS RWY 04" was the
+  standing "RWY 04 U/S"), and a hot pit is `Fuel · hot pit` — a generation
+  limit (L0080 "AERODROME LOWER HOT PIT … CLOSED" was a standing L&R
+  "AERODROME LOWER HOT PI… CLSD"). No new npm dep (esbuild `0`).
 - **GPS and fuel NOTAMs on the field (2026-11-04, "add the gps and fuel
   notams")**. DAIP's `GPS_WAAS` list is one system-wide list, so read as a
   list it said nothing about a field — but most rows are FAA GPS-TEST NOTAMs

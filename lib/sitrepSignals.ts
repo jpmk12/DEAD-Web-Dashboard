@@ -6,6 +6,7 @@
 import type { TafPeriod, FlightCategory } from "./types";
 import { CAT_RANK } from "./aviationWx";
 import { AD_CLSD_RE, notamSubject } from "./notamSubject";
+import { readApproachNotam } from "./approachNotam";
 
 // Minimal structural NOTAM shape (matches lib/notams Notam without importing it).
 export interface SitrepNotam {
@@ -402,12 +403,22 @@ const FUEL_LIM_RE = /\bFUEL\b.*(\bNOT\s+AVBL\b|\bUNAVBL\b|\bLIMITED\b|\bU\/S\b)|
 // approach lights U/S) is advisory — it does NOT close the runway or an approach
 // aid, so it must not become a closure-window bar (it stays a NOTAM text row).
 // Electronic NAVAIDs (ILS/VOR/TACAN/DME/GS) are NOT lighting and still bar.
-const LIGHTING_RE = /\b(LGT|LGTS|LGTD|LIGHT|LIGHTS|LIGHTING|REIL|RAIL|RAI|PAPI|VASI|VGSI|APAPI|PLASI|ALSF?|MALSR?|SSAL[RF]|ODALS|RCLL|RCLS|RTIL|TDZL|HIRL|MIRL|LIRL)\b|RWY\s+ALIGNMENT\s+INDICATOR/i;
+// LIGHT[A-Z]* / LGT[A-Z]* so a misspelt NOTAM ("THRESHOLD LIGHTIS RWY 04
+// UNSERVICEABLE", ETAD W0277/26) is still lighting — it read "RWY 04 U/S".
+const LIGHTING_RE = /\b(LGT[A-Z]*|LIGHT[A-Z]*|REIL|RAIL|RAI|PAPI|VASI|VGSI|APAPI|PLASI|ALSF?|MALSR?|SSAL[RF]|ODALS|RCLL|RCLS|RTIL|TDZL|HIRL|MIRL|LIRL|THR|THRESHOLD)\b|RWY\s+ALIGNMENT\s+INDICATOR/i;
+const HOT_PIT_RE = /\bHOT[\s-]*PITS?\b|\bHOTPITS?\b|\bHOT\s+REFUEL(?:ING)?\b/i;
 
 function windowKind(text: string): WindowKind | null {
   if (FUEL_LIM_RE.test(text)) return "limited";
   if (CLSD_RE.test(text)) return "closure";
-  if (US_RE.test(text)) return LIGHTING_RE.test(text) ? null : "unserviceable";
+  if (US_RE.test(text)) {
+    if (LIGHTING_RE.test(text)) return null;
+    // An ILS MONITOR out, a CAT II restriction, an obstacle light on an aid's
+    // mast: the approach is still there — a text row, never an U/S bar.
+    const a = readApproachNotam(text);
+    if (a.effect !== "outage" && (a.aid || a.effect === "none" && /\bOBST|\bCRANE/i.test(text))) return null;
+    return "unserviceable";
+  }
   return null;
 }
 
@@ -418,6 +429,9 @@ export function windowLabel(text: string, category: string): string {
   // taxiway A; the runway and the ILS only place the closed segment. Reading
   // it as "ILS RWY 06/24" is how a shut taxiway became a lost approach and,
   // under forecast IFR, an NMC airfield (lib/notamSubject).
+  // A hot pit is a refuelling point — "AERODROME LOWER HOT PIT … CLOSED" read
+  // as "AERODROME LOWER HOT PI…" on the launch lane (ETAD L0080/26).
+  if (HOT_PIT_RE.test(up)) return "Fuel · hot pit";
   const subject = notamSubject(up);
   if (subject === "airfield") return "Airfield";
   const rwy = up.match(/RWY\s*([0-9]{2}[LRC]?(?:\/[0-9]{2}[LRC]?)?)/);
