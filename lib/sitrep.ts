@@ -579,6 +579,13 @@ async function assembleSitrepOnce(base: SitrepBase, cacheKey: string): Promise<S
     taf: rawWx.taf?.periods ?? null,
     tafGroups: tafHazards?.groups ?? null,
     runways,
+    metar: obs && obs.observedAt ? {
+      observedAtMs: Date.parse(obs.observedAt),
+      flightCategory: obs.flightCategory,
+      ceilingFt: obs.ceilingFt,
+      visibilityMi: obs.visibilityMi,
+      sky: (obs.clouds ?? []).map((c) => (c.baseFt != null ? `${c.cover}${String(Math.round(c.baseFt / 100)).padStart(3, "0")}` : c.cover)).filter(Boolean).join(" "),
+    } : null,
   });
   const crosswind = crosswindOutlook({
     nowMs: now,

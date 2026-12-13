@@ -2641,6 +2641,36 @@ ICAO curated-hubs → gateways → OurAirports (`airportByIdent`).
     strip (the operator deferred it). Verified in headless Chromium against
     the build with a winter ETAD-shaped fixture (desktop + phone, flying
     window entered and stored, no overflow, no errors).
+- **The sky lane reads the METAR now and names its driver (2026-12-13,
+  ETAD: "It's currently 500 overcast … the sky section only shows MVFR or
+  IFR. Can we get better fidelity on what's making it say that").** The
+  SPECI read OVC005 (IFR) while the lane's first hour said MVFR — it was
+  the TAF's BECMG 1311/1312 BKN020, a change the field had not made yet.
+  Four fixes, all tested against the verbatim ETAD TAF / SPECI in
+  `tests/opsTimeline.test.ts`:
+  (1) **The hour holding now is the METAR** (`TimelineInputs.metar`, fresh
+  ≤ `METAR_FRESH_MS` 90 min; passed by `assembleSitrep`); when it differs
+  from the TAF for that hour the sentence says so ("the TAF had LIFR for
+  this hour — it is running pessimistic / optimistic").
+  (2) **A BECMG window is the worse of the period it leaves and the one it
+  becomes** until its end (`TafPeriod.becUntil` from AWC's `timeBec`), and
+  says "becoming MVFR (BKN020) by 12Z; until then the hour may be either".
+  (3) **Every sky bar names what sets the category** (`skyDriver`, PURE):
+  the ceiling layer as written ("IFR OVC005", "MVFR BKN020", "LIFR VV001"),
+  the visibility in SM when it is the lower one ("IFR 2SM"), both when they
+  tie ("IFR BKN009 2SM"), "IFR vis 1.9SM" beyond the TAF (model, no
+  ceiling); `short` = the bare category for a narrow bar; the readout reads
+  "IFR — ceiling OVC 500 ft (visibility 6+ mi) · METAR 1118Z, observed".
+  (4) **`decodeTaf` carries what a group did not restate** — a BECMG /
+  TEMPO / PROB with no visibility or no cloud keeps the prevailing period's
+  (the TAF's own rule; `TafPeriod.carried` names it, the sentence says so),
+  and VERTICAL VISIBILITY is a ceiling in both decoders (`vertVis`: "VV001"
+  is a 100-ft ceiling, LIFR — before it read as no ceiling). `TafPeriod`
+  gains `ceilingFt` / `visibilityMi` / `sky` ("OVC003", "SCT010 BKN020").
+  The carry fixes every TAF consumer (the Weather card bar, the command
+  weather strip, the H-hour read): a TEMPO "-SHRA" with no sky read
+  UNKNOWN before. Verified rendered with an ETAD-shaped fixture (desktop +
+  phone, no overflow). No new npm dep (esbuild `0`).
 - **GPS and fuel NOTAMs on the field (2026-11-04, "add the gps and fuel
   notams")**. DAIP's `GPS_WAAS` list is one system-wide list, so read as a
   list it said nothing about a field — but most rows are FAA GPS-TEST NOTAMs

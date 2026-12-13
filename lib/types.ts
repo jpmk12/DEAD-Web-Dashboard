@@ -364,6 +364,15 @@ export interface TafPeriod {
   windSpeedKt?: number | null;
   windGustKt?: number | null;
   wxRaw?: string;
+  /** What sets the category: the lowest BKN / OVC / VV base (ft AGL) and the visibility (statute miles). */
+  ceilingFt?: number | null;
+  visibilityMi?: number | null;
+  /** The sky as written, compact: "OVC003", "SCT010 BKN020", "VV001". */
+  sky?: string;
+  /** BECMG: when the transition is complete (ISO); before it, the hour may be either. */
+  becUntil?: string | null;
+  /** Elements this group did not state, carried from the prevailing period. */
+  carried?: string[];
 }
 
 export interface TafReport {

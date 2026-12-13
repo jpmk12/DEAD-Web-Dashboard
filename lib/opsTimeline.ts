@@ -48,6 +48,7 @@ import type { TafPeriod } from "./types";
 import type { TafIcingGroup } from "./tafGroups";
 import { runwayEnds, bestEnd } from "./crosswind";
 import { sunAltitude } from "./moon";
+import { flightCategory } from "./metar";
 
 export const TIMELINE_HOURS = 72;
 export const H = 3_600_000;
@@ -221,11 +222,31 @@ const CAT_RANK: Record<Cat, number> = { VFR: 0, MVFR: 1, IFR: 2, LIFR: 3 };
 const asCat = (c: unknown): Cat | null => (c === "VFR" || c === "MVFR" || c === "IFR" || c === "LIFR" ? c : null);
 const isOverlay = (change: string) => /^(TEMPO|PROB)/i.test(change || "");
 
+/** What made the hour's flight category — named on the bar, never just "IFR". */
+export interface SkyWhy {
+  ceilingFt: number | null;
+  visMi: number | null;
+  /** The sky as written ("OVC005", "SCT010 BKN020", "VV001"); "" when none was given. */
+  sky: string;
+  src: "metar" | "taf" | "tempo" | "becmg" | "model";
+  /** The TAF group it came from ("BECMG 1311/1312", "TEMPO 1308/1310", "FM131500"). */
+  group?: string;
+  /** METAR hour: what the TAF had for this hour (for the "running optimistic" note). */
+  tafCat?: Cat | null;
+  /** BECMG transition: the category it is becoming and when the change completes. */
+  becoming?: { cat: Cat; sky: string; byMs: number };
+  /** Elements the TAF group did not state, carried from the prevailing period. */
+  carried?: string[];
+  /** METAR hour: when it was observed. */
+  obsMs?: number;
+}
+
 interface HourRead {
   t: number;
   inTaf: boolean;
   cat: Cat | null;
   catOverlay: boolean;
+  skyWhy: SkyWhy | null;
   wx: Wx;
   wxOverlay: boolean;
   wxSrc: "taf" | "model" | null;
@@ -249,6 +270,20 @@ export function visCategory(visM: number | null | undefined): Cat | null {
   return mi < 1 ? "LIFR" : mi < 3 ? "IFR" : mi <= 5 ? "MVFR" : "VFR";
 }
 
+const ddhh = (ms: number) => { const d = new Date(ms); return `${String(d.getUTCDate()).padStart(2, "0")}${String(d.getUTCHours()).padStart(2, "0")}`; };
+function groupName(p: TafPeriod): string {
+  const ch = (p.changeType || "").toUpperCase();
+  const f = Date.parse(p.from), t = Date.parse(p.becUntil || p.to);
+  if (!ch) return "TAF";
+  if (ch === "FM") return Number.isFinite(f) ? `FM${ddhh(f)}00` : "FM";
+  return Number.isFinite(f) && Number.isFinite(t) ? `${ch} ${ddhh(f)}/${ddhh(t)}` : ch;
+}
+function whyOf(p: TafPeriod, src: SkyWhy["src"]): SkyWhy {
+  return { ceilingFt: p.ceilingFt ?? null, visMi: p.visibilityMi ?? null, sky: p.sky ?? "", src, group: groupName(p), carried: p.carried };
+}
+/** The METAR is "now" for this long after it was observed. */
+export const METAR_FRESH_MS = 90 * 60_000;
+
 function readHours(i: TimelineInputs, start: number, n: number): HourRead[] {
   const taf = (i.taf ?? [])
     .map((p) => ({ p, from: Date.parse(p.from), to: Date.parse(p.to) }))
@@ -267,17 +302,31 @@ function readHours(i: TimelineInputs, start: number, n: number): HourRead[] {
     const t = start + k * H, mid = t + H / 2;
     // The prevailing period: the latest-starting base period covering the hour.
     let base: (typeof bases)[number] | null = null;
-    for (const b of bases) if (b.from <= mid && b.to > mid) base = b;
+    let baseIdx = -1;
+    for (let bi = 0; bi < bases.length; bi++) if (bases[bi].from <= mid && bases[bi].to > mid) { base = bases[bi]; baseIdx = bi; }
     const ov = overlays.filter((o) => o.from < t + H && o.to > t);
     const m = model.get(t) ?? null;
     const r: HourRead = {
-      t, inTaf: Boolean(base), cat: null, catOverlay: false, wx: "none", wxOverlay: false, wxSrc: null, model: m,
+      t, inTaf: Boolean(base), cat: null, catOverlay: false, skyWhy: null, wx: "none", wxOverlay: false, wxSrc: null, model: m,
       windDir: null, windKt: null, gustKt: null, windVariable: false, windSrc: null,
       tempC: m?.tempC2m ?? null, dewC: m?.dewC ?? null, feelsC: m?.feelsC ?? null, precipMm: m?.precipMm ?? null, snowCm: m?.snowCm ?? null,
     };
     if (base) {
-      r.cat = asCat(base.p.flightCategory);
-      r.wx = wxFromCodes(base.p.wxRaw);
+      const b = base as (typeof bases)[number];
+      r.cat = asCat(b.p.flightCategory);
+      r.skyWhy = whyOf(b.p, "taf");
+      // BECMG: until the change is complete the hour may be either — the
+      // worse of the period it leaves and the one it becomes.
+      const becEnd = b.p.becUntil ? Date.parse(b.p.becUntil) : NaN;
+      const prev = baseIdx > 0 ? bases[baseIdx - 1] : null;
+      if (/^BECMG/i.test(b.p.changeType || "") && Number.isFinite(becEnd) && mid < becEnd && prev) {
+        const pc = asCat(prev.p.flightCategory), nc = r.cat;
+        const worsePrev = pc && (!nc || CAT_RANK[pc] > CAT_RANK[nc]);
+        const src = worsePrev ? prev.p : b.p;
+        r.cat = worsePrev ? pc : nc;
+        r.skyWhy = { ...whyOf(src, "becmg"), group: groupName(b.p), becoming: nc ? { cat: nc, sky: b.p.sky ?? "", byMs: becEnd } : undefined };
+      }
+      r.wx = wxFromCodes(b.p.wxRaw);
       r.wxSrc = "taf";
       if (base.p.windSpeedKt != null) {
         r.windDir = base.p.windDir ?? null; r.windKt = base.p.windSpeedKt; r.gustKt = base.p.windGustKt ?? null;
@@ -285,7 +334,7 @@ function readHours(i: TimelineInputs, start: number, n: number): HourRead[] {
       }
       for (const o of ov) {
         const c = asCat(o.p.flightCategory);
-        if (c && (!r.cat || CAT_RANK[c] > CAT_RANK[r.cat])) { r.cat = c; r.catOverlay = true; }
+        if (c && (!r.cat || CAT_RANK[c] > CAT_RANK[r.cat])) { r.cat = c; r.catOverlay = true; r.skyWhy = whyOf(o.p, "tempo"); }
         const w = wxFromCodes(o.p.wxRaw);
         if (WX_RANK[w] > WX_RANK[r.wx]) { r.wx = w; r.wxOverlay = true; }
         // A TEMPO gust is the gust the hour may see.
@@ -293,8 +342,20 @@ function readHours(i: TimelineInputs, start: number, n: number): HourRead[] {
       }
     } else if (m) {
       r.cat = visCategory(m.visM);
+      r.skyWhy = r.cat ? { ceilingFt: null, visMi: m.visM != null ? m.visM / 1609.34 : null, sky: "", src: "model" } : null;
       r.wx = wxFromWmo(m.weatherCode);
       r.wxSrc = m.weatherCode != null ? "model" : null;
+    }
+    // The hour holding now is what the field OBSERVES, not what the TAF said
+    // it would be — a TAF running optimistic is itself worth saying.
+    const mo = i.metar;
+    if (k === 0 && mo && Number.isFinite(mo.observedAtMs) && i.nowMs - mo.observedAtMs <= METAR_FRESH_MS) {
+      const mc = asCat(mo.flightCategory);
+      if (mc) {
+        const tafCat = r.inTaf ? r.cat : null;
+        r.cat = mc; r.catOverlay = false;
+        r.skyWhy = { ceilingFt: mo.ceilingFt, visMi: mo.visibilityMi, sky: mo.sky, src: "metar", tafCat, obsMs: mo.observedAtMs };
+      }
     }
     if (r.windSrc == null && m?.windKt != null) {
       r.windDir = m.windDir; r.windKt = Math.round(m.windKt); r.gustKt = m.gustKt != null ? Math.round(m.gustKt) : null; r.windSrc = "model";
@@ -311,16 +372,64 @@ const srcOf = (r: HourRead, which: "wx" | "wind" | "model"): "taf" | "model" =>
   which === "model" ? "model" : (which === "wx" ? r.wxSrc : r.windSrc) === "taf" ? "taf" : "model";
 const tag = (s: "taf" | "model") => (s === "taf" ? "TAF" : "model");
 
+/** "1/2", "2", "10+" — visibility the way a TAF reader says it. */
+function visText(mi: number): string {
+  if (mi >= 6) return mi >= 10 ? "10+" : "6+";
+  if (mi < 1) { const q = Math.round(mi * 4) / 4; return q <= 0 ? "0" : q === 0.25 ? "1/4" : q === 0.5 ? "1/2" : q === 0.75 ? "3/4" : "1"; }
+  return String(Math.round(mi * 10) / 10);
+}
+/** The written layer that IS the ceiling ("OVC005" out of "SCT002 OVC005"). */
+function ceilingLayer(sky: string, ceilingFt: number | null): string | null {
+  if (ceilingFt == null) return null;
+  const code = String(Math.round(ceilingFt / 100)).padStart(3, "0");
+  const tok = sky.split(/\s+/).find((t) => /^(BKN|OVC|OVX|VV)/.test(t) && t.endsWith(code));
+  return tok ?? `CIG ${code}`;
+}
+/** Which element sets the category — the ceiling, the visibility, or both — as a bar label and as words. */
+export function skyDriver(w: Pick<SkyWhy, "ceilingFt" | "visMi" | "sky">): { short: string; words: string } {
+  const cc = flightCategory(w.ceilingFt, null), vc = flightCategory(null, w.visMi);
+  const rank = (c: string) => (c === "LIFR" ? 3 : c === "IFR" ? 2 : c === "MVFR" ? 1 : 0);
+  const cr = w.ceilingFt != null ? rank(cc) : -1, vr = w.visMi != null ? rank(vc) : -1;
+  const layer = ceilingLayer(w.sky, w.ceilingFt);
+  const ceilWords = w.ceilingFt != null ? `ceiling ${(layer ?? "").replace(/\d+$/, "").replace("VV", "obscured, VV")} ${w.ceilingFt.toLocaleString("en-US")} ft`.replace(/\s+/g, " ") : "";
+  const visWords = w.visMi != null ? `visibility ${visText(w.visMi)} mi` : "";
+  if (cr <= 0 && vr <= 0) {
+    // VFR (or unknown): say what there is.
+    const bits = [w.ceilingFt != null ? ceilWords : w.sky ? `sky ${w.sky}` : "", visWords].filter(Boolean);
+    return { short: "", words: bits.join(", ") || "no ceiling or visibility given" };
+  }
+  if (cr > vr) return { short: layer ?? "", words: ceilWords + (visWords ? ` (${visWords})` : "") };
+  if (vr > cr) return { short: `${visText(w.visMi!)}SM`, words: visWords + (ceilWords ? ` (${ceilWords})` : w.sky ? ` (sky ${w.sky})` : "") };
+  return { short: `${layer ?? ""} ${visText(w.visMi!)}SM`.trim(), words: `${ceilWords} and ${visWords}` };
+}
+
 function skyCell(r: HourRead): Cell {
   if (!r.cat) return null;
   const tone: Tone = r.cat === "LIFR" || r.cat === "IFR" ? "a" : r.cat === "MVFR" ? "i" : "g";
-  if (r.inTaf) {
-    return { tone, label: r.cat, cat: r.cat, src: "taf", dashed: r.catOverlay,
-      detail: `${r.cat} (TAF${r.catOverlay ? " TEMPO/PROB" : ""})` };
+  const w = r.skyWhy;
+  if (w && w.src !== "model") {
+    const d = skyDriver(w);
+    const label = d.short ? `${r.cat} ${d.short}` : r.cat;
+    let from: string;
+    if (w.src === "metar") {
+      const obs = w.obsMs ? `${String(new Date(w.obsMs).getUTCHours()).padStart(2, "0")}${String(new Date(w.obsMs).getUTCMinutes()).padStart(2, "0")}Z` : "";
+      const vs = w.tafCat && w.tafCat !== r.cat
+        ? `; the TAF had ${w.tafCat} for this hour — it is running ${CAT_RANK[r.cat] > CAT_RANK[w.tafCat] ? "optimistic" : "pessimistic"}`
+        : "";
+      from = `METAR ${obs}, observed${vs}`;
+    } else if (w.src === "becmg" && w.becoming) {
+      from = `TAF ${w.group} — becoming ${w.becoming.cat}${w.becoming.sky ? ` (${w.becoming.sky})` : ""} by ${String(new Date(w.becoming.byMs).getUTCHours()).padStart(2, "0")}Z; until then the hour may be either, the worse is shown`;
+    } else {
+      from = `TAF ${w.group ?? ""}`.trim() + (w.src === "tempo" ? " — a temporary / probable period" : "");
+    }
+    const carried = w.carried?.length ? ` · ${w.carried.join(" and ")} carried from the prevailing period (the group did not restate it)` : "";
+    return { tone, label, short: r.cat, cat: r.cat, src: "taf", dashed: r.catOverlay || w.src === "becmg",
+      detail: `${r.cat} — ${d.words} · ${from}${carried}` };
   }
   // Beyond the TAF: visibility only — a VFR here is "visibility fine", not a ceiling claim.
-  return { tone, label: r.cat === "VFR" ? "vis ok" : `${r.cat} vis`, cat: r.cat, src: "model", dashed: true,
-    detail: `${r.cat} by model visibility (ceiling not modelled — planning-grade)` };
+  const vis = w?.visMi != null ? ` ${visText(w.visMi)}SM` : "";
+  return { tone, label: r.cat === "VFR" ? "vis ok" : `${r.cat} vis${vis}`, short: r.cat === "VFR" ? "vis ok" : `${r.cat} vis`, cat: r.cat, src: "model", dashed: true,
+    detail: `${r.cat} by model visibility${w?.visMi != null ? ` (${visText(w.visMi)} mi)` : ""} — ceiling not modelled, planning-grade` };
 }
 
 function precipCell(r: HourRead): Cell {
@@ -486,6 +595,8 @@ export interface TimelineInputs {
   tafGroups?: TafIcingGroup[] | null;
   runways: { leIdent: string; heIdent: string; leHeadingDegT: number | null; heHeadingDegT: number | null }[];
   horizonH?: number;
+  /** The latest METAR: the hour holding now reads what the field OBSERVES (fresh ≤ 90 min). */
+  metar?: { observedAtMs: number; flightCategory: string; ceilingFt: number | null; visibilityMi: number | null; sky: string } | null;
 }
 
 const sameCell = (a: TlSeg, b: NonNullable<Cell>) =>

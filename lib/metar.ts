@@ -123,11 +123,16 @@ interface AwcMetar {
   temp?: number | null; dewp?: number | null; wdir?: number | string | null;
   wspd?: number | null; wgst?: number | null; visib?: number | string | null;
   altim?: number | null; presTend?: number | null; wxString?: string | null; clouds?: AwcCloud[];
+  vertVis?: number | null;
 }
 
 export function decodeMetar(m: AwcMetar): MetarObs {
   const clouds = (m.clouds ?? []).map((c) => ({ cover: c.cover ?? "", baseFt: num(c.base) }));
-  const ceilingFt = lowestCeiling(m.clouds ?? []);
+  const vv = vertVisFt(m.vertVis);
+  const cloudCeil = lowestCeiling(m.clouds ?? []);
+  // An obscured sky (VV) is a ceiling — "VV002" is a 200-ft ceiling, LIFR.
+  const ceilingFt = vv != null && (cloudCeil == null || vv < cloudCeil) ? vv : cloudCeil;
+  if (vv != null) clouds.push({ cover: "VV", baseFt: vv });
   const visibilityMi = parseVisibility(m.visib);
   const wdirRaw = m.wdir;
   const windDir = typeof wdirRaw === "number" ? wdirRaw : null;
@@ -169,6 +174,9 @@ export function decodeMetar(m: AwcMetar): MetarObs {
 
 interface AwcTafPeriod {
   timeFrom?: number; timeTo?: number; fcstChange?: string | null;
+  /** BECMG: the END of the transition (the group's change is complete by then). */
+  timeBec?: number | null;
+  vertVis?: number | null;
   wdir?: number | string | null; wspd?: number | null; wgst?: number | null;
   visib?: number | string | null; wxString?: string | null; clouds?: AwcCloud[];
 }
@@ -176,10 +184,44 @@ interface AwcTaf {
   icaoId?: string; rawTAF?: string; issueTime?: number | string; fcsts?: AwcTafPeriod[];
 }
 
+/** The sky as written in a TAF / METAR, compactly: "OVC005", "SCT010 BKN020", "VV001". */
+export function skyText(clouds: AwcCloud[], vertVisFt: number | null): string {
+  const parts = clouds
+    .filter((c) => c.cover)
+    .map((c) => (typeof c.base === "number" ? `${c.cover}${String(Math.round(c.base / 100)).padStart(3, "0")}` : String(c.cover)));
+  if (vertVisFt != null) parts.push(`VV${String(Math.round(vertVisFt / 100)).padStart(3, "0")}`);
+  return parts.join(" ");
+}
+
+/** AWC's vertical visibility: feet, or hundreds of feet on some rows (VV001 → 1). Never guessed past that. */
+function vertVisFt(v: unknown): number | null {
+  const n = num(v);
+  if (n == null) return null;
+  return n <= 50 ? n * 100 : n;
+}
+
 export function decodeTaf(t: AwcTaf): TafReport {
+  // A BECMG / TEMPO / PROB group restates ONLY what changes: a group with no
+  // visibility or no cloud keeps the prevailing period's (a TAF's own rule).
+  // Carried elements are named on the period so a label never pretends the
+  // group said them.
+  let prevVis: unknown = undefined;
+  let prevClouds: AwcCloud[] = [];
+  let prevVv: number | null = null;
   const periods: TafPeriod[] = (t.fcsts ?? []).map((p) => {
-    const ceilingFt = lowestCeiling(p.clouds ?? []);
-    const visibilityMi = parseVisibility(p.visib);
+    const change = (p.fcstChange ?? "").toUpperCase();
+    const overlay = /^(TEMPO|PROB)/.test(change);
+    const ownVv = vertVisFt(p.vertVis);
+    const hasVis = p.visib != null && p.visib !== "";
+    const hasSky = (p.clouds ?? []).some((c) => c.cover) || ownVv != null;
+    const carried: string[] = [];
+    const visRaw = hasVis ? p.visib : (carried.push("visibility"), prevVis);
+    const clouds = hasSky ? (p.clouds ?? []) : (carried.push("sky"), prevClouds);
+    const vv = hasSky ? ownVv : prevVv;
+    const vvCeil = vv;
+    const cloudCeil = lowestCeiling(clouds);
+    const ceilingFt = vvCeil != null && (cloudCeil == null || vvCeil < cloudCeil) ? vvCeil : cloudCeil;
+    const visibilityMi = parseVisibility(visRaw);
     const windDir = typeof p.wdir === "number" ? p.wdir : null;
     const windSpeedKt = num(p.wspd);
     const weather = decodeWeatherString(p.wxString);
@@ -188,6 +230,7 @@ export function decodeTaf(t: AwcTaf): TafReport {
     if (visibilityMi != null) bits.push(`vis ${visibilityMi >= 10 ? "10+" : visibilityMi} mi`);
     if (weather) bits.push(weather);
     if (ceilingFt != null) bits.push(`ceiling ${ceilingFt.toLocaleString()} ft`);
+    if (!overlay) { prevVis = visRaw; prevClouds = clouds; prevVv = vv; }
     return {
       from: p.timeFrom ? new Date(p.timeFrom * 1000).toISOString() : "",
       to: p.timeTo ? new Date(p.timeTo * 1000).toISOString() : "",
@@ -196,6 +239,11 @@ export function decodeTaf(t: AwcTaf): TafReport {
       summary: bits.join(", "),
       windDir, windVariable: p.wdir === "VRB", windSpeedKt, windGustKt: num(p.wgst),
       wxRaw: (p.wxString ?? "").trim(),
+      ceilingFt,
+      visibilityMi,
+      sky: skyText(clouds, vv),
+      becUntil: typeof p.timeBec === "number" && p.timeBec > 0 ? new Date(p.timeBec * 1000).toISOString() : null,
+      carried: carried.length ? carried : undefined,
     };
   });
   const issued = typeof t.issueTime === "number"

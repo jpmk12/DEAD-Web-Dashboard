@@ -132,7 +132,7 @@ describe("opsTimeline", () => {
   it("beyond the TAF the sky lane is visibility only and says so", () => {
     const t = opsTimeline({ ...base, taf: [taf(0, 24)], hours: hours(72, (k) => ({ visM: k >= 30 ? 2000 : 20000 })) });
     const ifr = lane(t, "sky").segs.find((s) => s.cat === "IFR")!;
-    expect(ifr).toMatchObject({ src: "model", dashed: true, label: "IFR vis" });
+    expect(ifr).toMatchObject({ src: "model", dashed: true, label: "IFR vis 1.2SM" });
     expect(ifr.detail).toMatch(/ceiling not modelled/);
   });
 
@@ -437,5 +437,64 @@ describe("mission generation vs launch & recovery (2026-11-27)", () => {
     expect(band.launch).toEqual([expect.objectContaining({ fromMs: T0 + 10 * H, toMs: T0 + 16 * H, tone: "a" })]);
     expect(band.gen).toEqual([]);
     expect(band.standing).toEqual(["TACAN U/S (all)"]);
+  });
+});
+
+// ── The sky lane names what makes the category (ETAD, 13 Dec 2026) ──
+import { decodeTaf, decodeMetar } from "../lib/metar";
+import { skyDriver } from "../lib/opsTimeline";
+describe("sky lane: the METAR is now, the bar names its ceiling or visibility", () => {
+  const z = (iso: string) => Date.parse(iso) / 1000;
+  // TAF AMD ETAD 130835Z 1308/1411 23010G15KT 3200 -DZ BR OVC003 650603
+  //   TEMPO 1308/1310 0800 -RA FG VV001
+  //   BECMG 1311/1312 27010G20KT 9999 NSW BKN020
+  //   BECMG 1315/1316 27010G15KT 9999 SCT010 BKN020 620302
+  const taf = decodeTaf({ icaoId: "ETAD", rawTAF: "TAF AMD ETAD …", issueTime: z("2026-12-13T08:35:00Z"), fcsts: [
+    { timeFrom: z("2026-12-13T08:00:00Z"), timeTo: z("2026-12-13T11:00:00Z"), fcstChange: null, wdir: 230, wspd: 10, wgst: 15, visib: 1.99, wxString: "-DZ BR", clouds: [{ cover: "OVC", base: 300 }] },
+    { timeFrom: z("2026-12-13T08:00:00Z"), timeTo: z("2026-12-13T10:00:00Z"), fcstChange: "TEMPO", visib: 0.5, wxString: "-RA FG", clouds: [], vertVis: 100 },
+    { timeFrom: z("2026-12-13T11:00:00Z"), timeTo: z("2026-12-13T15:00:00Z"), timeBec: z("2026-12-13T12:00:00Z"), fcstChange: "BECMG", wdir: 270, wspd: 10, wgst: 20, visib: "6+", wxString: "NSW", clouds: [{ cover: "BKN", base: 2000 }] },
+    { timeFrom: z("2026-12-13T15:00:00Z"), timeTo: z("2026-12-14T11:00:00Z"), timeBec: z("2026-12-13T16:00:00Z"), fcstChange: "BECMG", wdir: 270, wspd: 10, wgst: 15, visib: "6+", clouds: [{ cover: "SCT", base: 1000 }, { cover: "BKN", base: 2000 }] },
+  ] });
+  const metar = decodeMetar({ icaoId: "ETAD", obsTime: z("2026-12-13T11:18:00Z"), rawOb: "SPECI ETAD 131118Z 25009KT 9999 OVC005 08/08 A2989", visib: "6+", clouds: [{ cover: "OVC", base: 500 }], wdir: 250, wspd: 9, temp: 8, dewp: 8 });
+  const base = { nowMs: Date.parse("2026-12-13T11:25:00Z"), lat: 49.97, lon: 6.69, elevationM: 360, hours: null, taf: taf.periods, runways: [] };
+
+  it("decodes what sets each group's category, and the BECMG's end", () => {
+    expect(metar.flightCategory).toBe("IFR");
+    expect(taf.periods[0]).toMatchObject({ flightCategory: "LIFR", ceilingFt: 300, sky: "OVC003" });
+    expect(taf.periods[1]).toMatchObject({ flightCategory: "LIFR", ceilingFt: 100, sky: "VV001", visibilityMi: 0.5 });
+    expect(taf.periods[2]).toMatchObject({ flightCategory: "MVFR", ceilingFt: 2000, sky: "BKN020", becUntil: "2026-12-13T12:00:00.000Z" });
+  });
+  it("the hour holding now reads the METAR — IFR OVC005, not the TAF's guess", () => {
+    const t = opsTimeline({ ...base, metar: { observedAtMs: Date.parse(metar.observedAt), flightCategory: metar.flightCategory, ceilingFt: metar.ceilingFt, visibilityMi: metar.visibilityMi, sky: "OVC005" } });
+    const sky = t.lanes.find((l) => l.key === "sky")!.segs;
+    expect(sky[0].label).toBe("IFR OVC005");
+    expect(sky[0].detail).toMatch(/ceiling OVC 500 ft/);
+    expect(sky[0].detail).toMatch(/METAR 1118Z, observed/);
+    expect(sky[0].detail).toMatch(/TAF had LIFR for this hour — it is running pessimistic/);
+    // After the BECMG completes: the TAF's BKN020 names the MVFR.
+    const at12 = sky.find((s) => s.fromMs === Date.parse("2026-12-13T12:00:00Z"))!;
+    expect(at12.label).toBe("MVFR BKN020");
+    expect(at12.detail).toMatch(/TAF BECMG 1311\/1312/);
+  });
+  it("with no fresh METAR the BECMG window shows the worse side and says so", () => {
+    const t = opsTimeline({ ...base });
+    const s0 = t.lanes.find((l) => l.key === "sky")!.segs[0];
+    expect(s0.label).toBe("LIFR OVC003");
+    expect(s0.detail).toMatch(/becoming MVFR \(BKN020\) by 12Z/);
+    const stale = opsTimeline({ ...base, metar: { observedAtMs: Date.parse("2026-12-13T08:50:00Z"), flightCategory: "IFR", ceilingFt: 500, visibilityMi: 6, sky: "OVC005" } });
+    expect(stale.lanes.find((l) => l.key === "sky")!.segs[0].label).toBe("LIFR OVC003");
+  });
+  it("a TEMPO that restates no sky keeps the prevailing sky, and says it was carried", () => {
+    const t2 = decodeTaf({ fcsts: [
+      { timeFrom: z("2026-12-13T12:00:00Z"), timeTo: z("2026-12-14T12:00:00Z"), visib: 4, clouds: [{ cover: "BKN", base: 800 }] },
+      { timeFrom: z("2026-12-13T14:00:00Z"), timeTo: z("2026-12-13T18:00:00Z"), fcstChange: "TEMPO", visib: 1.5, wxString: "-SHRA", clouds: [] },
+    ] });
+    expect(t2.periods[1]).toMatchObject({ flightCategory: "IFR", ceilingFt: 800, carried: ["sky"] });
+  });
+  it("names the element that sets the category", () => {
+    expect(skyDriver({ ceilingFt: 500, visMi: 6.2, sky: "OVC005" }).short).toBe("OVC005");
+    expect(skyDriver({ ceilingFt: 3000, visMi: 2, sky: "BKN030" }).short).toBe("2SM");
+    expect(skyDriver({ ceilingFt: 300, visMi: 0.5, sky: "SCT001 OVC003" }).short).toBe("OVC003 1/2SM");
+    expect(skyDriver({ ceilingFt: 900, visMi: 2, sky: "BKN009" }).short).toBe("BKN009 2SM");
   });
 });
