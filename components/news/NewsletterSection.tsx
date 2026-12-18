@@ -11,6 +11,8 @@ import { gmailMessageUrl } from "@/lib/gmailLink";
 import { fetchUiState, patchUiState, UI_KEYS } from "@/lib/clientUiState";
 import { toast } from "@/lib/feedback";
 import { formatDistanceToNow, parseISO } from "date-fns";
+import NewsletterReview from "./NewsletterReview";
+import { asReviewView, issueFullySeen, issueKeys, pruneSeen, unseenPointCount, type ReviewView, type TopicPoint } from "@/lib/newsletterGroups";
 
 // Mirror of lib/newsletterPrefs.normalizeSubject — kept here because that
 // module transitively imports mysql2 and can't be pulled into the client bundle.
@@ -64,6 +66,9 @@ const MAX_POLLS = 20;
 const LS_DISMISSED = "nl-dismissed";
 const LS_KEPT      = "nl-kept";
 const LS_QUIET_DISMISSED = "nl-quiet-dismissed"; // normalised subjects the user already chose to ignore
+const LS_VIEW = "nl-view";
+const LS_SEEN = "nl-seen";
+const UNDO_MS = 20_000;
 
 function loadSet(key: string): Set<string> {
   try { return new Set(JSON.parse(localStorage.getItem(key) ?? "[]") as string[]); }
@@ -154,6 +159,14 @@ export default function NewsletterSection({ onSummariesLoaded, refreshKey = 0, o
   const [pendingCount, setPendingCount] = useState(0);
   const [pollTick, setPollTick] = useState(0);
   const pollsRef = useRef(0);
+  // Review by topic / day / issue (2026-12-18). Topic is the default; the
+  // choice and the bullets already read follow the user across devices.
+  const [view, setView] = useState<ReviewView>("topic");
+  const [seen, setSeen] = useState<Set<string>>(new Set());
+  const [savedKeys, setSavedKeys] = useState<Set<string>>(new Set());
+  const [undo, setUndo] = useState<{ label: string; keys: string[]; dismissedIds: string[]; count: number } | null>(null);
+  const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const openedSent = useRef<Set<string>>(new Set());
 
   const onSummariesLoadedRef = useRef(onSummariesLoaded);
   useEffect(() => { onSummariesLoadedRef.current = onSummariesLoaded; });
@@ -163,12 +176,18 @@ export default function NewsletterSection({ onSummariesLoaded, refreshKey = 0, o
     setDismissed(loadSet(LS_DISMISSED));
     setKept(loadSet(LS_KEPT));
     setQuietDismissed(loadSet(LS_QUIET_DISMISSED));
+    try { const v = localStorage.getItem(LS_VIEW); if (v) setView(asReviewView(v)); } catch { /* ignore */ }
+    setSeen(loadSet(LS_SEEN));
     // Union the server-synced quiet-prompt dismissals so a series silenced on
     // another device stays silenced here. (Hide/keep sync via newsletter_prefs;
     // the quiet-prompt suppression is UI state, so it rides the ui-state store.)
     fetchUiState().then((st) => {
       const q = st[UI_KEYS.newsletterQuietDismissed];
       if (Array.isArray(q)) setQuietDismissed((prev) => new Set([...prev, ...q.filter((x): x is string => typeof x === "string")]));
+      const v = st[UI_KEYS.newsletterView];
+      if (typeof v === "string") setView(asReviewView(v));
+      const sb = st[UI_KEYS.newsletterSeen];
+      if (Array.isArray(sb)) setSeen((prev) => new Set([...prev, ...sb.filter((x): x is string => typeof x === "string")]));
     });
   }, []);
 
@@ -386,6 +405,79 @@ export default function NewsletterSection({ onSummariesLoaded, refreshKey = 0, o
     ids.forEach((id) => syncHideKeep(id, "hide"));
   };
 
+  // ── Topic / Day review ────────────────────────────────────────────────
+  const persistSeen = (next: Set<string>) => {
+    const pruned = pruneSeen(next, newsletters.length ? newsletters : [...next].map((k) => ({ id: k.slice(0, k.lastIndexOf("#")) })));
+    saveSet(LS_SEEN, new Set(pruned));
+    patchUiState({ [UI_KEYS.newsletterSeen]: pruned });
+  };
+  const chooseView = (v: ReviewView) => {
+    setView(v);
+    try { localStorage.setItem(LS_VIEW, v); } catch { /* ignore */ }
+    patchUiState({ [UI_KEYS.newsletterView]: v });
+  };
+  /** Mark bullets read. An issue whose every bullet is now read leaves the
+   *  queue (hidden like ×, unless kept); `opened` issues were on screen, so
+   *  they count as read for the series-ranking signal. Undo for 20 s. */
+  const markSeen = useCallback((keys: string[], label: string, opened: string[]) => {
+    if (!keys.length) return;
+    const next = new Set(seen);
+    keys.forEach((k) => next.add(k));
+    const leaving = visibleNewsletters.filter((n) => !kept.has(n.id) && issueFullySeen(n, next)).map((n) => n.id);
+    setSeen(next);
+    persistSeen(next);
+    if (leaving.length) {
+      setDismissed((prev) => { const d = new Set(prev); leaving.forEach((id) => d.add(id)); saveSet(LS_DISMISSED, d); return d; });
+      leaving.forEach((id) => syncHideKeep(id, "hide"));
+    }
+    for (const id of opened) {
+      const n = newsletters.find((x) => x.id === id);
+      if (!n || openedSent.current.has(n.id)) continue;
+      openedSent.current.add(n.id);
+      sendFeedback({ subject: n.subject, action: "opened" });
+      setOpenedSeries((s) => new Set(s).add(normalizeSubject(n.subject)));
+    }
+    bumpSurface();
+    if (undoTimer.current) clearTimeout(undoTimer.current);
+    setUndo({ label, keys, dismissedIds: leaving, count: keys.length });
+    undoTimer.current = setTimeout(() => setUndo(null), UNDO_MS);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seen, visibleNewsletters, kept, newsletters, bumpSurface]);
+  const undoSeen = () => {
+    if (!undo) return;
+    const next = new Set(seen);
+    undo.keys.forEach((k) => next.delete(k));
+    setSeen(next);
+    persistSeen(next);
+    if (undo.dismissedIds.length) {
+      setDismissed((prev) => { const d = new Set(prev); undo.dismissedIds.forEach((id) => d.delete(id)); saveSet(LS_DISMISSED, d); return d; });
+      undo.dismissedIds.forEach((id) => syncHideKeep(id, "show"));
+    }
+    if (undoTimer.current) clearTimeout(undoTimer.current);
+    setUndo(null);
+  };
+  useEffect(() => () => { if (undoTimer.current) clearTimeout(undoTimer.current); }, []);
+  const savePoint = useCallback((pt: TopicPoint) => {
+    if (pt.keys.some((k) => savedKeys.has(k))) return;
+    const f = pt.from[0];
+    setSavedKeys((prev) => { const s2 = new Set(prev); pt.keys.forEach((k) => s2.add(k)); return s2; });
+    fetch("/api/saved", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: `nl:${pt.keys[0]}`, type: "newsletter-bullet", title: pt.text, content: `${pt.text}\n— ${f.subject}`, source: badgeFor(f.source).label, link: gmailMessageUrl(f.id, f.accountEmail) || undefined }),
+    }).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); toast.ok("Saved", pt.text.slice(0, 90)); })
+      .catch((err) => {
+        setSavedKeys((prev) => { const s2 = new Set(prev); pt.keys.forEach((k) => s2.delete(k)); return s2; });
+        toast.error("Could not save the point", err);
+      });
+  }, [savedKeys, badgeFor]);
+  const openIssue = useCallback((id: string) => {
+    const n = newsletters.find((x) => x.id === id);
+    if (n) openOriginal(n);
+  }, [newsletters, openOriginal]);
+  const threadLabels = useMemo(() => threads.map((t) => t.label), [threads]);
+  const pointsLeft = useMemo(() => unseenPointCount(visibleNewsletters, seen), [visibleNewsletters, seen]);
+
   const sortedBullets = useMemo(() =>
     compactMode
       ? (showHidden ? newsletters : visibleNewsletters)
@@ -478,7 +570,16 @@ export default function NewsletterSection({ onSummariesLoaded, refreshKey = 0, o
                 summarising {pendingCount} new…
               </span>
             )}
-            <div className="ml-auto flex items-center gap-1.5">
+            <div className="ml-auto flex items-center gap-1.5 flex-wrap justify-end">
+              <span className="inline-flex rounded-md border border-slate-700 overflow-hidden" role="tablist" aria-label="Review newsletters by">
+                {(["topic", "day", "issue"] as const).map((v) => (
+                  <button key={v} type="button" role="tab" aria-selected={view === v} data-nl-view={v} onClick={() => chooseView(v)}
+                    title={v === "topic" ? "Every bullet under what it is about — watchlist, thread, everything else" : v === "day" ? "One block per day, issues open" : "One row per newsletter, as written"}
+                    className={`text-[10px] font-bold uppercase tracking-wider px-2 py-1 transition-all ${view === v ? "bg-slate-700 text-slate-100" : "text-slate-500 hover:text-slate-300"}`}>
+                    {v}
+                  </button>
+                ))}
+              </span>
               <button
                 onClick={() => window.dispatchEvent(new Event("digest:open"))}
                 title="The digest reads every unread newsletter, including the routine ones folded below"
@@ -487,18 +588,18 @@ export default function NewsletterSection({ onSummariesLoaded, refreshKey = 0, o
                 <DigestIcon size={13} strokeWidth={2.5} className="leading-none" /> Catch me up
               </button>
               <button onClick={clearQueue} title="Remove every unread newsletter from the queue (the digest has already read them)" className="text-[10px] font-bold uppercase tracking-wider bg-slate-800/80 hover:bg-slate-800 border border-slate-700 hover:border-slate-500 text-slate-400 hover:text-slate-200 px-2 py-1 rounded-md transition-all">✓ Clear queue</button>
-              {routineCount > 0 && earned.length > 0 && (
+              {view === "issue" && routineCount > 0 && earned.length > 0 && (
                 <button onClick={() => setShowAll((v) => !v)} className="text-[10px] font-bold uppercase tracking-wider bg-slate-800/80 hover:bg-slate-800 border border-slate-700 hover:border-slate-500 text-slate-400 hover:text-slate-200 px-2 py-1 rounded-md transition-all">
                   {showAll ? "earned only" : `show all ${visibleNewsletters.length} ▾`}
                 </button>
               )}
-              <button
+              {view === "issue" && <button
                 onClick={() => setCompactMode((m) => !m)}
                 title={compactMode ? "Switch to card view" : "Flat bullets from every newsletter"}
                 className={`text-[10px] font-bold uppercase tracking-wider px-2 py-1 rounded-md border transition-all ${compactMode ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/40" : "text-slate-500 border-slate-700 hover:border-slate-500 hover:text-slate-300"}`}
               >
                 ≡ bullets
-              </button>
+              </button>}
             </div>
           </div>
           {failedSources.length > 0 && (
@@ -512,8 +613,9 @@ export default function NewsletterSection({ onSummariesLoaded, refreshKey = 0, o
             </div>
           )}
           <div className="px-3 pb-2 flex items-center gap-3 text-[10px] text-slate-600 flex-wrap">
-            {earned.length > 0 && !showAll && routineCount > 0 && <span>Showing the {earned.length} that touch your watchlist, a thread or a pin; {routineCount} more {routineCount === 1 ? "is" : "are"} routine.</span>}
-            {earned.length === 0 && <span>None touch your watchlist or a thread today — all {visibleNewsletters.length} shown.</span>}
+            {view !== "issue" && <span>{pointsLeft} point{pointsLeft === 1 ? "" : "s"} unread across {visibleNewsletters.length} issue{visibleNewsletters.length === 1 ? "" : "s"}. {view === "topic" ? "Bullets are filed under your watchlist and threads; the rest folds into Everything else." : "Newest day first."} An issue leaves the queue once all its points are read.</span>}
+            {view === "issue" && earned.length > 0 && !showAll && routineCount > 0 && <span>Showing the {earned.length} that touch your watchlist, a thread or a pin; {routineCount} more {routineCount === 1 ? "is" : "are"} routine.</span>}
+            {view === "issue" && earned.length === 0 && <span>None touch your watchlist or a thread today — all {visibleNewsletters.length} shown.</span>}
             {actionableQuiet.length > 0 && (
               <button type="button" onClick={() => setShowQuietList((v) => !v)} className="ml-auto text-slate-500 hover:text-slate-300 underline decoration-dotted">
                 {actionableQuiet.length} series you&apos;ve never opened — review {showQuietList ? "▴" : "▾"}
@@ -591,8 +693,30 @@ export default function NewsletterSection({ onSummariesLoaded, refreshKey = 0, o
         </div>
       )}
 
+      {undo && (
+        <div className="mb-2 flex flex-wrap items-center gap-2 px-3 py-1.5 text-[11px] text-sky-200 bg-sky-500/10 border border-sky-500/30 rounded-lg" role="status">
+          <span>Marked {undo.label} read — {undo.count} point{undo.count === 1 ? "" : "s"}{undo.dismissedIds.length ? `, ${undo.dismissedIds.length} issue${undo.dismissedIds.length === 1 ? "" : "s"} left the queue` : ""}.</span>
+          <button type="button" onClick={undoSeen} className="ml-auto font-bold uppercase tracking-wider text-[10px] text-sky-300 hover:text-sky-100">↶ Undo</button>
+        </div>
+      )}
+
+      {!loading && view !== "issue" && visibleNewsletters.length > 0 && (
+        <NewsletterReview
+          view={view}
+          issues={visibleNewsletters}
+          watchlist={watchlist}
+          threads={threadLabels}
+          seen={seen}
+          saved={savedKeys}
+          badgeFor={badgeFor}
+          onSeen={markSeen}
+          onSave={savePoint}
+          onOpen={openIssue}
+        />
+      )}
+
       {/* Compact/digest mode */}
-      {!loading && compactMode && (
+      {!loading && view === "issue" && compactMode && (
         <div className="bg-slate-900 rounded-xl border border-slate-800 divide-y divide-slate-800/60">
           {sortedBullets.length === 0 ? (
             <p className="px-4 py-3 text-sm text-slate-600 italic">No bullets extracted.</p>
@@ -619,7 +743,7 @@ export default function NewsletterSection({ onSummariesLoaded, refreshKey = 0, o
       )}
 
       {/* Normal card view */}
-      {!loading && !compactMode && (
+      {!loading && view === "issue" && !compactMode && (
         <div className="space-y-2">
           {sorted.map((n) => {
             const open = expanded.has(n.id);
@@ -806,6 +930,13 @@ export default function NewsletterSection({ onSummariesLoaded, refreshKey = 0, o
                       return next;
                     });
                     syncHideKeep(n.id, "show");
+                    // Restored whole: its bullets read in Topic / Day come back unread.
+                    const ks = new Set(issueKeys(n));
+                    if ([...seen].some((k) => ks.has(k))) {
+                      const next = new Set([...seen].filter((k) => !ks.has(k)));
+                      setSeen(next);
+                      persistSeen(next);
+                    }
                   }}
                   className="text-[10px] text-slate-600 hover:text-slate-300 transition-colors ml-2 flex-shrink-0"
                 >

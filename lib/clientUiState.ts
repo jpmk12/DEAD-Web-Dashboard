@@ -14,6 +14,10 @@ export const UI_KEYS = {
   /** Set once a pinned pre-Auto view was moved to Auto (2026-12-10) — never moved twice. */
   crisisAutoMigrated: "crisisMap.autoMigrated",
   newsletterQuietDismissed: "newsletter.quietDismissed",
+  /** News › Read queue view: topic | day | issue (lib/newsletterGroups). */
+  newsletterView: "newsletter.view",
+  /** Newsletter bullet keys already read in the Topic / Day views. */
+  newsletterSeen: "newsletter.seenBullets",
   mailDatesDismissed: "calendar.mailDatesDismissed",
   // Email action items: keys (lib/emailLearning actionKey) the user ticked, and
   // the ones that went to Tasks / a Doc — remembered across devices (E6).

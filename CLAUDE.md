@@ -6183,6 +6183,50 @@ part of the burst. Fixes, keep all of them:
   behind "show all N ▾", and in the digest.
 No new npm dep (esbuild `0`).
 
+### Newsletters reviewed by topic (2026-12-18, "I get a lot of individual newsletters — can we make my review more efficient?"; mockup `docs/mockups/newsletter-review.html` → `docs/newsletter-review.png`, option A built, topic view default)
+The News › Read queue now has a **Topic / Day / Issue** switch (Issue = the
+old one-row-per-newsletter list, with "show all" and "≡ bullets"); the
+choice follows the user (`UI_KEYS.newsletterView`, localStorage `nl-view`).
+No model call — the summaries the newsletter route already writes.
+- **`lib/newsletterGroups.ts` (PURE, tested in `tests/newsletterGroups.test.ts`)**:
+  the unit is the BULLET. `topicForBullet` files each one under the first
+  watchlist term it names (`namesTerm`: word-start bounded, demonym / plural /
+  possessive endings allowed — "Iranian", "China's"; never "Tirana"), else
+  the first thread (`matchesThread`, `queueReason`'s own rule), else — when
+  the bullet names nothing — the topic its ISSUE'S SUBJECT names (`via:
+  "subject"`, shown), else **Everything else**. A bullet naming two terms is
+  filed ONCE under the first in watchlist order with the rest as `also`
+  (decision 2). `groupByTopic` orders watchlist → threads → Everything else,
+  newest point first; bullets of DIFFERENT issues saying the same thing merge
+  (`sameStory`: ≥ `DUP_THRESHOLD` 0.6 of the shorter bullet's meaningful
+  words, ≥ 4 of them) into one point "×N issues"; a bullet-less issue is one
+  point keyed `<id>#s`. `groupByDay` buckets issues by the calendar day in the
+  effective zone (TDY aware), newest first, "Today · …" / "Yesterday · …",
+  undated last.
+- **Seen state** (`bulletKey` = `<issueId>#<index>`; `UI_KEYS.newsletterSeen`
+  + localStorage `nl-seen`, pruned to issues still in the list): Done on a
+  topic / day, ✓ or `x` on a point marks its keys seen; **an issue leaves the
+  queue only when EVERY one of its bullets is seen** (`issueFullySeen`,
+  decision 3) — it is then hidden exactly like × (synced through
+  `newsletter_prefs`), unless kept ★. A 20-s **Undo** strip reverses the last
+  action (seen keys and any issue that left). Restoring a removed issue in the
+  Issue view clears its seen keys. Done on an OPEN group sends the "opened"
+  feedback for its issues (once per session per issue) — without it every
+  series would read as never-opened and the quiet-series prompt would offer
+  to hide them all; a folded Everything else sends nothing.
+- **UI** `components/news/NewsletterReview.tsx`: topic groups with bullets
+  open, the topic word highlighted, each point's source line (badge · subject
+  · age) and ☆ save (`/api/saved`, type `newsletter-bullet`) / ↗ Gmail;
+  Everything else folds by default and, opened, lists its points under their
+  issue. Day view: one block per day with every issue's bullets and its topic
+  chips (routine marked), "✓ Done with this day". Keyboard in the Topic view
+  (only while News › Read is on screen, never in an input or dialog): j / k
+  move, x point seen, X topic done, s save, o open, Enter fold. Verified in
+  headless Chromium against the build with a routed fixture (grouping, merge,
+  also, folds, save, Done / Undo, issues leaving only when fully read, day
+  view, persistence, a seen set from another device, phone width).
+No new npm dep (esbuild `0`).
+
 ### Calendar tab rebuilt (2026-10-05, `docs/REVIEW-2026-10.md` §3 C1–C9, all three decisions yes)
 The tab is a container, `components/calendar/CalendarTab.tsx`, that OWNS
 tasks, contacts, family dates, trips, dismissals and the mail-dates feed,
