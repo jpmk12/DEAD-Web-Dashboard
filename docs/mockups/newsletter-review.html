@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Newsletter review options</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #070b16; --panel: #0d1424; --panel2: #0a1120; --line: #1e293b; --line2: #273449;
+    --fg: #e2e8f0; --mute: #94a3b8; --dim: #64748b; --faint: #475569;
+    --sky: #7dd3fc; --amber: #fbbf24; --red: #f87171; --emerald: #34d399; --violet: #c4b5fd; --blue: #60a5fa;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 13px/1.5 Inter, system-ui, sans-serif; padding-block: 28px 64px; padding-inline: 16px; }
+  .wrap { max-width: 1180px; margin: 0 auto; display: grid; gap: 22px; }
+  h1 { font-size: 20px; margin: 0; text-wrap: balance; }
+  h2 { font-size: 15px; margin: 0; }
+  .lede { color: var(--mute); max-width: 84ch; margin: 6px 0 0; }
+  .mono { font-family: "JetBrains Mono", ui-monospace, monospace; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+
+  /* option switcher */
+  .tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+  .tab { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 9px 14px; text-align: left; min-width: 0; }
+  .tab b { display: block; font-size: 13px; }
+  .tab span { display: block; font-size: 11px; color: var(--dim); }
+  .tab[aria-selected="true"] { border-color: var(--emerald); background: rgba(52,211,153,.08); }
+  .tag { font-size: 9.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line2); color: var(--mute); margin-left: 6px; vertical-align: 1px; }
+  .tag.rec { color: #052e16; background: var(--emerald); border-color: var(--emerald); }
+
+  .opt { display: grid; gap: 12px; }
+  .why { margin: 0; color: var(--mute); max-width: 92ch; }
+  .why b { color: var(--fg); font-weight: 600; }
+  .pc { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 18px; font-size: 12px; }
+  .pc div { min-width: 0; }
+  .pc h4 { margin: 0 0 2px; font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); }
+  .pc ul { margin: 0; padding-left: 16px; color: var(--mute); }
+  @media (max-width: 720px) { .pc { grid-template-columns: 1fr; } }
+
+  /* the queue panel (app replica) */
+  .q { background: rgba(15,23,42,.55); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+  .qh { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .qh h3 { margin: 0; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: #cbd5e1; }
+  .qh .sub { font-size: 11px; color: var(--dim); }
+  .grow { flex: 1; }
+  .seg { display: inline-flex; border: 1px solid var(--line2); border-radius: 8px; overflow: hidden; }
+  .seg button { background: transparent; border: 0; padding: 4px 10px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); }
+  .seg button.on { background: #1e293b; color: #f1f5f9; }
+  .btn { border: 1px solid var(--line2); background: #111a2c; border-radius: 7px; padding: 4px 9px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #cbd5e1; }
+  .btn.primary { background: #10b981; color: #022c22; border-color: #10b981; }
+  .btn.done { color: var(--emerald); border-color: rgba(52,211,153,.4); background: rgba(52,211,153,.06); }
+
+  .src { font-size: 9.5px; font-weight: 700; letter-spacing: .06em; padding: 1px 6px; border-radius: 5px; white-space: nowrap; }
+  .s-pol { background: rgba(59,130,246,.1); color: var(--blue); border: 1px solid rgba(59,130,246,.3); }
+  .s-mer { background: rgba(139,92,246,.1); color: var(--violet); border: 1px solid rgba(139,92,246,.3); }
+  .chip { font-size: 9.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; padding: 1px 6px; border-radius: 5px; white-space: nowrap; }
+  .c-watch { color: #fdba74; background: rgba(251,146,60,.08); border: 1px solid rgba(251,146,60,.28); }
+  .c-thread { color: #6ee7b7; background: rgba(16,185,129,.08); border: 1px solid rgba(16,185,129,.28); }
+  .c-none { color: var(--dim); border: 1px solid var(--line2); }
+  .age { font-size: 10.5px; color: var(--dim); white-space: nowrap; }
+
+  /* topic group */
+  .grp { border-top: 1px solid var(--line); }
+  .grp:first-child { border-top: 0; }
+  .gh { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 10px 16px; background: rgba(2,6,23,.35); }
+  .gh .name { font-weight: 800; letter-spacing: .04em; }
+  .gh .meta { font-size: 11px; color: var(--dim); }
+  .gh.fold { cursor: pointer; }
+  .pts { list-style: none; margin: 0; padding: 4px 0 8px; }
+  .pt { display: grid; grid-template-columns: 14px minmax(0,1fr) auto; gap: 4px 10px; align-items: start; padding: 6px 16px; }
+  .pt:hover { background: rgba(30,41,59,.35); }
+  .pt .b { width: 6px; height: 6px; border-radius: 99px; background: var(--faint); margin-top: 7px; }
+  .pt.hit .b { background: #fb923c; }
+  .pt .t { min-width: 0; }
+  .pt .t mark { background: none; color: #fdba74; font-weight: 600; }
+  .pt .from { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; margin-top: 2px; font-size: 10.5px; color: var(--dim); }
+  .pt .from a { color: var(--dim); text-decoration: underline dotted; }
+  .pt .acts { display: flex; gap: 6px; color: var(--faint); font-size: 12px; padding-top: 1px; }
+  .pt .acts span { cursor: pointer; }
+  .x2 { font-size: 9.5px; font-weight: 700; color: var(--sky); border: 1px solid rgba(125,211,252,.3); border-radius: 5px; padding: 0 5px; }
+  .also { font-size: 10px; color: var(--faint); }
+  .donebar { padding: 8px 16px 12px; font-size: 11px; color: var(--dim); display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+  .grp.isdone .pts, .grp.isdone .donebar { display: none; }
+  .grp.isdone .gh { opacity: .5; }
+  .grp.folded .pts, .grp.folded .donebar { display: none; }
+
+  /* day view */
+  .day { border-top: 1px solid var(--line); }
+  .day:first-child { border-top: 0; }
+  .issue { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 4px 12px; padding: 8px 16px; border-top: 1px dashed rgba(39,52,73,.6); }
+  .issue:first-of-type { border-top: 0; }
+  .issue .head { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
+  .issue .head b { font-weight: 600; }
+  .issue ul { margin: 3px 0 0; padding-left: 16px; color: var(--mute); font-size: 12px; }
+  .issue ul li mark { background: none; color: #fdba74; font-weight: 600; }
+
+  /* skim */
+  .prog { height: 4px; background: #111a2c; border-radius: 99px; overflow: hidden; flex: 1 1 140px; max-width: 220px; }
+  .prog i { display: block; height: 100%; background: var(--emerald); }
+  .kbd { font-family: "JetBrains Mono", monospace; font-size: 10px; border: 1px solid var(--line2); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; color: var(--mute); }
+  .pt.cur { background: rgba(125,211,252,.07); box-shadow: inset 2px 0 var(--sky); }
+  .pt.seen { opacity: .38; }
+
+  /* series */
+  .stack .older { margin: 0 16px 10px; border: 1px dashed var(--line2); border-radius: 8px; padding: 6px 10px; font-size: 11.5px; color: var(--dim); }
+
+  /* plan */
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; display: grid; gap: 12px; }
+  .cmp { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 12px; min-width: 640px; }
+  th, td { text-align: left; padding: 7px 10px; border-top: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--dim); border-top: 0; }
+  td.y { color: var(--emerald); } td.n { color: var(--faint); } td.m { color: var(--amber); }
+  ol.phases { margin: 0; padding-left: 20px; display: grid; gap: 10px; }
+  ol.phases li { color: var(--mute); }
+  ol.phases li b { color: var(--fg); }
+  .dec { display: grid; gap: 8px; }
+  .dec div { border-left: 2px solid var(--amber); padding: 2px 0 2px 10px; color: var(--mute); }
+  .dec div b { color: var(--fg); }
+  .note { font-size: 11.5px; color: var(--dim); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>News › Read — reviewing newsletters faster</h1>
+    <p class="lede">Today every newsletter is its own row, and its bullets sit behind a click — ten issues means ten expands, and the same story told by two issues is read twice. Each option below reorganises the <b>same summaries the app already writes</b> (no new model call, the digest and Gmail marking unchanged). Click an option; inside each, the Done / fold controls work. Content is illustrative, shaped like your queue on the screenshot (POLITICO 8 · THE MERGE 2, watchlist China · Iran · Ukraine, thread Congress).</p>
+  </header>
+
+  <div class="tabs" role="tablist" id="tabs">
+    <button class="tab" role="tab" data-v="topic"><b>A · By topic <span class="tag rec">Recommended</span></b><span>bullets pooled under what they are about</span></button>
+    <button class="tab" role="tab" data-v="day"><b>B · By day</b><span>one block per day, issues compact</span></button>
+    <button class="tab" role="tab" data-v="skim"><b>C · Skim</b><span>one deduped bullet list, keyboard</span></button>
+    <button class="tab" role="tab" data-v="series"><b>D · By series</b><span>newest issue of each, older folded</span></button>
+    <button class="tab" role="tab" data-v="plan"><b>Compare &amp; plan</b><span>trade-offs, phases, decisions</span></button>
+  </div>
+
+  <section class="opt" id="v-topic"></section>
+  <section class="opt" id="v-day" hidden></section>
+  <section class="opt" id="v-skim" hidden></section>
+  <section class="opt" id="v-series" hidden></section>
+
+  <section class="opt" id="v-plan" hidden>
+    <div class="card">
+      <h2>How the options compare</h2>
+      <div class="cmp"><table>
+        <tr><th></th><th>A · Topic</th><th>B · Day</th><th>C · Skim</th><th>D · Series</th></tr>
+        <tr><td>Clicks to read 10 issues</td><td class="y">0 (bullets open) + 1 Done per topic</td><td class="y">0 + 1 Done per day</td><td class="y">0, keyboard</td><td class="m">1 per series + folds</td></tr>
+        <tr><td>Same story told twice</td><td class="y">merged, “×2 issues”</td><td class="n">read twice</td><td class="y">merged</td><td class="n">read twice</td></tr>
+        <tr><td>Answers “what about China?”</td><td class="y">yes — one block</td><td class="n">no</td><td class="m">sorted, not grouped</td><td class="n">no</td></tr>
+        <tr><td>Answers “what did I miss Tuesday?”</td><td class="m">age on each bullet</td><td class="y">yes</td><td class="n">no</td><td class="m">partly</td></tr>
+        <tr><td>Keeps the issue’s own story</td><td class="m">source line on each bullet</td><td class="y">yes</td><td class="n">no</td><td class="y">yes</td></tr>
+        <tr><td>Works with what the app stores today</td><td class="y">yes</td><td class="y">yes</td><td class="y">yes</td><td class="m">needs the sender’s display name (not stored yet)</td></tr>
+      </table></div>
+      <p class="why"><b>Recommendation: A as the default, with a Topic / Day / Issue switch</b> (Issue = today’s list, kept for when you want the newsletter as written). Skim’s keyboard (j / k, x done, s save, o open) comes along inside the Topic view instead of being a fourth mode. Series stacking is left out: all eight POLITICO products share one source rule, so the app cannot yet tell Playbook from National Security Daily.</p>
+    </div>
+
+    <div class="card">
+      <h2>Plan</h2>
+      <ol class="phases">
+        <li><b>Pure grouping library</b> — <span class="mono">lib/newsletterGroups.ts</span>, tested: each <i>bullet</i> (not each issue) is filed under the first watchlist term it names, else the first thread it matches, else “Everything else”; bullets from different issues that say the same thing (word overlap ≥ 60 %) merge with “×N issues”; topics ordered by your watchlist order, then threads, then the rest; day buckets in your effective zone (TDY aware). Reuses <span class="mono">queueReason</span>’s word rules so a row’s chip and its group agree.</li>
+        <li><b>Done state that follows you</b> — Done on a group marks its bullets seen (cross-device, in the UI state store, pruned when the issue leaves the queue). An issue leaves the queue when every one of its bullets is seen — today’s hide, reached bullet by bullet. Undo for 20 s. The issue row’s × still hides the whole issue.</li>
+        <li><b>The views</b> — a Topic / Day / Issue switch in the queue header (remembered); topic and day blocks render bullets open; “Everything else” and routine series fold by default with their counts; ☆ on a bullet keeps it (the existing saved-bullet door); ↗ opens the issue in Gmail; the issue’s own row stays one click away (“open as written”).</li>
+        <li><b>Keyboard</b> — j / k move between bullets, x marks the group done, s saves, o opens the issue, Enter folds; ignored in inputs, only while News › Read is showing.</li>
+        <li><b>Verify</b> — unit tests on the grouping and merge rules; headless check of each view at desktop and phone width; the brief’s newsletter input, the digest and Gmail read-marking untouched.</li>
+      </ol>
+      <p class="note">Not changing: the summaries themselves, Catch me up, Clear queue, the “earned a place” rule (routine issues still fold), the never-opened-series prompt.</p>
+    </div>
+
+    <div class="card">
+      <h2>Decisions before building</h2>
+      <div class="dec">
+        <div><b>1 · Default view.</b> Topic (recommended) or Day. The other stays one click away.</div>
+        <div><b>2 · A bullet that names two topics</b> (China <i>and</i> Iran). File it once under the first in your watchlist order with “also Iran” beside it (recommended), or show it under both — complete, but read twice.</div>
+        <div><b>3 · Does Done on a topic count as reading the issue?</b> Recommended: an issue leaves the queue only when all of its bullets are seen, so an issue split across China and Everything else stays until both are done.</div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+// ── illustrative data, shaped like the screenshot's queue ────────────────
+const NOW = Date.UTC(2026, 11, 18, 14, 0);
+const H = 3600e3;
+const issues = [
+  { id: "a", src: "pol", subject: "GOP’s break with Trump fuels Dem oversight", ago: 5, bullets: [
+    "Democrats plan hearings on tariff exemptions granted to China-linked firms.",
+    "Three GOP senators join the call for an inspector-general review.",
+    "Friday’s appropriations deadline is still unresolved in Congress." ] },
+  { id: "b", src: "pol", subject: "Cuba ‘psyops’ are back", ago: 18, bullets: [
+    "Pentagon reviewing renewed influence operations aimed at Cuba, officials say.",
+    "China expands its signals-intelligence presence on the island, new imagery shows.",
+    "House Armed Services schedules a closed briefing for next week." ] },
+  { id: "c", src: "pol", subject: "Lutnick into the lion’s den", ago: 27, bullets: [
+    "Commerce secretary defends the export-control budget before a Senate panel.",
+    "Senators press on Iran sanctions enforcement against China-flagged tankers.",
+    "The chip export rule for China slips to January." ] },
+  { id: "d", src: "mer", subject: "Drone makers chase Army contracts", ago: 30, bullets: [
+    "Army opens a second tranche of small-UAS buys; eleven vendors qualify.",
+    "Two startups announce counter-drone tie-ups ahead of the award." ] },
+  { id: "e", src: "pol", subject: "DHS has a lot to do before the holidays", ago: 50, bullets: [
+    "CISA warns of China-linked intrusions into port logistics systems.",
+    "TSA expects record holiday volume with staffing below plan.",
+    "A funding lapse would furlough a third of the department." ] },
+  { id: "f", src: "pol", subject: "Dems take on Trump’s spending ploys", ago: 53, bullets: [
+    "House Democrats file a challenge to the pocket rescission package in Congress.",
+    "GAO opinion expected before the recess.",
+    "Vote count on the rescissions bill still short by four." ] },
+  { id: "g", src: "pol", subject: "G20 winners: Xi, Putin and … Armenia", ago: 75, bullets: [
+    "Putin’s video address on Ukraine dominated the G20 opening and rattled European delegations.",
+    "Xi secures language on trade that Beijing wanted from China’s partners.",
+    "Armenia and Azerbaijan sign a transit memorandum on the margins." ] },
+  { id: "h", src: "pol", subject: "Mike Johnson’s final floor test", ago: 79, bullets: [
+    "An Iran sanctions amendment rides on the defense bill vote.",
+    "The Speaker can lose only two votes on the rule." ] },
+  { id: "i", src: "pol", subject: "Putin video address rattles G20", ago: 98, bullets: [
+    "Putin’s video address on Ukraine rattled European delegations at the G20.",
+    "Ukraine ceasefire framework circulates; Kyiv says it was not consulted.",
+    "EU ministers object to the draft’s language on frozen assets." ] },
+  { id: "j", src: "mer", subject: "Defense tech funding round-up", ago: 101, bullets: [
+    "Q4 venture funding for defense tech is up 18 % on Q3.",
+    "Three space-sensing firms close Series B rounds." ] },
+];
+const WATCH = ["China", "Iran", "Ukraine"];
+const THREADS = [{ label: "Congress", words: ["congress"] }];
+const SRC = { pol: ["POLITICO", "s-pol"], mer: ["THE MERGE", "s-mer"] };
+
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const ageTxt = (h) => h < 24 ? `${h} h` : `${Math.floor(h / 24)} d`;
+const hl = (t, term) => term ? esc(t).replace(new RegExp(`\\b(${term})\\b`, "i"), "<mark>$1</mark>") : esc(t);
+const srcChip = (s) => `<span class="src ${SRC[s][1]}">${SRC[s][0]}</span>`;
+
+// ── grouping, as lib/newsletterGroups.ts would do it ────────────────────
+function topicOf(b) {
+  const lower = b.toLowerCase();
+  const hits = WATCH.filter((w) => new RegExp(`\\b${w.toLowerCase()}\\b`).test(lower));
+  if (hits.length) return { key: hits[0], kind: "watch", also: hits.slice(1) };
+  for (const th of THREADS) if (th.words.every((w) => lower.includes(w))) return { key: th.label, kind: "thread", also: [] };
+  return { key: "Everything else", kind: "none", also: [] };
+}
+const toks = (s) => new Set(s.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 3));
+function same(a, b) { const A = toks(a), B = toks(b); let i = 0; A.forEach((w) => B.has(w) && i++); return i / Math.min(A.size, B.size) >= 0.6; }
+
+function points() {
+  const out = [];
+  for (const is of issues) for (const b of is.bullets) {
+    const tp = topicOf(b);
+    const dup = out.find((p) => p.topic.key === tp.key && same(p.text, b));
+    if (dup) { dup.from.push(is); continue; }
+    out.push({ text: b, topic: tp, from: [is] });
+  }
+  return out;
+}
+
+function ptHtml(p, extra = "") {
+  const first = p.from[0];
+  const term = p.topic.kind === "watch" ? p.topic.key : p.topic.kind === "thread" ? "Congress" : null;
+  const also = p.topic.also.length ? ` <span class="also">also ${p.topic.also.join(", ")}</span>` : "";
+  const dup = p.from.length > 1 ? `<span class="x2">×${p.from.length} issues</span>` : "";
+  return `<li class="pt ${p.topic.kind !== "none" ? "hit" : ""} ${extra}"><span class="b"></span>
+    <div class="t">${hl(p.text, term)}${also}
+      <div class="from">${dup}${p.from.map((f) => `${srcChip(f.src)} <a>${esc(f.subject)}</a> <span class="age">${ageTxt(f.ago)}</span>`).join(" · ")}</div></div>
+    <div class="acts" title="save · open in Gmail"><span>☆</span><span>↗</span></div></li>`;
+}
+
+function header(view, extra = "") {
+  const seg = ["topic", "day", "issue"].map((v) => `<button class="${v === view ? "on" : ""}">${v}</button>`).join("");
+  return `<div class="qh"><h3>Newsletters</h3>${srcChip("pol")}<span class="mono" style="font-size:10px;color:#93c5fd">8</span> ${srcChip("mer")}<span class="mono" style="font-size:10px;color:#c4b5fd">2</span>
+    <span class="sub">10 issues · ${points().length} points · oldest 4 d</span>${extra}<span class="grow"></span>
+    <span class="seg">${seg}</span><button class="btn primary">Catch me up</button><button class="btn">✓ Done with all</button></div>`;
+}
+
+// Inside "Everything else" the points sit under their issue, so the fold
+// still reads as newsletters rather than one long list.
+function byIssue(pts) {
+  const seen = new Map();
+  for (const p of pts) { const k = p.from[0].id; if (!seen.has(k)) seen.set(k, []); seen.get(k).push(p); }
+  return [...seen.values()].map((list) => `<li class="pt" style="padding-bottom:0"><span></span><div class="t">${srcChip(list[0].from[0].src)} <b>${esc(list[0].from[0].subject)}</b> <span class="age">${ageTxt(list[0].from[0].ago)}</span></div><span></span></li>`
+    + list.map((p) => ptHtml(p).replace(/<div class="from">[\s\S]*?<\/div><\/div>/, "</div>")).join("")).join("");
+}
+
+// ── A · topic ──────────────────────────────────────────────────────────
+function renderTopic() {
+  const pts = points();
+  const order = [...WATCH, ...THREADS.map((t) => t.label), "Everything else"];
+  const groups = order.map((k) => ({ k, pts: pts.filter((p) => p.topic.key === k) })).filter((g) => g.pts.length);
+  const body = groups.map((g) => {
+    const kind = g.pts[0].topic.kind;
+    const issuesIn = new Set(g.pts.flatMap((p) => p.from.map((f) => f.id)));
+    const newest = Math.min(...g.pts.flatMap((p) => p.from.map((f) => f.ago)));
+    const chip = kind === "watch" ? `<span class="chip c-watch">⚑ ${g.k}</span>` : kind === "thread" ? `<span class="chip c-thread">thread · ${g.k}</span>` : `<span class="chip c-none">${g.k}</span>`;
+    const fold = kind === "none";
+    return `<div class="grp ${fold ? "folded" : ""}">
+      <div class="gh ${fold ? "fold" : ""}" data-fold>${chip}<span class="meta">${g.pts.length} point${g.pts.length > 1 ? "s" : ""} from ${issuesIn.size} issue${issuesIn.size > 1 ? "s" : ""} · newest ${ageTxt(newest)}</span>
+        ${fold ? `<span class="meta">— not on your watchlist or a thread · show ▾</span>` : ""}<span class="grow"></span>
+        <button class="btn done" data-done>✓ Done · ${g.k}</button></div>
+      <ul class="pts">${fold ? byIssue(g.pts) : g.pts.map((p) => ptHtml(p)).join("")}</ul>
+      <div class="donebar">Done marks ${g.pts.length > 1 ? `these ${g.pts.length} points` : "this point"} seen. An issue leaves the queue once all its points are seen.</div></div>`;
+  }).join("");
+  document.getElementById("v-topic").innerHTML = `
+    <p class="why"><b>Every bullet is filed under what it is about.</b> The issue “Lutnick into the lion’s den” splits: its chip-rule point lands under China, its tanker point under China with “also Iran”, the rest under Everything else. The two Putin-video bullets from different issues merge into one point (“×2 issues”). Bullets are open; one Done clears a topic. Each point keeps its source line, so the issue is one click away.</p>
+    <div class="pc"><div><h4>Gains</h4><ul><li>Read by subject: “what about China this week” is one block</li><li>Duplicates across issues collapse</li><li>Routine material folds, with its count</li></ul></div>
+    <div><h4>Costs</h4><ul><li>An issue’s own story is broken up (kept a click away)</li><li>Grouping is only as good as the watchlist and threads: here 15 of 26 points land in “Everything else” (shown by issue when opened)</li></ul></div></div>
+    <div class="q">${header("topic")}${body}</div>`;
+}
+
+// ── B · day ────────────────────────────────────────────────────────────
+function renderDay() {
+  const buckets = [["Today · Fri 18 Dec", 0, 14], ["Yesterday · Thu 17", 14, 38], ["Wed 16", 38, 62], ["Tue 15", 62, 86], ["Mon 14", 86, 200]];
+  const body = buckets.map(([name, lo, hi]) => {
+    const list = issues.filter((i) => i.ago >= lo && i.ago < hi);
+    if (!list.length) return "";
+    const rows = list.map((is) => {
+      const tps = [...new Set(is.bullets.map((b) => topicOf(b)).filter((t) => t.kind !== "none").map((t) => t.key))];
+      const chips = tps.map((t) => WATCH.includes(t) ? `<span class="chip c-watch">⚑ ${t}</span>` : `<span class="chip c-thread">thread · ${t}</span>`).join(" ") || `<span class="chip c-none">routine</span>`;
+      return `<div class="issue"><div><div class="head">${srcChip(is.src)} <b>${esc(is.subject)}</b> ${chips} <span class="age">${ageTxt(is.ago)}</span></div>
+        <ul>${is.bullets.map((b) => { const t = topicOf(b); return `<li>${hl(b, t.kind === "watch" ? t.key : null)}</li>`; }).join("")}</ul></div>
+        <div class="acts" style="color:var(--faint)">☆ ↗ ×</div></div>`;
+    }).join("");
+    return `<div class="day grp"><div class="gh"><span class="name">${name}</span><span class="meta">${list.length} issue${list.length > 1 ? "s" : ""} · ${list.reduce((n, i) => n + i.bullets.length, 0)} points</span><span class="grow"></span><button class="btn done" data-done>✓ Done with this day</button></div><div class="pts">${rows}</div></div>`;
+  }).join("");
+  document.getElementById("v-day").innerHTML = `
+    <p class="why"><b>One block per day, newest first, every issue’s bullets open.</b> Suited to catching up after time away: “Done with Tuesday” clears four issues at once. Topics show as chips; the Putin video is still read twice (Tue and Mon).</p>
+    <div class="pc"><div><h4>Gains</h4><ul><li>Matches how mail arrives; easy “where was I”</li><li>The issue stays whole</li><li>One Done per day</li></ul></div>
+    <div><h4>Costs</h4><ul><li>No pooling by subject</li><li>Duplicates across days stay</li><li>A busy day is still a long block</li></ul></div></div>
+    <div class="q">${header("day")}${body}</div>`;
+}
+
+// ── C · skim ───────────────────────────────────────────────────────────
+function renderSkim() {
+  const pts = points().sort((a, b) => (a.topic.kind === "none") - (b.topic.kind === "none") || Math.min(...a.from.map((f) => f.ago)) - Math.min(...b.from.map((f) => f.ago)));
+  const body = pts.map((p, i) => ptHtml(p, i < 3 ? "seen" : i === 3 ? "cur" : "")).join("");
+  document.getElementById("v-skim").innerHTML = `
+    <p class="why"><b>One list of every point, deduped, watchlist and thread points first, newest first.</b> The keyboard drives it: <span class="kbd">j</span> <span class="kbd">k</span> move, <span class="kbd">x</span> seen, <span class="kbd">s</span> save, <span class="kbd">o</span> open the issue. Seen points dim; a progress bar says how far through you are. (Today’s “≡ Bullets” mode is the un-deduped, un-keyed version of this.)</p>
+    <div class="pc"><div><h4>Gains</h4><ul><li>Fastest for a known routine</li><li>Duplicates merge</li></ul></div>
+    <div><h4>Costs</h4><ul><li>No structure: China and Congress interleave</li><li>Mostly a keyboard habit; on a phone it is a long list</li></ul></div></div>
+    <div class="q">${header("skim", `<span class="prog"><i style="width:${Math.round(300/pts.length)}%"></i></span><span class="sub">3 of ${pts.length} seen</span>`)}<ul class="pts">${body}</ul></div>`;
+}
+
+// ── D · series ─────────────────────────────────────────────────────────
+function renderSeries() {
+  const series = [
+    ["National Security Daily", "pol", ["b", "e"]],
+    ["Playbook", "pol", ["a", "f", "h"]],
+    ["Morning Trade", "pol", ["c", "g", "i"]],
+    ["The Merge", "mer", ["d", "j"]],
+  ];
+  const by = Object.fromEntries(issues.map((i) => [i.id, i]));
+  const body = series.map(([name, src, ids]) => {
+    const [top, ...old] = ids.map((id) => by[id]);
+    return `<div class="grp stack"><div class="gh">${srcChip(src)}<span class="name">${name}</span><span class="meta">${ids.length} issues · newest ${ageTxt(top.ago)}</span><span class="grow"></span><button class="btn done" data-done>✓ Done · series</button></div>
+      <div class="issue"><div><div class="head"><b>${esc(top.subject)}</b> <span class="age">${ageTxt(top.ago)}</span></div><ul>${top.bullets.map((b) => `<li>${esc(b)}</li>`).join("")}</ul></div><div class="acts" style="color:var(--faint)">☆ ↗</div></div>
+      ${old.length ? `<div class="older">▾ ${old.length} older: ${old.map((o) => `${esc(o.subject)} (${ageTxt(o.ago)})`).join(" · ")} — superseded by the newest, open to read</div>` : ""}</div>`;
+  }).join("");
+  document.getElementById("v-series").innerHTML = `
+    <p class="why"><b>One stack per newsletter product, newest issue open, older ones folded as superseded.</b> Good for dailies where yesterday’s issue is stale. <b>Caveat:</b> all eight POLITICO issues come in under one source rule today; telling Playbook from National Security Daily needs the sender’s display name stored with each summary (a small server change) — the product names here are assumed.</p>
+    <div class="pc"><div><h4>Gains</h4><ul><li>Stale dailies get out of the way</li><li>Each issue stays whole</li></ul></div>
+    <div><h4>Costs</h4><ul><li>Needs new data (sender name per issue)</li><li>A folded older issue can hide the only mention of a topic</li><li>No pooling by subject</li></ul></div></div>
+    <div class="q">${header("issue")}${body}</div>`;
+}
+
+renderTopic(); renderDay(); renderSkim(); renderSeries();
+
+// ── interactions ──────────────────────────────────────────────────────
+document.addEventListener("click", (e) => {
+  const done = e.target.closest("[data-done]");
+  if (done) { e.stopPropagation(); const g = done.closest(".grp"); g.classList.toggle("isdone"); done.textContent = g.classList.contains("isdone") ? "↶ Undo" : done.dataset.label || done.textContent; return; }
+  const fold = e.target.closest("[data-fold]");
+  if (fold && fold.classList.contains("fold")) fold.closest(".grp").classList.toggle("folded");
+});
+document.querySelectorAll("[data-done]").forEach((b) => b.dataset.label = b.textContent);
+const views = ["topic", "day", "skim", "series", "plan"];
+function show(v) {
+  if (!views.includes(v)) v = "topic";
+  views.forEach((x) => { document.getElementById("v-" + x).hidden = x !== v; });
+  document.querySelectorAll(".tab").forEach((t) => t.setAttribute("aria-selected", String(t.dataset.v === v)));
+}
+document.getElementById("tabs").addEventListener("click", (e) => { const t = e.target.closest(".tab"); if (t) { show(t.dataset.v); history.replaceState(null, "", "#" + t.dataset.v); } });
+show(location.hash.slice(1));
+</script>
+</body>
+</html>
