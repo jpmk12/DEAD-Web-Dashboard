@@ -1,0 +1,820 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glance review</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #050914; --panel: #0d1424; --panel2: #0a1120; --line: #1e293b; --line2: #273449;
+    --fg: #e2e8f0; --mute: #94a3b8; --dim: #64748b; --faint: #475569;
+    --sky: #7dd3fc; --amber: #fbbf24; --red: #f87171; --emerald: #34d399; --violet: #c4b5fd; --blue: #60a5fa;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 13px/1.5 Inter, system-ui, sans-serif; padding-block: 28px 72px; padding-inline: 16px; }
+  .wrap { max-width: 1200px; margin: 0 auto; display: grid; gap: 22px; }
+  h1 { font-size: 21px; margin: 0; text-wrap: balance; letter-spacing: -.01em; }
+  h2 { font-size: 16px; margin: 0; text-wrap: balance; }
+  h3 { font-size: 13px; margin: 0; }
+  p { margin: 0; }
+  .lede { color: var(--mute); max-width: 86ch; margin-top: 6px; }
+  .mono { font-family: "JetBrains Mono", ui-monospace, monospace; }
+  .mute { color: var(--mute); } .dim { color: var(--dim); } .faint { color: var(--faint); }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  a { color: var(--sky); text-decoration: none; }
+  .tabular { font-variant-numeric: tabular-nums; }
+
+  /* page tabs */
+  .tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+  .tab { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 9px 14px; text-align: left; min-width: 0; }
+  .tab b { display: block; font-size: 13px; }
+  .tab span { display: block; font-size: 11px; color: var(--dim); }
+  .tab[aria-selected="true"] { border-color: var(--emerald); background: rgba(52,211,153,.08); }
+  .tab .tag { display: inline-block; }
+  .tag { font-size: 9.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line2); color: var(--mute); margin-left: 6px; vertical-align: 1px; white-space: nowrap; }
+  .tag.rec { color: #052e16; background: var(--emerald); border-color: var(--emerald); }
+
+  .section { display: grid; gap: 14px; }
+  .card { background: rgba(15,23,42,.55); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; min-width: 0; }
+  .k { font-size: 10px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; color: var(--dim); }
+  .note { font-size: 11px; color: var(--dim); }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  @media (max-width: 860px) { .grid2, .grid3 { grid-template-columns: 1fr; } }
+  ul.tight { margin: 4px 0 0; padding-left: 18px; color: var(--mute); }
+  ul.tight li { margin: 2px 0; }
+  ul.tight b { color: var(--fg); font-weight: 600; }
+
+  /* verdict */
+  .verdict { border-color: rgba(248,113,113,.35); background: linear-gradient(180deg, rgba(248,113,113,.06), rgba(15,23,42,.55)); }
+  .verdict h2 { font-size: 18px; }
+  .reasons { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 12px; }
+  @media (max-width: 860px) { .reasons { grid-template-columns: 1fr; } }
+  .reason { border: 1px solid var(--line); border-radius: 10px; padding: 11px 13px; background: rgba(2,6,23,.4); min-width: 0; }
+  .reason .n { font-family: "JetBrains Mono", monospace; font-size: 11px; color: var(--red); font-weight: 700; }
+  .reason h3 { margin: 2px 0 4px; }
+  .reason p { color: var(--mute); font-size: 12px; }
+
+  /* first-screen diagram */
+  .fold { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+  @media (max-width: 720px) { .fold { grid-template-columns: 1fr; } }
+  .stack { position: relative; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #03060f; }
+  .blk { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 10px; font-size: 11px; color: #cbd5e1; border-bottom: 1px solid rgba(255,255,255,.04); min-width: 0; }
+  .blk span:last-child { color: var(--dim); font-size: 10px; white-space: nowrap; }
+  .b-chrome { background: #0b1220; color: var(--dim); }
+  .b-plain { background: #0d1526; }
+  .b-empty { background: repeating-linear-gradient(135deg, #0b1220 0 6px, #0e1628 6px 12px); color: var(--dim); }
+  .b-alert { background: rgba(248,113,113,.14); color: #fecaca; }
+  .b-news { background: rgba(52,211,153,.10); color: #a7f3d0; }
+  .b-you { background: rgba(196,181,253,.10); color: #ddd6fe; }
+  .foldline { position: absolute; left: 0; right: 0; border-top: 2px dashed var(--amber); }
+  .foldline span { position: absolute; right: 6px; top: -18px; font-size: 10px; color: var(--amber); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; background: #03060f; padding: 0 4px; }
+  .below { opacity: .45; }
+
+  /* tables */
+  .tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .tbl th { text-align: left; font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); font-weight: 700; padding: 6px 10px; border-bottom: 1px solid var(--line2); white-space: nowrap; }
+  .tbl td { padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; color: var(--mute); }
+  .tbl td b { color: var(--fg); font-weight: 600; }
+  .tbl tr:last-child td { border-bottom: 0; }
+  .scroll { overflow-x: auto; }
+  .v { display: inline-block; font-size: 9.5px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; padding: 2px 7px; border-radius: 5px; white-space: nowrap; }
+  .v-keep { color: #6ee7b7; background: rgba(52,211,153,.1); border: 1px solid rgba(52,211,153,.3); }
+  .v-change { color: #7dd3fc; background: rgba(56,189,248,.1); border: 1px solid rgba(56,189,248,.3); }
+  .v-rebuild { color: #fde68a; background: rgba(251,191,36,.12); border: 1px solid rgba(251,191,36,.4); }
+  .v-fix { color: #fca5a5; background: rgba(248,113,113,.1); border: 1px solid rgba(248,113,113,.35); }
+  .v-cut { color: #cbd5e1; background: rgba(100,116,139,.15); border: 1px solid rgba(100,116,139,.4); }
+  .v-move { color: #ddd6fe; background: rgba(167,139,250,.1); border: 1px solid rgba(167,139,250,.35); }
+
+  .dots { display: flex; flex-wrap: wrap; gap: 3px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+  .d-r { background: #ef4444; } .d-a { background: #f59e0b; } .d-g { background: #10b981; } .d-u { background: #64748b; } .d-q { background: #1e293b; }
+
+  /* ===== App replica ===== */
+  .app { background: #050914; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+  .appbar { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: #070c18; flex-wrap: wrap; }
+  .logo { width: 22px; height: 22px; border-radius: 6px; border: 1px solid #134e4a; background: #04211d; display: grid; place-items: center; color: var(--emerald); font-size: 9px; }
+  .appname { font-weight: 800; letter-spacing: .14em; font-size: 12px; }
+  .navrow { display: flex; gap: 18px; padding: 8px 16px 0; border-bottom: 1px solid var(--line); font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--dim); overflow-x: auto; }
+  .navrow span { padding-bottom: 8px; white-space: nowrap; }
+  .navrow .on { color: var(--emerald); border-bottom: 2px solid var(--emerald); }
+  .navrow i { font-style: normal; font-size: 9px; background: #f59e0b; color: #1c1300; border-radius: 999px; padding: 0 5px; margin-left: 4px; }
+  .appbody { padding: 16px; display: grid; gap: 14px; position: relative; }
+
+  /* compact header */
+  .hdr { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 18px; }
+  .hdr h2 { font-size: 18px; }
+  .hdr .date { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--mute); }
+  .clockrow { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; justify-content: flex-end; }
+  .ck { border: 1px solid var(--line); border-radius: 8px; padding: 3px 9px; background: #0a1120; display: flex; align-items: baseline; gap: 6px; font-size: 10px; color: var(--dim); white-space: nowrap; }
+  .ck b { font-family: "JetBrains Mono", monospace; font-size: 14px; color: #f1f5f9; font-weight: 700; }
+  .ck.z { border-color: rgba(52,211,153,.4); } .ck.z b { color: var(--emerald); }
+  .ck.dev { border-color: rgba(56,189,248,.45); }
+  .ck .ph { font-size: 10px; }
+  .where { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; border: 1px solid var(--line); border-radius: 10px; padding: 7px 12px; background: #0a1120; font-size: 11.5px; color: #cbd5e1; }
+  .where .k { color: var(--sky); }
+  .cat { font-family: "JetBrains Mono", monospace; font-size: 9.5px; font-weight: 700; padding: 0 5px; border-radius: 4px; border: 1px solid; }
+  .cat-ifr { color: #fca5a5; border-color: rgba(248,113,113,.5); background: rgba(248,113,113,.08); }
+  .cat-vfr { color: #6ee7b7; border-color: rgba(52,211,153,.45); background: rgba(52,211,153,.08); }
+  .sep { width: 1px; height: 14px; background: var(--line2); }
+
+  /* ===== RIGHT NOW (recommended A) ===== */
+  .rn { border: 1px solid var(--line2); border-radius: 14px; background: linear-gradient(180deg, #0b1324, #080e1c); overflow: hidden; }
+  .rn-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  .rn-title { font-size: 11px; font-weight: 800; letter-spacing: .2em; text-transform: uppercase; color: #e2e8f0; }
+  .rn-head .meta { font-size: 11px; color: var(--dim); }
+  .pager { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: #fecaca; border: 1px solid rgba(248,113,113,.4); background: rgba(248,113,113,.07); border-radius: 999px; padding: 2px 10px; white-space: nowrap; }
+
+  .lead { padding: 10px 14px 12px; border-bottom: 1px solid var(--line); display: grid; gap: 6px; }
+  .lead-k { font-size: 10px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; color: var(--amber); }
+  .li { display: grid; grid-template-columns: 22px 70px minmax(0,1fr) auto; align-items: start; gap: 10px; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--line); background: rgba(2,6,23,.45); }
+  .li.r { border-color: rgba(248,113,113,.45); background: rgba(248,113,113,.07); }
+  .li.a { border-color: rgba(251,191,36,.35); background: rgba(251,191,36,.05); }
+  .li .num { font-family: "JetBrains Mono", monospace; font-weight: 700; color: var(--dim); font-size: 12px; padding-top: 1px; }
+  .li .dom { font-size: 9.5px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--mute); padding-top: 3px; }
+  .li .what { min-width: 0; }
+  .li .what b { font-size: 14px; color: #fff; }
+  .li .what .sub { display: block; font-size: 11.5px; color: var(--mute); margin-top: 1px; }
+  .li .door { font-size: 11px; font-weight: 700; color: var(--sky); white-space: nowrap; padding-top: 2px; }
+  .new { font-size: 9px; font-weight: 800; letter-spacing: .1em; color: #fecaca; background: rgba(239,68,68,.25); border-radius: 4px; padding: 1px 5px; margin-left: 6px; vertical-align: 2px; white-space: nowrap; }
+  .new.amb { color: #fde68a; background: rgba(245,158,11,.22); }
+  .std { font-size: 9px; font-weight: 800; letter-spacing: .1em; color: var(--mute); border: 1px solid var(--line2); border-radius: 4px; padding: 0 5px; margin-left: 6px; vertical-align: 2px; white-space: nowrap; }
+  @media (max-width: 640px) { .li { grid-template-columns: 18px minmax(0,1fr); } .li .dom { grid-column: 2; padding-top: 0; } .li .what { grid-column: 2; } .li .door { grid-column: 2; } }
+
+  .rn-body { display: grid; grid-template-columns: 1fr; gap: 0; }
+  .rn-body.side { grid-template-columns: minmax(0,1fr) 270px; }
+  @media (max-width: 900px) { .rn-body.side { grid-template-columns: 1fr; } }
+  .world { padding: 12px 14px; align-items: start; align-content: start; display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap: 8px; }
+  @media (max-width: 1100px) { .world { grid-template-columns: repeat(3, minmax(0,1fr)); } }
+  @media (max-width: 640px) { .world { grid-template-columns: repeat(2, minmax(0,1fr)); } }
+  .t { border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; background: rgba(15,23,42,.5); display: grid; gap: 3px; align-content: start; min-width: 0; text-align: left; }
+  .t .lab { display: flex; align-items: center; gap: 6px; font-size: 9px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; color: var(--dim); }
+  .t .lab .cnt { margin-left: auto; letter-spacing: .04em; font-weight: 700; color: var(--faint); }
+  .t .val { font-size: 16px; font-weight: 800; line-height: 1.2; }
+  .t .s1 { font-size: 11px; color: #cbd5e1; line-height: 1.35; }
+  .t .s2 { font-size: 10.5px; color: var(--dim); line-height: 1.35; }
+  .t.r { border-color: rgba(239,68,68,.55); background: rgba(239,68,68,.07); } .t.r .val { color: #fca5a5; }
+  .t.ro { border-color: rgba(239,68,68,.45); background: transparent; } .t.ro .val { color: #fca5a5; }
+  .t.a { border-color: rgba(245,158,11,.5); background: rgba(245,158,11,.05); } .t.a .val { color: #fcd34d; }
+  .t.ao { border-color: rgba(245,158,11,.35); background: transparent; } .t.ao .val { color: #fcd34d; }
+  .t.u { border-color: #475569; background: rgba(30,41,59,.35); } .t.u .val { color: #cbd5e1; }
+  .t.g { border-color: rgba(16,185,129,.3); } .t.g .val { color: #6ee7b7; }
+  .t.q { border-color: var(--line); } .t.q .val { color: var(--mute); }
+  .t.v { border-color: rgba(167,139,250,.45); background: rgba(167,139,250,.06); } .t.v .val { color: #ddd6fe; }
+  .up { color: #fca5a5; font-weight: 700; } .dn { color: #6ee7b7; font-weight: 700; }
+  .leds { display: grid; grid-template-columns: auto 1fr; gap: 2px 6px; font-size: 10px; color: var(--mute); margin-top: 2px; align-items: center; }
+  .leds .mono { font-size: 10px; }
+  .led5 { display: flex; gap: 2px; } .led5 i { width: 7px; height: 7px; border-radius: 2px; display: inline-block; }
+  .skill { font-size: 9px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--mute); border: 1px dashed var(--line2); border-radius: 4px; padding: 0 5px; white-space: nowrap; }
+
+  .yours { border-top: 1px solid var(--line); padding: 10px 14px; display: grid; grid-template-columns: 70px repeat(4, minmax(0,1fr)); gap: 7px; align-items: start; background: rgba(76,29,149,.05); }
+  .yours .yk { padding-top: 7px; }
+  .yours .yk span { display: none; }
+  @media (max-width: 900px) { .yours { grid-template-columns: 1fr 1fr; } .yours .yk { grid-column: 1 / -1; padding-top: 0; } }
+  .side .yours { border-top: 0; border-left: 1px solid var(--line); grid-template-columns: 1fr; padding: 12px 14px; }
+  .side .yours .yk { grid-column: auto; padding-top: 0; }
+  @media (max-width: 900px) { .side .yours { border-left: 0; border-top: 1px solid var(--line); } }
+  .phone .yours { grid-template-columns: 1fr; }
+  .yk { font-size: 10px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; color: var(--violet); display: flex; align-items: center; gap: 6px; }
+  .yk span { margin-left: auto; font-size: 10px; letter-spacing: .04em; color: var(--dim); font-weight: 600; text-transform: none; }
+  .yr { display: grid; grid-template-columns: 62px minmax(0,1fr); min-width: 0; gap: 8px; align-items: baseline; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: rgba(2,6,23,.35); }
+  .yr .yl { font-size: 9.5px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); }
+  .yr .yv { font-size: 12px; color: #e9d5ff; font-weight: 700; }
+  .yr .yv.red { color: #fca5a5; }
+  .yr .ys { display: block; font-size: 10.5px; color: var(--mute); font-weight: 400; }
+
+  .since { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 9px 14px; border-top: 1px solid var(--line); background: rgba(2,6,23,.35); font-size: 11px; color: var(--mute); }
+  .since .k { color: var(--sky); }
+  .chip { font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line2); white-space: nowrap; background: transparent; }
+  .chip.w { color: #fca5a5; border-color: rgba(248,113,113,.4); }
+  .chip.b { color: #6ee7b7; border-color: rgba(52,211,153,.35); }
+  .chip.d { color: #cbd5e1; border-color: #475569; border-style: dashed; }
+  .chip.n { color: #fde68a; border-color: rgba(251,191,36,.35); }
+  .since .open { background: none; border: 0; padding: 0; margin-left: auto; color: var(--sky); font-weight: 700; white-space: nowrap; }
+  .moved { border-top: 1px solid var(--line); padding: 8px 14px 12px; display: grid; gap: 3px; }
+  .mv { display: grid; grid-template-columns: 82px 58px minmax(0,1fr) auto; gap: 8px; align-items: center; font-size: 11.5px; color: #cbd5e1; padding: 3px 0; }
+  .mv .dirc { font-size: 9px; font-weight: 800; letter-spacing: .08em; padding: 1px 6px; border-radius: 4px; text-align: center; white-space: nowrap; }
+  .mv .src { font-size: 9px; font-weight: 700; letter-spacing: .12em; color: var(--dim); }
+  .dw { color: #fca5a5; background: rgba(239,68,68,.14); border: 1px solid rgba(239,68,68,.4); }
+  .db { color: #6ee7b7; background: rgba(16,185,129,.1); border: 1px solid rgba(16,185,129,.35); }
+  .dd { color: #cbd5e1; border: 1px dashed #64748b; }
+  .mvg { font-size: 9.5px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); margin-top: 6px; }
+  @media (max-width: 560px) { .mv { grid-template-columns: 74px minmax(0,1fr); } .mv .src, .mv .tm { display: none; } }
+
+  /* option B list */
+  .ledbar { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  .lb { display: inline-flex; align-items: center; gap: 6px; font-size: 10.5px; color: var(--mute); border: 1px solid var(--line); border-radius: 999px; padding: 2px 9px; white-space: nowrap; }
+  .lb b { color: #f1f5f9; }
+  .rl { display: grid; grid-template-columns: 12px 64px minmax(0,1.2fr) minmax(0,1.6fr) 74px 70px; gap: 10px; align-items: baseline; padding: 8px 14px; border-bottom: 1px solid var(--line); font-size: 12px; }
+  .rl .w { color: #fff; font-weight: 700; }
+  .rl .why { color: var(--mute); font-size: 11.5px; }
+  .rl .since2 { font-size: 10.5px; color: var(--dim); white-space: nowrap; }
+  .rl .door { font-size: 11px; color: var(--sky); font-weight: 700; text-align: right; white-space: nowrap; }
+  .rl.head { font-size: 9.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); font-weight: 700; padding-block: 6px; }
+  .rl.std2 { opacity: .62; }
+  .scroll-rl { overflow-x: auto; } .scroll-rl > div { min-width: 760px; }
+
+  /* option C */
+  .ctiles { align-items: start; display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 8px; padding: 12px 14px; }
+  @media (max-width: 760px) { .ctiles { grid-template-columns: 1fr 1fr; } }
+  .ct .list { margin: 4px 0 0; padding: 0; list-style: none; display: grid; gap: 2px; font-size: 11px; color: #cbd5e1; }
+  .ct .list li { display: flex; gap: 6px; align-items: baseline; min-width: 0; }
+  .ct .list li span:last-child { margin-left: auto; color: var(--dim); font-size: 10px; white-space: nowrap; }
+
+  /* option panel */
+  .optrow { display: flex; flex-wrap: wrap; gap: 8px; }
+  .pc { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 18px; font-size: 12px; }
+  .pc div { min-width: 0; }
+  .pc h4 { margin: 0 0 2px; font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); }
+  .pc ul { margin: 0; padding-left: 16px; color: var(--mute); }
+  @media (max-width: 720px) { .pc { grid-template-columns: 1fr; } }
+
+  /* states gallery */
+  .states { display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap: 8px; }
+  @media (max-width: 860px) { .states { grid-template-columns: 1fr 1fr; } }
+  .skel { height: 8px; border-radius: 4px; background: linear-gradient(90deg, #1e293b, #273449, #1e293b); }
+
+  /* phone */
+  .phone-wrap { display: flex; flex-wrap: wrap; gap: 22px; align-items: flex-start; }
+  .phone { width: 360px; max-width: 100%; border: 10px solid #111827; border-radius: 34px; background: #050914; overflow: hidden; box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+  .phone .pbar { height: 22px; display: flex; justify-content: space-between; padding: 4px 18px 0; font-size: 10px; color: var(--mute); }
+  .phone .pin { padding: 8px 10px 14px; display: grid; gap: 8px; }
+  .phone .world { grid-template-columns: 1fr 1fr; padding: 8px; }
+  .phone .li { grid-template-columns: 16px minmax(0,1fr); padding: 7px 8px; }
+  .phone .li .dom, .phone .li .what, .phone .li .door { grid-column: 2; padding-top: 0; }
+  .phone .li .what b { font-size: 13px; }
+
+  /* plan */
+  .phase { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .phase-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; padding: 10px 14px; background: #0b1324; border-bottom: 1px solid var(--line); }
+  .phase-h .pn { font-family: "JetBrains Mono", monospace; font-weight: 700; color: var(--emerald); }
+  .phase-h .size { margin-left: auto; font-size: 11px; color: var(--dim); }
+  .phase ol { margin: 0; padding: 10px 14px 12px 34px; display: grid; gap: 7px; color: var(--mute); font-size: 12px; }
+  .phase ol b { color: var(--fg); font-weight: 600; }
+  .phase code { font-family: "JetBrains Mono", monospace; font-size: 11px; color: #a5b4fc; }
+  .dec { display: grid; grid-template-columns: 28px minmax(0,1fr); gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .dec:last-child { border-bottom: 0; }
+  .dec .dn2 { font-family: "JetBrains Mono", monospace; font-weight: 700; color: var(--amber); }
+  .dec p { color: var(--mute); font-size: 12px; }
+  .dec p b { color: var(--fg); }
+  .rec { color: var(--emerald); font-weight: 700; }
+
+  /* proposed page extras */
+  .newsc { border: 1px solid rgba(52,211,153,.3); border-radius: 12px; background: linear-gradient(180deg, rgba(16,185,129,.06), rgba(15,23,42,.5)); overflow: hidden; }
+  .newsc .nh { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  .newsc .nh .k { color: var(--emerald); }
+  .newsc .head2 { padding: 10px 14px 4px; font-size: 15px; font-weight: 700; color: #fff; text-wrap: balance; }
+  .newsc .cols { display: grid; grid-template-columns: 1.3fr 1fr; gap: 14px; padding: 6px 14px 12px; }
+  @media (max-width: 760px) { .newsc .cols { grid-template-columns: 1fr; } }
+  .newsc ul { margin: 4px 0 0; padding-left: 16px; color: #cbd5e1; font-size: 12px; display: grid; gap: 3px; }
+  .threads { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 14px; border-top: 1px solid var(--line); font-size: 10.5px; }
+  .thr { color: #fde68a; border: 1px solid rgba(251,191,36,.3); border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+  .fold1 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; border: 1px solid var(--line); border-radius: 10px; padding: 9px 14px; background: rgba(15,23,42,.45); font-size: 12px; color: var(--mute); }
+  .fold1 b { color: #e2e8f0; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; }
+  .fold1 .open { margin-left: auto; color: var(--sky); font-weight: 700; font-size: 11px; white-space: nowrap; }
+  .act { display: grid; grid-template-columns: 18px minmax(0,1fr) auto; gap: 10px; align-items: baseline; padding: 7px 12px; border-bottom: 1px solid var(--line); font-size: 12.5px; color: #e2e8f0; }
+  .act .sub { display: block; font-size: 11px; color: var(--dim); }
+  .act .od { font-size: 10px; font-weight: 800; color: #f87171; letter-spacing: .08em; white-space: nowrap; }
+  .act .nm { font-size: 10px; font-weight: 800; color: var(--violet); letter-spacing: .08em; white-space: nowrap; }
+  .marker { position: absolute; left: 0; right: 0; border-top: 2px dashed var(--amber); pointer-events: none; }
+  @media (max-width: 900px) { .marker { display: none; } }
+  .marker span { position: absolute; right: 10px; top: -19px; font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--amber); background: #050914; padding: 0 6px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div class="k">Glance · review · mockups and plan · no code changed</div>
+    <h1>Does Glance tell you the big news and alerts of the day?</h1>
+    <p class="lede">I studied your capture section by section: the Dec 17 data printed on the 19th, plus the Dec 19 screenshot. These pages hold what I found, three ways to rebuild <b>Right Now</b> (the focus of this pass), the full page as proposed, and a phased plan. Names and levels come from your capture. Where a detail the capture didn't show was needed to make a tile read (an airfield's weather driver, how many days a red has stood), it is marked <span class="mono">illustrative</span>.</p>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="Review pages">
+    <button class="tab" role="tab" data-tab="findings" aria-selected="true"><b>1 · Findings</b><span>verdict, first screen, repeats, bugs, every section</span></button>
+    <button class="tab" role="tab" data-tab="rightnow" aria-selected="false"><b>2 · Right Now <span class="tag rec">focus</span></b><span>three options, tile spec, states, phone</span></button>
+    <button class="tab" role="tab" data-tab="page" aria-selected="false"><b>3 · Proposed page</b><span>the whole Glance, new order</span></button>
+    <button class="tab" role="tab" data-tab="plan" aria-selected="false"><b>4 · Plan</b><span>phases, files, checks, decisions</span></button>
+  </nav>
+
+  <!-- ===================================================== FINDINGS -->
+  <section class="section" data-pane="findings">
+
+    <div class="card verdict">
+      <div class="k" style="color:var(--red)">Verdict</div>
+      <h2>Not yet. Everything you need is on the page, but nothing on it says "this is the one".</h2>
+      <div class="reasons">
+        <div class="reason"><span class="n">01</span><h3>The first screen has no alert on it</h3><p>On your screenshot, the clocks, Where-you-are, a brief that hasn't generated and two empty calendar panels fill the whole first screen. <b>Right Now</b> starts at the bottom edge with its tiles cut off. Breaking &amp; critical, the only news list, is the second-to-last section on the page.</p></div>
+        <div class="reason"><span class="n">02</span><h3>Everything is coloured, so nothing stands out</h3><p>6 of 8 Right Now tiles are red or amber. Below them are 4 "worse" rows, 5 red or amber conflict rows, 15 amber or red reach rows and 3 red "overdue" tasks: about 35 coloured marks. A red that has stood for weeks (Russia–Ukraine, Yemen) looks exactly like one that appeared overnight.</p></div>
+        <div class="reason"><span class="n">03</span><h3>The news half is missing or buried</h3><p>The brief read "being generated" in both captures, two days apart, with no time and no fallback. The headlines under Breaking &amp; critical aren't critical (Italian fashion-house ransomware, a jet-trainer bid), and each one's ✦ Thesis button doubles its height.</p></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="k">What fits on your first screen</div>
+      <p class="mute" style="margin:4px 0 12px">Heights are proportional to your 1,091-px screenshot. The amber line is the bottom of the window.</p>
+      <div class="fold">
+        <div>
+          <h3 style="margin-bottom:6px">Today</h3>
+          <div class="stack" style="height:330px">
+            <div class="blk b-chrome" style="height:44px"><span>App bar + tabs</span><span>148 px</span></div>
+            <div class="blk b-plain" style="height:37px"><span>Greeting · date (stale: says Thursday)</span><span>122</span></div>
+            <div class="blk b-plain" style="height:55px"><span>Six clocks</span><span>183</span></div>
+            <div class="blk b-plain" style="height:35px"><span>Where you are</span><span>115</span></div>
+            <div class="blk b-empty" style="height:23px"><span>Brief: "being generated"</span><span>75</span></div>
+            <div class="blk b-empty" style="height:51px"><span>Today / Tomorrow: nothing on the calendar</span><span>170</span></div>
+            <div class="blk b-alert" style="height:30px"><span>Right Now (cut off)</span><span>below →</span></div>
+            <div class="blk b-alert below" style="height:25px"><span>On your radar · What moved · Needs you…</span><span></span></div>
+            <div class="foldline" style="top:300px"><span>bottom of screen</span></div>
+          </div>
+        </div>
+        <div>
+          <h3 style="margin-bottom:6px">Proposed</h3>
+          <div class="stack" style="height:330px">
+            <div class="blk b-chrome" style="height:44px"><span>App bar + tabs</span><span>148 px</span></div>
+            <div class="blk b-plain" style="height:20px"><span>Greeting · date · compact clocks</span><span>66</span></div>
+            <div class="blk b-plain" style="height:12px"><span>Where you are (one line)</span><span>40</span></div>
+            <div class="blk b-alert" style="height:62px"><span>Right Now · Start here (top 3)</span><span>205</span></div>
+            <div class="blk b-alert" style="height:46px"><span>Right Now · 5 world tiles</span><span>150</span></div>
+            <div class="blk b-you" style="height:0px"></div>
+            <div class="blk b-alert" style="height:14px"><span>Since your last look</span><span>44</span></div>
+            <div class="blk b-news" style="height:66px"><span>Today's news: brief or top stories · rising threads</span><span>220</span></div>
+            <div class="blk b-you below" style="height:40px"><span>Needs you · then folded world detail</span><span></span></div>
+            <div class="foldline" style="top:300px"><span>bottom of screen</span></div>
+          </div>
+          <p class="note" style="margin-top:6px">Your own items (tasks, mail, family, today's calendar) sit in one row under the tiles, so they're above the line too.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid2">
+      <div class="card">
+        <div class="k">The same fact, shown many times</div>
+        <p class="mute" style="margin:4px 0 8px">Repeats are where the space goes. Each row is one fact from your capture.</p>
+        <div class="scroll">
+        <table class="tbl">
+          <tr><th>Fact</th><th>Shown in</th></tr>
+          <tr><td><b>CENTCOM · Iran rising (I&amp;W)</b></td><td>I&amp;W tile · What moved · Demand tile · Demand horizon row · Alerts tile</td></tr>
+          <tr><td><b>Posture reds (Russia, Yemen, PSAB)</b></td><td>Posture tile · Alerts tile ("Force protection RED…") · Needs you now (3 rows)</td></tr>
+          <tr><td><b>King Hussein Intl conflict 187 km</b></td><td>Needs you now · Global reach watch</td></tr>
+          <tr><td><b>3 overdue tasks</b></td><td>Tasks tile · Needs you now (3 rows) · Needs-you badge</td></tr>
+          <tr><td><b>Unread counts</b></td><td>Tab badges (News 9+, Email 3, OSINT 9+) · On your radar</td></tr>
+          <tr><td><b>Disasters 2 active</b></td><td>On your radar · Global reach (Weather 1)</td></tr>
+        </table>
+        </div>
+      </div>
+      <div class="card">
+        <div class="k">Bugs and wrong reads found along the way</div>
+        <ul class="tight">
+          <li><b>The date doesn't change while the tab stays open.</b> The header said "Thursday, December 17 (JD 351)" on Saturday the 19th while the clocks said Sat. <span class="mono">GlanceTab.tsx</span> sets the date once on mount and never again; "Good morning" is frozen the same way.</li>
+          <li><b>"Went dark" is counted as "better".</b> 3 of the 6 "improved" rows are <i>ETAD/ETAR/KWRI threat: amber → unknown</i>: a feed that stopped answering. <span class="mono">lib/oeDelta.ts</span> ranks UNKNOWN below amber. "KWRI infra: green → unknown" is the same outage counted as "worse".</li>
+          <li><b>An opinion piece became a demand rise.</b> "Stretched Thin: Iran, Readiness, and the First Island Chain" (War on the Rocks) was read as a U.S. <i>surge</i> posture move. It is one of the two drivers that push INDOPACOM to RISE (+31, over the +25 line).</li>
+          <li><b>Two more misread posture moves.</b> "Oiler … receives Presidential Unit Citation" read as a deployment. "USS George Washington returns to Japan after 7-month patrol" (a homecoming) also read as a deployment, and was placed in CENTCOM.</li>
+          <li><b>The PSAB distance looks wrong.</b> "Yemen … ~133 km (13 fatalities)" under Prince Sultan AB, Al Kharj. Al Kharj is roughly 800 km from the Yemen border, so either the event's position or the distance is off. Needs a check against the UCDP row.</li>
+          <li><b>The brief stayed on "being generated"</b> in both captures, with no elapsed time, no failure state and no fallback.</li>
+          <li><b>Routine NOTAMs read as access threats.</b> All 4 "Airspace" reach rows are housekeeping: runway-end identifier lights, shoulder markings, an obstacle tower, localizer obstruction lights.</li>
+          <li class="dim">Your own data, for what it's worth: the watch term and AOI are spelled "Tawain", so a headline with "Taiwan" in it won't match that term.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="k">Section by section</div>
+      <p class="mute" style="margin:4px 0 8px">In page order. The verdict says what to do with the section; the plan tab has the steps.</p>
+      <div class="scroll">
+      <table class="tbl">
+        <tr><th>#</th><th>Section</th><th>What your capture shows</th><th>Verdict</th><th>Proposal</th></tr>
+        <tr><td class="mono">1</td><td><b>Greeting · date · clocks</b></td><td>183 px of big clocks. The date is two days stale.</td><td><span class="v v-change">change</span> <span class="v v-fix">fix</span></td><td>One compact row: greeting, date (rolls over at midnight), small clock chips. The big-digit tiles stay as an option under "edit clocks".</td></tr>
+        <tr><td class="mono">2</td><td><b>Where you are</b></td><td>Useful (ETAD IFR, TDY day 117 of 160). The home line runs long ("McGuire Air Force Base, New Hanover Township, Burlington County"); the moon line takes a row of its own.</td><td><span class="v v-change">slim</span></td><td>One line: place · temp · sky · ETAD IFR · TDY day · home (short name, VFR). The moon line goes in the hover text, or shows only when HIGH/LOW illumination matters.</td></tr>
+        <tr><td class="mono">3</td><td><b>Brief</b></td><td>"Being generated" on Dec 17 and again on Dec 19.</td><td><span class="v v-fix">fix</span> <span class="v v-move">merge</span></td><td>Becomes <b>Today's news</b>, directly under Right Now. Shows how long it's been waiting; after 3 min, shows yesterday's brief marked old plus today's top 3 stories; says so if it failed. Rising threads go here.</td></tr>
+        <tr><td class="mono">4</td><td><b>Today / Tomorrow</b></td><td>170 px of "Nothing on the calendar".</td><td><span class="v v-change">collapse</span></td><td>Empty → one line in the "Yours" lane ("Nothing today or tomorrow · GMT+1 TDY ETAD"). When there are events, the panels come back, below Right Now.</td></tr>
+        <tr><td class="mono">5</td><td><b>Right Now</b></td><td>8 tiles: counts without names, cut-off sub-lines, no new-vs-standing, Alerts repeating the others, two personal tiles mixed in.</td><td><span class="v v-rebuild">rebuild</span></td><td>See page 2. Start here (top 3) → 5 world tiles that name things → a Yours row → a "Since your last look" strip.</td></tr>
+        <tr><td class="mono">6</td><td><b>On your radar</b></td><td>Counts (162 new stories, 5 priority emails, OSINT signals, 2 disasters), two newsletter names, watch-term chips.</td><td><span class="v v-cut">cut</span></td><td>The tab badges already carry the counts; newsletters belong to News › Read; watch terms are settings. Disasters join the reach rows.</td></tr>
+        <tr><td class="mono">7</td><td><b>What moved</b></td><td>10 rows; 3 "better" are feeds going dark. Its useful "not looked at since it worsened" line is in 10-px grey.</td><td><span class="v v-move">into Right Now</span> <span class="v v-fix">fix</span></td><td>Becomes the strip at the foot of Right Now: worse · better · <b>went dark</b> · not opened since it worsened, with the rows on demand.</td></tr>
+        <tr><td class="mono">8</td><td><b>Needs you now</b></td><td>Your 3 overdue tasks and 3 mail asks, followed by 5 standing world conflicts (Russia–Ukraine 5,640 fatalities…).</td><td><span class="v v-change">split</span></td><td>Keeps only <i>yours</i> (tasks, mail, family) with their actions. World rows leave: new ones reach Right Now; standing ones live in Global reach.</td></tr>
+        <tr><td class="mono">9</td><td><b>7-day demand horizon</b></td><td>2 rising. Measured skill 32% (43 of 135). An "Unknown AOR" row. A crews nag.</td><td><span class="v v-change">fold</span></td><td>Folded to one line with the skill beside the call. Opens to the table. "Unknown AOR" goes into a footnote.</td></tr>
+        <tr><td class="mono">10</td><td><b>Global reach watch</b></td><td>15 rows; 4 are routine NOTAMs; King Hussein repeats from Needs you; Belarus ordered departure sits seventh.</td><td><span class="v v-change">filter</span></td><td>NOTAMs only when they close or limit (runway, airfield, navaid outage); repeats removed; new rows first. Folded to one line under Right Now.</td></tr>
+        <tr><td class="mono">11</td><td><b>Posture moves</b></td><td>0 corroborated of 6, mostly misreads. "Your themes" all read normal.</td><td><span class="v v-change">filter</span> <span class="v v-fix">fix</span></td><td>Glance shows corroborated moves only, as one line otherwise. Grammar fixes: citations, homecomings, weekly trackers, op-eds. Themes move to OSINT › Feeds (already there).</td></tr>
+        <tr><td class="mono">12</td><td><b>Breaking &amp; critical</b></td><td>Rising threads plus five 1-day-old headlines, each with a Thesis button.</td><td><span class="v v-move">merge up</span></td><td>Its best 3 headlines join Today's news. Thesis moves to a hover button.</td></tr>
+        <tr><td class="mono">13</td><td><b>Lines · next 4 days</b></td><td>Empty, with a two-sentence explainer.</td><td><span class="v v-change">one line</span></td><td>"No lines declared · ＋ Line". The full strip appears once a line exists.</td></tr>
+        <tr><td class="mono">14</td><td><b>Alerts on this device</b></td><td>A fold at the bottom.</td><td><span class="v v-keep">keep</span></td><td>As is.</td></tr>
+      </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================================================== RIGHT NOW -->
+  <section class="section" data-pane="rightnow" hidden>
+    <div>
+      <h2>Right Now: three ways to rebuild it</h2>
+      <p class="lede">Today Right Now is a row of counts. The job is a different one: in five seconds, tell you <b>what needs a look first, what is new since you last looked, and what is merely still true</b>. All three options use only data the app already computes. Start here reuses the command board's deterministic <span class="mono">primer</span> (the same ranking as OSINT's "Where to look first"), plus any red alert the primer doesn't cover.</p>
+    </div>
+    <div class="optrow" role="tablist" aria-label="Right Now options">
+      <button class="tab" data-opt="a" aria-selected="true"><b>A · Start here + named tiles <span class="tag rec">recommended</span></b><span>a ranked top 3, then the board</span></button>
+      <button class="tab" data-opt="b" aria-selected="false"><b>B · One ranked list</b><span>reads like a SITREP</span></button>
+      <button class="tab" data-opt="c" aria-selected="false"><b>C · World and You lanes</b><span>closest to today</span></button>
+    </div>
+
+    <!-- ---------- OPTION A ---------- -->
+    <div class="section" data-optpane="a">
+      <div class="rn" id="rnA">
+        <div class="rn-head">
+          <span class="rn-title">Right now</span>
+          <span class="meta tabular">as of 11:56Z · since your last look 18 h ago</span>
+          <span class="pager">● 4 would page you ▾</span>
+        </div>
+        <div class="lead">
+          <div class="lead-k">Start here</div>
+          <div class="li r"><span class="num">1</span><span class="dom">I&amp;W</span><span class="what"><b>CENTCOM · Iran → WARNING</b><span class="new">NEW</span><span class="sub">Was calm 18 h ago and deteriorating. Strait of Hormuz: 154 interdiction acts in 7 days. Drives the CENTCOM demand rise.</span></span><span class="door">Board →</span></div>
+          <div class="li r"><span class="num">2</span><span class="dom">Bases</span><span class="what"><b>ETAR RED: weather</b><span class="new">NEW</span><span class="sub">Freezing rain 06–12Z, braking poor <span class="mono faint">illustrative</span> · worse than yesterday · OJAQ also worse (wx green → amber)</span></span><span class="door">SITREP →</span></div>
+          <div class="li a"><span class="num">3</span><span class="dom">Posture</span><span class="what"><b>Belarus: ordered departure (State, Level 4)</b><span class="new amb">NEW</span><span class="sub">EUCOM · evacuation posture · not on your posture watch, so UNKNOWN, not clear · ＋ Track</span></span><span class="door">Room →</span></div>
+        </div>
+        <div class="rn-body">
+          <div class="world">
+            <button class="t ro"><span class="lab"><span class="dot d-r"></span>Posture<span class="cnt">20 watched</span></span><span class="val">3 RED</span><span class="s1">none new since your look</span><span class="s2">standing: Russia 41 d · Yemen 38 d · PSAB 9 d <span class="mono faint">illustrative</span></span><span class="s2">17 amber · 0 UNKNOWN</span></button>
+            <button class="t r"><span class="lab"><span class="dot d-r"></span>Bases<span class="cnt">4</span></span><span class="val">ETAR RED</span><span class="s1">wx · freezing rain 06–12Z</span>
+              <span class="leds">
+                <span class="mono">ETAR</span><span class="led5"><i class="d-r"></i><i class="d-g"></i><i class="d-a"></i><i class="d-g"></i><i class="d-g"></i></span>
+                <span class="mono">OJAQ</span><span class="led5"><i class="d-a"></i><i class="d-g"></i><i class="d-g"></i><i class="d-g"></i><i class="d-g"></i></span>
+                <span class="mono">ETAD</span><span class="led5"><i class="d-a"></i><i class="d-g"></i><i class="d-u"></i><i class="d-g"></i><i class="d-g"></i></span>
+                <span class="mono">KWRI</span><span class="led5"><i class="d-g"></i><i class="d-g"></i><i class="d-u"></i><i class="d-u"></i><i class="d-g"></i></span>
+              </span></button>
+            <button class="t a"><span class="lab"><span class="dot d-a"></span>I&amp;W<span class="cnt">5 boards</span></span><span class="val">WARNING</span><span class="s1">CENTCOM · Iran <span class="up">▲ calm→warning</span></span><span class="s2">INDOPACOM · Taiwan <span class="up">▲ watch</span></span><span class="s2">SOUTHCOM <span class="dn">▼ calm</span> · 2 calm</span></button>
+            <button class="t a"><span class="lab"><span class="dot d-a"></span>Spectrum</span><span class="val">PNT active</span><span class="s1">GPS jamming on CENTCOM · Iran</span><span class="s2">cyber watching · space wx quiet · 0 KEV</span></button>
+            <button class="t q"><span class="lab"><span class="dot d-u"></span>Demand · 7d</span><span class="val" style="color:#fcd34d">CENTCOM rise</span><span class="s1">+129 · INDOPACOM rise +31</span><span class="s2"><span class="skill">skill 32%</span> a lead, not a call</span><span class="s2">crews not declared</span></button>
+          </div>
+          <div class="yours">
+            <div class="yk">Yours <span>tasks · mail · family</span></div>
+            <div class="yr"><span class="yl">Tasks</span><span class="yv red">3 overdue<span class="ys">Update change of address · GitHub token · USAA ID cards</span></span></div>
+            <div class="yr"><span class="yl">Mail</span><span class="yv">3 asks<span class="ys">Google security alert ×2 (4 d) · RE: IRA Progress</span></span></div>
+            <div class="yr"><span class="yl">Family</span><span class="yv red">2 past due<span class="ys">2 trip conflicts while you're at ETAD</span></span></div>
+            <div class="yr"><span class="yl">Calendar</span><span class="yv" style="color:var(--mute);font-weight:500">Nothing today or tomorrow<span class="ys">GMT+1 · TDY ETAD</span></span></div>
+          </div>
+        </div>
+        <div class="since">
+          <span class="k" style="font-weight:700">Since your last look</span>
+          <button class="chip w">▲ 2 worse</button>
+          <button class="chip b">▼ 3 better</button>
+          <button class="chip d">◌ 4 went dark</button>
+          <button class="chip n">⚑ 3 not opened since they worsened</button>
+          <button class="open" data-toggle="movedA">show rows ▾</button>
+        </div>
+        <div class="moved" id="movedA" hidden>
+          <div class="mvg">Worse</div>
+          <div class="mv"><span class="dirc dw">▲ WORSE</span><span class="src">I&amp;W</span><span>INDOPACOM · Taiwan: calm → watch</span><span class="tm dim mono">12-19</span></div>
+          <div class="mv"><span class="dirc dw">▲ WORSE</span><span class="src">SITREP</span><span>OJAQ wx: green → amber</span><span class="tm dim mono">12-19</span></div>
+          <div class="mvg">Better</div>
+          <div class="mv"><span class="dirc db">▼ BETTER</span><span class="src">SITREP</span><span>ETAD infra: amber → green</span><span class="tm dim mono">12-19</span></div>
+          <div class="mv"><span class="dirc db">▼ BETTER</span><span class="src">SITREP</span><span>ETAR infra: amber → green</span><span class="tm dim mono">12-19</span></div>
+          <div class="mv"><span class="dirc db">▼ BETTER</span><span class="src">I&amp;W</span><span>SOUTHCOM: watch → calm</span><span class="tm dim mono">12-19</span></div>
+          <div class="mvg">Went dark: the feed stopped answering, so the level is UNKNOWN, not clear</div>
+          <div class="mv"><span class="dirc dd">◌ DARK</span><span class="src">SITREP</span><span>ETAD threat: was amber</span><span class="tm dim mono">12-19</span></div>
+          <div class="mv"><span class="dirc dd">◌ DARK</span><span class="src">SITREP</span><span>ETAR threat: was amber</span><span class="tm dim mono">12-19</span></div>
+          <div class="mv"><span class="dirc dd">◌ DARK</span><span class="src">SITREP</span><span>KWRI threat: was amber · KWRI infra: was green</span><span class="tm dim mono">12-19</span></div>
+          <div class="mvg">Not opened since it worsened</div>
+          <div class="mv" style="grid-template-columns:1fr"><span class="dim">Yemen (worse since 12-14, never opened) · Russia (12-14, not opened for 7 d) · Kuwait (12-09, never opened)</span></div>
+        </div>
+      </div>
+      <p class="note">The CENTCOM · Iran transition shows up in Start here, not again in the strip: one fact, one place. "4 would page you" opens the alert list, so it stays reachable without a tile of its own. Try "show rows ▾".</p>
+
+      <div class="card">
+        <div class="pc">
+          <div><h4>Why A</h4><ul>
+            <li>The first thing you read is a ranked answer: three items, each with what it is, why it matters, and a door.</li>
+            <li>Tiles name things ("ETAR RED · wx …") instead of counting them ("3 RED").</li>
+            <li>New gets a filled colour and a NEW chip; a standing red gets an outline and its age. The page gets quieter without hiding anything.</li>
+            <li>Absorbs What moved, the Alerts tile and the empty calendar: four sections become one.</li>
+          </ul></div>
+          <div><h4>Costs</h4><ul>
+            <li>Start here needs the command board's primer on Glance: one more bounded read of <span class="mono">/api/commands</span> (already cached and shared).</li>
+            <li>A few cm taller than today's row. Paid for by removing On your radar, What moved and the empty calendar.</li>
+            <li>The primer doesn't rank NEO or weather alerts; red alerts it misses are merged in by rule (see spec).</li>
+          </ul></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="k">Tile spec (option A)</div>
+        <div class="scroll" style="margin-top:6px">
+        <table class="tbl">
+          <tr><th>Tile</th><th>Big value</th><th>Lines under it</th><th>Colour rule</th><th>Click</th></tr>
+          <tr><td><b>Posture</b></td><td>worst level + count ("3 RED")</td><td>new since your look, by name · standing reds with their age · amber / UNKNOWN / watched counts</td><td>Filled red only when a red is <i>new</i> (escalated since your last look). All reds standing → red outline, value still red.</td><td>The country that earned it (<span class="mono">postureTarget</span>)</td></tr>
+          <tr><td><b>Bases</b></td><td>worst base + level</td><td>its driver in words · a 5-LED row per base (wx · ops · threat · infra · spectrum)</td><td>Worst LED. A base whose LEDs are all UNKNOWN reads UNKNOWN, never green.</td><td>That base's SITREP</td></tr>
+          <tr><td><b>I&amp;W</b></td><td>worst board level</td><td>top 2 boards with ▲/▼ since your look · count of calm boards</td><td>Alert red · warning/watch amber · calm green. Learning boards say "learning".</td><td>The worst board</td></tr>
+          <tr><td><b>Spectrum</b></td><td>lead signal ("PNT active", "G3 storm", "2 KEV")</td><td>the board it's on · the other three parts in one line</td><td>Unchanged LED. Assembling for more than 10 min → last value with "as of".</td><td>That board, or Weather for space wx</td></tr>
+          <tr><td><b>Demand · 7d</b></td><td>top rising command</td><td>score and the second riser · <b>skill %</b> · crews state</td><td>Value amber, tile border slate while the measured skill is under 50%: the call is shown, not shouted.</td><td>The demand fold</td></tr>
+          <tr><td><b>Yours row</b></td><td>per row: count</td><td>the first items by name (tasks, mail asks, family, today's calendar)</td><td>Violet; red only for overdue / past due.</td><td>Calendar · Email · Family</td></tr>
+          <tr><td><b>Start here</b></td><td colspan="2">Up to 3 rows: the primer's top items (tiers 1–7, ★ first within a tier), then any red alert whose subject isn't already listed, e.g. life-threatening weather at a tracked point, an ordered departure, a UKMTO act. Each row: domain · what · NEW or age · one sentence of why · door.</td><td>Row colour = the item's tone.</td><td>The primer's door</td></tr>
+          <tr><td><b>Since strip</b></td><td colspan="2">worse · better · <b>went dark</b> · not opened since it worsened. Anything already in Start here is left out of the counts.</td><td>Chip colours only.</td><td>Expands the rows</td></tr>
+        </table>
+        </div>
+        <p class="note" style="margin-top:8px">Retired: the <b>Alerts</b> tile (its content is the union of the others; the "would page you" count in the header keeps the list one click away) and the <b>Tasks</b> and <b>Family</b> tiles (they move into the Yours row).</p>
+      </div>
+
+      <div class="card">
+        <div class="k">Tile states (none of them reads as calm)</div>
+        <div class="states" style="margin-top:8px">
+          <div class="t q"><span class="lab"><span class="dot d-q"></span>I&amp;W</span><span class="skel" style="width:60%;height:14px;margin:3px 0"></span><span class="s2">reading 5 boards…</span></div>
+          <div class="t ao"><span class="lab"><span class="dot d-a"></span>Spectrum</span><span class="val">PNT active</span><span class="s2">as of 11:20Z · refreshing</span></div>
+          <div class="t u"><span class="lab"><span class="dot d-u"></span>Bases</span><span class="val">KWRI UNKNOWN</span><span class="s2">threat + infra feeds not answering: UNKNOWN, not clear</span></div>
+          <div class="t g"><span class="lab"><span class="dot d-g"></span>I&amp;W</span><span class="val">calm</span><span class="s2">5 boards · absence of signal, not evidence of calm</span></div>
+          <div class="t q"><span class="lab"><span class="dot d-q"></span>Demand · 7d</span><span class="val">—</span><span class="s2">no command watched: declare an AO</span></div>
+        </div>
+        <p class="note" style="margin-top:6px">Loading · stale-but-shown · UNKNOWN with its reason · quiet · not set up. A sub-line never ends in "…": two lines, then the full list on hover.</p>
+      </div>
+
+      <div class="card">
+        <div class="k">On a phone</div>
+        <div class="phone-wrap" style="margin-top:10px">
+          <div class="phone">
+            <div class="pbar"><span>06:56</span><span>●●● 5G</span></div>
+            <div class="pin">
+              <div style="font-weight:700;font-size:15px">Good morning, DEAD</div>
+              <div class="date" style="font-size:10px;letter-spacing:.12em;color:var(--mute);text-transform:uppercase">Saturday, Dec 19 · JD 353 · 11:56Z</div>
+              <div class="rn">
+                <div class="rn-head" style="padding:8px 10px"><span class="rn-title">Right now</span><span class="pager" style="font-size:10px">● 4 ▾</span></div>
+                <div class="lead" style="padding:8px">
+                  <div class="li r"><span class="num">1</span><span class="dom">I&amp;W</span><span class="what"><b>CENTCOM · Iran → WARNING</b><span class="new">NEW</span><span class="sub">calm 18 h ago · Hormuz 154 acts</span></span></div>
+                  <div class="li r"><span class="num">2</span><span class="dom">Bases</span><span class="what"><b>ETAR RED: weather</b><span class="new">NEW</span><span class="sub">freezing rain 06–12Z</span></span></div>
+                  <div class="li a"><span class="num">3</span><span class="dom">Posture</span><span class="what"><b>Belarus: ordered departure</b><span class="sub">EUCOM · Level 4</span></span></div>
+                </div>
+                <div class="world">
+                  <div class="t ro"><span class="lab"><span class="dot d-r"></span>Posture</span><span class="val">3 RED</span><span class="s2">all standing</span></div>
+                  <div class="t r"><span class="lab"><span class="dot d-r"></span>Bases</span><span class="val">ETAR RED</span><span class="s2">wx · OJAQ ▲</span></div>
+                  <div class="t a"><span class="lab"><span class="dot d-a"></span>I&amp;W</span><span class="val">WARNING</span><span class="s2">Iran ▲ · Taiwan ▲</span></div>
+                  <div class="t a"><span class="lab"><span class="dot d-a"></span>Spectrum</span><span class="val">PNT active</span><span class="s2">CENTCOM · Iran</span></div>
+                  <div class="t q" style="grid-column:span 2"><span class="lab"><span class="dot d-u"></span>Demand · 7d</span><span class="val" style="color:#fcd34d;font-size:14px">CENTCOM rise +129</span><span class="s2"><span class="skill">skill 32%</span> INDOPACOM +31</span></div>
+                </div>
+                <div class="yours" style="padding:8px">
+                  <div class="yr"><span class="yl">Tasks</span><span class="yv red">3 overdue</span></div>
+                  <div class="yr"><span class="yl">Mail · Fam</span><span class="yv">3 asks · <span style="color:#fca5a5">2 past due</span></span></div>
+                </div>
+                <div class="since" style="padding:7px 10px"><span class="chip w">▲ 2</span><span class="chip b">▼ 3</span><span class="chip d">◌ 4 dark</span><span class="open">rows ▾</span></div>
+              </div>
+            </div>
+          </div>
+          <div style="flex:1;min-width:220px;max-width:460px" class="mute">
+            <h3 style="color:var(--fg);margin-bottom:6px">Phone rules</h3>
+            <ul class="tight">
+              <li>Start here keeps its three rows, one sentence each.</li>
+              <li>Tiles go two across and drop to one sub-line; Demand spans the row.</li>
+              <li>The Yours row stacks into two rows of counts.</li>
+              <li>The strip becomes chips only, rows on tap.</li>
+              <li>Clocks drop to Zulu + your device zone. The rest are a tap away.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ---------- OPTION B ---------- -->
+    <div class="section" data-optpane="b" hidden>
+      <div class="rn">
+        <div class="rn-head"><span class="rn-title">Right now</span><span class="meta tabular">as of 11:56Z · since your last look 18 h ago</span><span class="pager">● 4 would page you ▾</span></div>
+        <div class="ledbar">
+          <span class="lb"><span class="dot d-r"></span>Posture <b>3 RED</b></span>
+          <span class="lb"><span class="dot d-r"></span>Bases <b>ETAR</b></span>
+          <span class="lb"><span class="dot d-a"></span>I&amp;W <b>WARNING</b></span>
+          <span class="lb"><span class="dot d-a"></span>Spectrum <b>PNT</b></span>
+          <span class="lb"><span class="dot d-u"></span>Demand <b>2 rise</b> · skill 32%</span>
+          <span class="lb" style="border-color:rgba(167,139,250,.4)"><span class="dot" style="background:#8b5cf6"></span>Yours <b>3 · 3 · 2</b></span>
+        </div>
+        <div class="scroll-rl"><div>
+          <div class="rl head"><span></span><span>Domain</span><span>What</span><span>Why</span><span>Since</span><span></span></div>
+          <div class="rl"><span class="dot d-r"></span><span class="dim">I&amp;W</span><span class="w">CENTCOM · Iran WARNING <span class="new">NEW</span></span><span class="why">deteriorating · Hormuz 154 interdiction acts in 7 d</span><span class="since2">18 h</span><span class="door">Board →</span></div>
+          <div class="rl"><span class="dot d-r"></span><span class="dim">Bases</span><span class="w">ETAR RED <span class="new">NEW</span></span><span class="why">wx · freezing rain 06–12Z <span class="mono faint">illustrative</span></span><span class="since2">today</span><span class="door">SITREP →</span></div>
+          <div class="rl"><span class="dot d-a"></span><span class="dim">Posture</span><span class="w">Belarus ordered departure <span class="new amb">NEW</span></span><span class="why">State Level 4 · not on your watch</span><span class="since2">today</span><span class="door">Room →</span></div>
+          <div class="rl"><span class="dot d-a"></span><span class="dim">I&amp;W</span><span class="w">INDOPACOM · Taiwan watch</span><span class="why">calm → watch · deteriorating</span><span class="since2">18 h</span><span class="door">Board →</span></div>
+          <div class="rl"><span class="dot d-a"></span><span class="dim">Spectrum</span><span class="w">PNT active</span><span class="why">GPS jamming on CENTCOM · Iran</span><span class="since2">2 d</span><span class="door">Board →</span></div>
+          <div class="rl"><span class="dot d-a"></span><span class="dim">Bases</span><span class="w">OJAQ amber</span><span class="why">wx green → amber · IFR vis 05Z</span><span class="since2">today</span><span class="door">SITREP →</span></div>
+          <div class="rl"><span class="dot d-u"></span><span class="dim">Demand</span><span class="w">CENTCOM rise +129</span><span class="why">skill 32%: a lead, not a call · INDOPACOM +31</span><span class="since2">—</span><span class="door">Horizon →</span></div>
+          <div class="rl std2"><span class="dot d-r"></span><span class="dim">Standing</span><span class="w">Russia · Yemen · PSAB RED</span><span class="why">unchanged since your look · oldest 41 d <span class="mono faint">illustrative</span></span><span class="since2">9–41 d</span><span class="door">3 rooms ▾</span></div>
+          <div class="rl std2"><span class="dot d-u"></span><span class="dim">Went dark</span><span class="w">ETAD · ETAR · KWRI threat</span><span class="why">feed stopped answering: UNKNOWN, not clear</span><span class="since2">today</span><span class="door">why ▾</span></div>
+        </div></div>
+      </div>
+      <div class="card"><div class="pc">
+        <div><h4>Good</h4><ul><li>Everything is named and ranked in one place, so there's nothing to cross-read.</li><li>Standing and dark items are their own dimmed rows at the bottom.</li><li>Prints and exports as-is (it is already a table).</li></ul></div>
+        <div><h4>Costs</h4><ul><li>You lose the "glance": shape and colour by position, tile for tile.</li><li>On a busy day it grows long; it needs a cap and a "+N more".</li><li>Your items get only a chip, so they're easy to skip.</li></ul></div>
+      </div></div>
+    </div>
+
+    <!-- ---------- OPTION C ---------- -->
+    <div class="section" data-optpane="c" hidden>
+      <div class="rn">
+        <div class="rn-head"><span class="rn-title">Right now</span><span class="meta tabular">as of 11:56Z</span><span class="pager">● 4 would page you ▾</span></div>
+        <div class="rn-body side">
+          <div class="ctiles">
+            <div class="t ro ct"><span class="lab"><span class="dot d-r"></span>Posture<span class="cnt">20</span></span><span class="val">3 RED</span><ul class="list"><li><span>Russia</span><span>41 d</span></li><li><span>Yemen</span><span>38 d</span></li><li><span>PSAB</span><span>9 d</span></li></ul></div>
+            <div class="t r ct"><span class="lab"><span class="dot d-r"></span>Bases<span class="cnt">4</span></span><span class="val">ETAR RED</span><ul class="list"><li><span>ETAR · wx</span><span class="up">new</span></li><li><span>OJAQ · wx amber</span><span class="up">▲</span></li><li><span>KWRI · 2 dark</span><span>—</span></li></ul></div>
+            <div class="t a ct"><span class="lab"><span class="dot d-a"></span>I&amp;W<span class="cnt">5</span></span><span class="val">WARNING</span><ul class="list"><li><span>CENTCOM · Iran</span><span class="up">▲ new</span></li><li><span>INDOPACOM · Taiwan</span><span class="up">▲</span></li><li><span>SOUTHCOM</span><span class="dn">▼</span></li></ul></div>
+            <div class="t a ct"><span class="lab"><span class="dot d-a"></span>Spectrum</span><span class="val">PNT active</span><ul class="list"><li><span>CENTCOM · Iran</span><span>2 d</span></li><li><span>cyber watching</span><span></span></li></ul></div>
+            <div class="t q ct"><span class="lab"><span class="dot d-u"></span>Demand · 7d</span><span class="val" style="color:#fcd34d">2 rising</span><ul class="list"><li><span>CENTCOM</span><span>+129</span></li><li><span>INDOPACOM</span><span>+31</span></li><li><span class="skill">skill 32%</span><span></span></li></ul></div>
+            <div class="t a ct"><span class="lab"><span class="dot d-a"></span>Reach</span><span class="val">1 departure</span><ul class="list"><li><span>Belarus · ordered</span><span class="up">new</span></li><li><span>OJAQ IFR vis</span><span>05Z</span></li></ul></div>
+          </div>
+          <div class="yours">
+            <div class="yk">Yours</div>
+            <div class="yr"><span class="yl">Tasks</span><span class="yv red">3 overdue</span></div>
+            <div class="yr"><span class="yl">Mail</span><span class="yv">3 asks</span></div>
+            <div class="yr"><span class="yl">Family</span><span class="yv red">2 past due</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="card"><div class="pc">
+        <div><h4>Good</h4><ul><li>The smallest change from today; tiles stay tiles.</li><li>Each tile carries a mini list, so nothing is truncated.</li><li>World and personal are finally separate.</li></ul></div>
+        <div><h4>Costs</h4><ul><li>No single "start here": you still read six tiles to find the one thing.</li><li>New and standing are mixed inside each list.</li><li>What moved stays a separate card.</li></ul></div>
+      </div></div>
+    </div>
+  </section>
+
+  <!-- ===================================================== PROPOSED PAGE -->
+  <section class="section" data-pane="page" hidden>
+    <div>
+      <h2>Glance, proposed</h2>
+      <p class="lede">Order: <b>who and where</b> (one compact row) → <b>Right Now</b> (option A) → <b>Today's news</b> → <b>Needs you</b> (your actions only) → <b>world detail</b> folded to one line each → lines and device alerts. The amber line is the bottom of your screenshot's window.</p>
+    </div>
+    <div class="app">
+      <div class="appbar"><span class="logo">◆</span><span class="appname">DEAD'S DASHBOARD</span><span style="flex:1"></span><span class="ck" style="color:#022c22;background:#10b981;border-color:#10b981;font-weight:800;font-size:10px;letter-spacing:.1em">BRIEF</span><span class="ck" style="font-size:10px;font-weight:700;letter-spacing:.1em">DIGEST</span><span class="ck" style="font-size:10px">⌕ ⌘K</span><span class="ck" style="font-size:10px;font-weight:700;letter-spacing:.1em">＋ CAPTURE</span></div>
+      <div class="navrow"><span class="on">Glance</span><span>News<i>9+</i></span><span>Calendar</span><span>Email<i>3</i></span><span>Family</span><span>OSINT<i>9+</i></span><span>Weather</span><span>Docs</span><span>Economy</span><span>Tools</span></div>
+      <div class="appbody">
+        <div class="hdr">
+          <div><h2>Good morning, DEAD</h2><div class="date">Saturday, December 19 · JD 353</div></div>
+          <div class="clockrow">
+            <span class="ck z"><b>11:56</b>Z</span>
+            <span class="ck dev"><b>06:56</b>NJ <span class="ph">◐</span></span>
+            <span class="ck"><b>14:56</b>MSK</span>
+            <span class="ck"><b>14:56</b>AMM</span>
+            <span class="ck"><b>15:26</b>THR</span>
+            <span class="ck"><b>19:56</b>PEK <span class="ph">◑</span></span>
+          </div>
+        </div>
+        <div class="where"><span class="k" style="font-weight:800">Where you are</span><b>44° ETAD</b><span class="dim">rain ↑46° ↓42° · 15 mph S</span><span class="sep"></span><span>hub</span><span class="cat cat-ifr">IFR</span><span class="dim">TDY day 117 of 160 · ☾ 77% high illum</span><span class="sep"></span><span class="dim">home McGuire AFB 32° cloudy</span><span class="cat cat-vfr">VFR</span><span style="margin-left:auto;font-size:10px;font-weight:700;letter-spacing:.1em" class="dim">WEATHER →</span></div>
+
+        <!-- RIGHT NOW A (compact copy) -->
+        <div class="rn">
+          <div class="rn-head"><span class="rn-title">Right now</span><span class="meta tabular">as of 11:56Z · since your last look 18 h ago</span><span class="pager">● 4 would page you ▾</span></div>
+          <div class="lead">
+            <div class="lead-k">Start here</div>
+            <div class="li r"><span class="num">1</span><span class="dom">I&amp;W</span><span class="what"><b>CENTCOM · Iran → WARNING</b><span class="new">NEW</span><span class="sub">Was calm 18 h ago, deteriorating · Hormuz 154 interdiction acts in 7 d</span></span><span class="door">Board →</span></div>
+            <div class="li r"><span class="num">2</span><span class="dom">Bases</span><span class="what"><b>ETAR RED: weather</b><span class="new">NEW</span><span class="sub">Freezing rain 06–12Z <span class="mono faint">illustrative</span> · worse than yesterday</span></span><span class="door">SITREP →</span></div>
+            <div class="li a"><span class="num">3</span><span class="dom">Posture</span><span class="what"><b>Belarus: ordered departure (Level 4)</b><span class="new amb">NEW</span><span class="sub">EUCOM · not on your watch · ＋ Track</span></span><span class="door">Room →</span></div>
+          </div>
+          <div class="rn-body">
+            <div class="world">
+              <div class="t ro"><span class="lab"><span class="dot d-r"></span>Posture<span class="cnt">20</span></span><span class="val">3 RED</span><span class="s1">none new</span><span class="s2">standing: Russia · Yemen · PSAB</span></div>
+              <div class="t r"><span class="lab"><span class="dot d-r"></span>Bases<span class="cnt">4</span></span><span class="val">ETAR RED</span><span class="s1">wx · freezing rain</span><span class="s2">OJAQ ▲ amber · KWRI 2 dark</span></div>
+              <div class="t a"><span class="lab"><span class="dot d-a"></span>I&amp;W<span class="cnt">5</span></span><span class="val">WARNING</span><span class="s1">Iran <span class="up">▲</span> · Taiwan <span class="up">▲</span></span><span class="s2">SOUTHCOM <span class="dn">▼</span> · 2 calm</span></div>
+              <div class="t a"><span class="lab"><span class="dot d-a"></span>Spectrum</span><span class="val">PNT active</span><span class="s1">CENTCOM · Iran</span><span class="s2">cyber watching · space quiet</span></div>
+              <div class="t q"><span class="lab"><span class="dot d-u"></span>Demand · 7d</span><span class="val" style="color:#fcd34d">CENTCOM rise</span><span class="s1">+129 · INDOPACOM +31</span><span class="s2"><span class="skill">skill 32%</span></span></div>
+            </div>
+            <div class="yours">
+              <div class="yk">Yours</div>
+              <div class="yr"><span class="yl">Tasks</span><span class="yv red">3 overdue<span class="ys">Change of address +2</span></span></div>
+              <div class="yr"><span class="yl">Mail</span><span class="yv">3 asks<span class="ys">Google security alert ×2</span></span></div>
+              <div class="yr"><span class="yl">Family</span><span class="yv red">2 past due</span></div>
+              <div class="yr"><span class="yl">Calendar</span><span class="yv" style="color:var(--mute);font-weight:500">Nothing today / tomorrow</span></div>
+            </div>
+          </div>
+          <div class="since"><span class="k" style="font-weight:700">Since your last look</span><span class="chip w">▲ 2 worse</span><span class="chip b">▼ 3 better</span><span class="chip d">◌ 4 went dark</span><span class="chip n">⚑ 3 not opened</span><span class="open">show rows ▾</span></div>
+        </div>
+
+        <div class="marker" style="top:792px"><span>bottom of your screen today</span></div>
+
+        <!-- TODAY'S NEWS -->
+        <div class="newsc">
+          <div class="nh"><span class="k" style="font-weight:800">Today's news</span><span class="dim" style="font-size:11px">brief still writing · 1 h 24 m · showing yesterday's brief (Fri 05:31Z) + this morning's top stories</span><span style="margin-left:auto" class="ck">↻ retry</span><span class="ck" style="color:#022c22;background:#10b981;border-color:#10b981;font-weight:800;font-size:10px">FULL BRIEF</span></div>
+          <div class="head2">Iran's Hormuz interdiction tempo is the story; Taiwan reads warmer; Europe's defence spending debate continues. <span class="mono faint" style="font-size:10px">illustrative</span></div>
+          <div class="cols">
+            <div><div class="k">Top stories this morning</div><ul>
+              <li>Hong Kong urges stronger collaboration as cyberattacks surge, breaches up 76% <span class="dim">· SCMP · 1 d</span></li>
+              <li>Ukraine unveils $2,500 smart gun sight for shooting around corners <span class="dim">· The War Zone · 1 d</span></li>
+              <li>Where were other EU leaders when the Dutch PM asked Trump to take the Match Act off the table? <span class="dim">· SCMP · 1 d</span></li>
+            </ul></div>
+            <div><div class="k">Suggested focus (from yesterday's brief)</div><ul>
+              <li>Confirm CENTCOM lift posture against the Iran board's rise.</li>
+              <li>Recheck OJAQ crew-rest plan against the IFR window.</li>
+            </ul></div>
+          </div>
+          <div class="threads"><span class="k" style="color:var(--amber)">Rising threads</span><span class="thr">China watch</span><span class="thr">Taiwan</span><span class="thr">Post-primacy strategy</span><span class="thr">Europe defense</span><span class="thr">Nvidia–China</span><span class="thr">Autonomy wave</span><span style="margin-left:auto" class="dim">News →</span></div>
+        </div>
+
+        <!-- NEEDS YOU -->
+        <div class="card" style="padding:0;overflow:hidden">
+          <div style="display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid var(--line)"><span class="k" style="color:var(--violet)">Needs you</span><span class="dim" style="font-size:11px">tasks and mail with your name on them</span><span style="margin-left:auto;font-size:11px;font-weight:700" class="dim">Tasks →</span></div>
+          <div class="act"><span>☐</span><span>Update change of address<span class="sub">Overdue</span></span><span class="od">OVERDUE · ⏭ TMRW</span></div>
+          <div class="act"><span>☐</span><span>Regenerate expired GitHub fine-grained personal access token<span class="sub">Overdue</span></span><span class="od">OVERDUE · ⏭ TMRW</span></div>
+          <div class="act"><span>☐</span><span>Print USAA auto insurance ID cards and place in vehicles<span class="sub">Overdue</span></span><span class="od">OVERDUE · ⏭ TMRW</span></div>
+          <div class="act"><span>◎</span><span>Security alert: Google<span class="sub">Unauthorized access attempt detected; verify account activity</span></span><span class="nm">MAIL · 4 D</span></div>
+          <div class="act" style="border-bottom:0"><span>◎</span><span>RE: IRA Progress: Katherine Schiefelbein<span class="sub">Reply on IRA and Trump Account eligibility for the kids</span></span><span class="nm">MAIL · 4 D</span></div>
+        </div>
+
+        <!-- FOLDED WORLD DETAIL -->
+        <div class="fold1"><b>Global reach</b><span>11 rows · <span style="color:#fcd34d">1 new</span> (Belarus departure) · 8 conflict · OJAQ IFR vis 05Z · <span class="dim">4 routine NOTAMs hidden</span></span><span class="open">open ▾</span></div>
+        <div class="fold1"><b>7-day demand</b><span>CENTCOM <span style="color:#fcd34d">rise +129</span> · INDOPACOM <span style="color:#fcd34d">rise +31</span> · 3 hold · <span class="skill">skill 32% of 135 scored</span> · crews not declared</span><span class="open">open ▾</span></div>
+        <div class="fold1"><b>Posture moves</b><span>0 corroborated · 6 single-source leads, none counted on Glance</span><span class="open">OSINT →</span></div>
+        <div class="fold1"><b>Lines · next 4 days</b><span>none declared</span><span class="open">＋ Line</span></div>
+        <div class="fold1"><b>Alerts on this device</b><span>push on · 2 devices</span><span class="open">▾</span></div>
+      </div>
+    </div>
+    <p class="note">Gone from Glance: On your radar (counts live on the tab badges), the What moved card (now the strip), the Alerts, Tasks and Family tiles (now the pager count and the Yours row), world rows in Needs you (now in Global reach), Breaking &amp; critical as its own section (its best headlines are in Today's news), and the themes block (OSINT › Feeds).</p>
+  </section>
+
+  <!-- ===================================================== PLAN -->
+  <section class="section" data-pane="plan" hidden>
+    <div>
+      <h2>Plan</h2>
+      <p class="lede">Four phases, each shippable alone. Phase 1 is bug fixes that help whichever option you pick. Phase 2 is Right Now. No new dependencies and no new model calls: everything reuses reads the app already makes.</p>
+    </div>
+
+    <div class="phase">
+      <div class="phase-h"><span class="pn">Phase 1</span><b>Fix what's reading wrong</b><span class="size">small · independent</span></div>
+      <ol>
+        <li><b>The date rolls over.</b> The greeting and date re-derive on the minute tick and when the page becomes visible again (<code>GlanceTab.tsx</code> <code>nowLocal</code>). Test: a mocked clock across midnight.</li>
+        <li><b>"Went dark" is its own direction.</b> A move to UNKNOWN from any level is <code>dark</code>, never better or worse (<code>lib/oeDelta.ts</code> <code>deltaAgainstLook</code> / <code>computeDelta</code>); attention gaps and the primer ignore it. Test: amber → u and g → u both read dark.</li>
+        <li><b>Posture-move grammar.</b> Citations and awards, homecomings ("returns to … after … patrol"), weekly fleet trackers and op-ed headline shapes stop reading as moves (<code>lib/postureMoves.ts</code>), each pinned by your verbatim headline. That also stops the false INDOPACOM demand driver.</li>
+        <li><b>Routine NOTAMs leave Global reach.</b> Lighting, markings and obstacle NOTAMs (the <code>windowKind</code> rules) are not access threats; only closures and outages count (<code>GlanceTab.tsx</code> reach rows from <code>FP_AXES</code>).</li>
+        <li><b>The brief says how long it's been.</b> Elapsed time, a failure state from the route's reason, and after 3 min yesterday's brief marked old (<code>BriefingModal</code> / the Glance brief card; <code>getLatestBriefingFor</code> already returns yesterday's).</li>
+        <li><b>The PSAB distance.</b> Pull the UCDP row with the diag and check its coordinates against the 133 km claim; fix the placement if it's ours.</li>
+      </ol>
+    </div>
+
+    <div class="phase">
+      <div class="phase-h"><span class="pn">Phase 2</span><b>Rebuild Right Now (option A)</b><span class="size">the focus · medium</span></div>
+      <ol>
+        <li><b>A pure builder:</b> <code>lib/rightNow.ts</code> turns posture, SITREP summaries, boards, spectrum, demand + skill, alerts, the OE delta and the primer into <code>{lead[≤3], tiles[5], yours, since}</code>. Rules: new vs standing, the merge of red alerts the primer misses, one fact in one place, the "went dark" bucket, demand muted under 50% skill. Unit-tested end to end with your capture as the fixture.</li>
+        <li><b>The primer on Glance:</b> read <code>/api/commands</code> through <code>sharedGet</code>, bounded; while it's pending, Start here builds from the OE delta and red alerts and says it's provisional.</li>
+        <li><b>The component:</b> <code>StatusRow.tsx</code> becomes <code>RightNow.tsx</code>: Start here rows with doors (<code>watch:focus</code>, <code>regional:select</code>, <code>app:navigate</code>), named tiles with 2-line sub-lines and hover lists, the Yours row, the since strip with rows on demand. The pager count opens the alert list.</li>
+        <li><b>Retire</b> the Alerts, Tasks and Family tiles, and fold <code>OeDeltaCard</code> into the strip (its attention line included).</li>
+        <li><b>States:</b> loading, stale-with-"as of", UNKNOWN-with-reason, quiet, not set up, as specced. None of them shows green by default.</li>
+        <li><b>Phone:</b> as specced. The checks below run at 390 px.</li>
+      </ol>
+    </div>
+
+    <div class="phase">
+      <div class="phase-h"><span class="pn">Phase 3</span><b>The rest of the page</b><span class="size">medium · presentation only</span></div>
+      <ol>
+        <li><b>Compact header:</b> greeting + date + clock chips on one row (<code>WorldClocks.tsx</code> gains a compact mode; the big tiles stay behind "edit clocks"); <code>WhereYouAre</code> on one line.</li>
+        <li><b>Today's news:</b> the brief card and Breaking &amp; critical merge under Right Now: the brief's headline and key developments, else the fallback; the top 3 critical headlines; rising threads. Thesis buttons move to hover.</li>
+        <li><b>Needs you:</b> your actions only (tasks, mail asks, family); the world rows move to Global reach.</li>
+        <li><b>Calendar:</b> empty Today/Tomorrow collapse into the Yours row; panels return when there are events.</li>
+        <li><b>Folds:</b> Global reach, 7-day demand and Posture moves become one-line folds that open in place (fold state remembered per browser). Posture moves shows corroborated rows only on Glance.</li>
+        <li><b>Cut</b> On your radar (its watermark and the radar metrics feed nothing else once the tiles are gone). Lines becomes one line when empty.</li>
+      </ol>
+    </div>
+
+    <div class="phase">
+      <div class="phase-h"><span class="pn">Phase 4</span><b>Verify</b><span class="size">each phase</span></div>
+      <ol>
+        <li>Unit tests for every pure rule (date rollover, dark bucket, grammar, NOTAM filter, the Right Now builder).</li>
+        <li>Headless Chromium against the build with your capture as routed fixtures: Right Now fits above the line at 1280×800 and 1440×900; no sub-line truncates; every door lands; no horizontal overflow at 390 px; a slow feed shows "as of", a dead one shows its reason.</li>
+        <li><code>tools/ui-sweep</code> (sweep, lazy-check, map-check). Typecheck, build, esbuild count 0.</li>
+        <li>Re-render <code>docs/hero.png</code> from <code>hero.html</code> once the page settles.</li>
+      </ol>
+    </div>
+
+    <div class="card">
+      <div class="k">Decisions for you</div>
+      <div class="dec"><span class="dn2">1</span><p><b>Right Now: A, B or C?</b> <span class="rec">Recommend A</span>: a ranked top 3 plus named tiles.</p></div>
+      <div class="dec"><span class="dn2">2</span><p><b>Clocks: compact chips, or keep the big tiles?</b> <span class="rec">Recommend compact by default</span>, with the big tiles still a setting. They currently take a sixth of the first screen.</p></div>
+      <div class="dec"><span class="dn2">3</span><p><b>A standing red: outlined or filled?</b> <span class="rec">Recommend outlined</span>, still red, with its age. Filled is kept for what's new since your look.</p></div>
+      <div class="dec"><span class="dn2">4</span><p><b>Demand while its skill is under 50%: muted or amber?</b> <span class="rec">Recommend muted</span> (amber value, slate tile, skill shown). It turns amber once the forecast earns it.</p></div>
+      <div class="dec"><span class="dn2">5</span><p><b>Cut On your radar outright, or fold it?</b> <span class="rec">Recommend cut</span>. Every count on it is on a tab badge.</p></div>
+      <div class="dec"><span class="dn2">6</span><p><b>Posture moves on Glance: corroborated only, or all behind a fold?</b> <span class="rec">Recommend corroborated only</span>. Single-source leads stay on OSINT and still feed the demand horizon (decayed and capped as now).</p></div>
+    </div>
+  </section>
+
+</div>
+<script>
+(function () {
+  var panes = { findings: 1, rightnow: 1, page: 1, plan: 1 };
+  var opts = { a: 1, b: 1, c: 1 };
+  function showPane(id) {
+    document.querySelectorAll('[data-pane]').forEach(function (p) { p.hidden = p.getAttribute('data-pane') !== id; });
+    document.querySelectorAll('[data-tab]').forEach(function (t) { t.setAttribute('aria-selected', String(t.getAttribute('data-tab') === id)); });
+  }
+  function showOpt(id) {
+    document.querySelectorAll('[data-optpane]').forEach(function (p) { p.hidden = p.getAttribute('data-optpane') !== id; });
+    document.querySelectorAll('[data-opt]').forEach(function (t) { t.setAttribute('aria-selected', String(t.getAttribute('data-opt') === id)); });
+  }
+  document.querySelectorAll('[data-tab]').forEach(function (t) {
+    t.addEventListener('click', function () { showPane(t.getAttribute('data-tab')); try { history.replaceState(null, '', '#' + t.getAttribute('data-tab')); } catch (e) {} });
+  });
+  document.querySelectorAll('[data-opt]').forEach(function (t) {
+    t.addEventListener('click', function () { showOpt(t.getAttribute('data-opt')); });
+  });
+  document.querySelectorAll('[data-toggle]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var el = document.getElementById(b.getAttribute('data-toggle'));
+      if (!el) return; el.hidden = !el.hidden; b.textContent = el.hidden ? 'show rows ▾' : 'hide rows ▴';
+    });
+  });
+  var h = (location.hash || '').replace('#', '');
+  if (h.indexOf('rn-') === 0 && opts[h.slice(3)]) { showPane('rightnow'); showOpt(h.slice(3)); }
+  else if (panes[h]) showPane(h);
+  if (h === 'rn-a-open') {}
+})();
+</script>
+</body>
+</html>
