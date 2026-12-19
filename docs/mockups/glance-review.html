@@ -121,6 +121,20 @@
   .cat-vfr { color: #6ee7b7; border-color: rgba(52,211,153,.45); background: rgba(52,211,153,.08); }
   .sep { width: 1px; height: 14px; background: var(--line2); }
 
+  .bigclocks { display: grid; grid-template-columns: repeat(6, minmax(0,1fr)); gap: 10px; }
+  @media (max-width: 1000px) { .bigclocks { grid-template-columns: repeat(3, minmax(0,1fr)); } }
+  .bc { position: relative; border: 1px solid #263248; border-radius: 12px; padding: 10px 8px 9px; text-align: center; background: linear-gradient(180deg, #0f1729, #0a1020); display: grid; gap: 2px; min-width: 0; overflow: hidden; }
+  .bc .off { font-family: "JetBrains Mono", monospace; font-size: 9px; letter-spacing: .14em; color: var(--faint); }
+  .bc .ic { position: absolute; top: 8px; right: 10px; font-size: 13px; color: #fcd34d; }
+  .bc b { font-family: Inter, system-ui, sans-serif; font-size: 30px; font-weight: 800; letter-spacing: .02em; color: #f8fafc; font-variant-numeric: tabular-nums; line-height: 1.15; }
+  .bc b small { font-size: 12px; color: var(--mute); margin-left: 2px; font-weight: 700; }
+  .bc .nm { font-size: 10.5px; font-weight: 800; letter-spacing: .22em; text-transform: uppercase; color: #cbd5e1; }
+  .bc .ph2 { font-size: 10.5px; color: var(--dim); } .bc .ph2 em { font-style: normal; color: #fcd34d; }
+  .bc.zulu { border-color: rgba(52,211,153,.45); box-shadow: 0 0 0 1px rgba(52,211,153,.08) inset; } .bc.zulu b { color: #6ee7b7; }
+  .bc.dev { border-color: rgba(56,189,248,.5); }
+  .bc.dawn { background: linear-gradient(180deg, #2a1b1a, #0d1222 55%); }
+  .bc.dusk { background: linear-gradient(180deg, #24183a, #0c1022 60%); } .bc.dusk .ph2 em { color: #fdba74; }
+  @media (max-width: 560px) { .bc b { font-size: 24px; } }
   /* ===== RIGHT NOW (recommended A) ===== */
   .rn { border: 1px solid var(--line2); border-radius: 14px; background: linear-gradient(180deg, #0b1324, #080e1c); overflow: hidden; }
   .rn-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
@@ -332,20 +346,19 @@
           </div>
         </div>
         <div>
-          <h3 style="margin-bottom:6px">Proposed</h3>
+          <h3 style="margin-bottom:6px">Proposed (clocks and brief kept)</h3>
           <div class="stack" style="height:330px">
             <div class="blk b-chrome" style="height:44px"><span>App bar + tabs</span><span>148 px</span></div>
-            <div class="blk b-plain" style="height:20px"><span>Greeting · date · compact clocks</span><span>66</span></div>
+            <div class="blk b-plain" style="height:21px"><span>Greeting · date (fixed) · buttons</span><span>70</span></div>
+            <div class="blk b-plain" style="height:55px"><span>Six clocks (unchanged)</span><span>183</span></div>
             <div class="blk b-plain" style="height:12px"><span>Where you are (one line)</span><span>40</span></div>
-            <div class="blk b-alert" style="height:62px"><span>Right Now · Start here (top 3)</span><span>205</span></div>
-            <div class="blk b-alert" style="height:46px"><span>Right Now · 5 world tiles</span><span>150</span></div>
-            <div class="blk b-you" style="height:0px"></div>
-            <div class="blk b-alert" style="height:14px"><span>Since your last look</span><span>44</span></div>
-            <div class="blk b-news" style="height:66px"><span>Today's news: brief or top stories · rising threads</span><span>220</span></div>
-            <div class="blk b-you below" style="height:40px"><span>Needs you · then folded world detail</span><span></span></div>
+            <div class="blk b-news" style="height:66px"><span>Morning Brief (open)</span><span>220</span></div>
+            <div class="blk b-alert" style="height:74px"><span>Right Now · Start here (top 3)</span><span>245</span></div>
+            <div class="blk b-alert below" style="height:46px"><span>Right Now · tiles · Yours · since your look</span><span></span></div>
             <div class="foldline" style="top:300px"><span>bottom of screen</span></div>
           </div>
-          <p class="note" style="margin-top:6px">Your own items (tasks, mail, family, today's calendar) sit in one row under the tiles, so they're above the line too.</p>
+          </div>
+          <p class="note" style="margin-top:6px">Freed space comes from the empty calendar panels (into the Yours row), the two-line Where you are and the brief that now always has content. Start here makes the first screen; the tiles are one short scroll.</p>
         </div>
       </div>
     </div>
@@ -387,9 +400,9 @@
       <div class="scroll">
       <table class="tbl">
         <tr><th>#</th><th>Section</th><th>What your capture shows</th><th>Verdict</th><th>Proposal</th></tr>
-        <tr><td class="mono">1</td><td><b>Greeting · date · clocks</b></td><td>183 px of big clocks. The date is two days stale.</td><td><span class="v v-change">change</span> <span class="v v-fix">fix</span></td><td>One compact row: greeting, date (rolls over at midnight), small clock chips. The big-digit tiles stay as an option under "edit clocks".</td></tr>
+        <tr><td class="mono">1</td><td><b>Greeting · date · clocks</b></td><td>The clock tiles work. The date is two days stale.</td><td><span class="v v-keep">keep</span> <span class="v v-fix">fix</span></td><td>Clock tiles stay as they are. The date and greeting update at midnight and when you come back to the tab.</td></tr>
         <tr><td class="mono">2</td><td><b>Where you are</b></td><td>Useful (ETAD IFR, TDY day 117 of 160). The home line runs long ("McGuire Air Force Base, New Hanover Township, Burlington County"); the moon line takes a row of its own.</td><td><span class="v v-change">slim</span></td><td>One line: place · temp · sky · ETAD IFR · TDY day · home (short name, VFR). The moon line goes in the hover text, or shows only when HIGH/LOW illumination matters.</td></tr>
-        <tr><td class="mono">3</td><td><b>Brief</b></td><td>"Being generated" on Dec 17 and again on Dec 19.</td><td><span class="v v-fix">fix</span> <span class="v v-move">merge</span></td><td>Becomes <b>Today's news</b>, directly under Right Now. Shows how long it's been waiting; after 3 min, shows yesterday's brief marked old plus today's top 3 stories; says so if it failed. Rising threads go here.</td></tr>
+        <tr><td class="mono">3</td><td><b>Morning Brief</b></td><td>"Being generated" on Dec 17 and again on Dec 19.</td><td><span class="v v-keep">keep</span> <span class="v v-fix">fix</span></td><td>Stays under the clocks, open by default (headline, key developments, suggested focus). Shows how long it's been writing; after 3 min keeps yesterday's brief in place marked old; says so if it failed. Rising threads join its footer.</td></tr>
         <tr><td class="mono">4</td><td><b>Today / Tomorrow</b></td><td>170 px of "Nothing on the calendar".</td><td><span class="v v-change">collapse</span></td><td>Empty → one line in the "Yours" lane ("Nothing today or tomorrow · GMT+1 TDY ETAD"). When there are events, the panels come back, below Right Now.</td></tr>
         <tr><td class="mono">5</td><td><b>Right Now</b></td><td>8 tiles: counts without names, cut-off sub-lines, no new-vs-standing, Alerts repeating the others, two personal tiles mixed in.</td><td><span class="v v-rebuild">rebuild</span></td><td>See page 2. Start here (top 3) → 5 world tiles that name things → a Yours row → a "Since your last look" strip.</td></tr>
         <tr><td class="mono">6</td><td><b>On your radar</b></td><td>Counts (162 new stories, 5 priority emails, OSINT signals, 2 disasters), two newsletter names, watch-term chips.</td><td><span class="v v-cut">cut</span></td><td>The tab badges already carry the counts; newsletters belong to News › Read; watch terms are settings. Disasters join the reach rows.</td></tr>
@@ -398,7 +411,7 @@
         <tr><td class="mono">9</td><td><b>7-day demand horizon</b></td><td>2 rising. Measured skill 32% (43 of 135). An "Unknown AOR" row. A crews nag.</td><td><span class="v v-change">fold</span></td><td>Folded to one line with the skill beside the call. Opens to the table. "Unknown AOR" goes into a footnote.</td></tr>
         <tr><td class="mono">10</td><td><b>Global reach watch</b></td><td>15 rows; 4 are routine NOTAMs; King Hussein repeats from Needs you; Belarus ordered departure sits seventh.</td><td><span class="v v-change">filter</span></td><td>NOTAMs only when they close or limit (runway, airfield, navaid outage); repeats removed; new rows first. Folded to one line under Right Now.</td></tr>
         <tr><td class="mono">11</td><td><b>Posture moves</b></td><td>0 corroborated of 6, mostly misreads. "Your themes" all read normal.</td><td><span class="v v-change">filter</span> <span class="v v-fix">fix</span></td><td>Glance shows corroborated moves only, as one line otherwise. Grammar fixes: citations, homecomings, weekly trackers, op-eds. Themes move to OSINT › Feeds (already there).</td></tr>
-        <tr><td class="mono">12</td><td><b>Breaking &amp; critical</b></td><td>Rising threads plus five 1-day-old headlines, each with a Thesis button.</td><td><span class="v v-move">merge up</span></td><td>Its best 3 headlines join Today's news. Thesis moves to a hover button.</td></tr>
+        <tr><td class="mono">12</td><td><b>Breaking &amp; critical</b></td><td>Rising threads plus five 1-day-old headlines, each with a Thesis button.</td><td><span class="v v-change">fold</span></td><td>A one-line fold below Needs you. Rising threads move to the brief's footer. Thesis moves to a hover button.</td></tr>
         <tr><td class="mono">13</td><td><b>Lines · next 4 days</b></td><td>Empty, with a two-sentence explainer.</td><td><span class="v v-change">one line</span></td><td>"No lines declared · ＋ Line". The full strip appears once a line exists.</td></tr>
         <tr><td class="mono">14</td><td><b>Alerts on this device</b></td><td>A fold at the bottom.</td><td><span class="v v-keep">keep</span></td><td>As is.</td></tr>
       </table>
@@ -563,7 +576,7 @@
               <li>Tiles go two across and drop to one sub-line; Demand spans the row.</li>
               <li>The Yours row stacks into two rows of counts.</li>
               <li>The strip becomes chips only, rows on tap.</li>
-              <li>Clocks drop to Zulu + your device zone. The rest are a tap away.</li>
+              <li>Clock tiles stay, three across, as they are today.</li>
             </ul>
           </div>
         </div>
@@ -633,25 +646,48 @@
   <section class="section" data-pane="page" hidden>
     <div>
       <h2>Glance, proposed</h2>
-      <p class="lede">Order: <b>who and where</b> (one compact row) → <b>Right Now</b> (option A) → <b>Today's news</b> → <b>Needs you</b> (your actions only) → <b>world detail</b> folded to one line each → lines and device alerts. The amber line is the bottom of your screenshot's window.</p>
+      <p class="lede">The top section stays as you have it: <b>greeting</b>, your <b>clock tiles</b>, <b>Where you are</b> (now one line) and the <b>Morning Brief</b>, open. Then <b>Right Now</b> (option A) → <b>Needs you</b> (your actions only) → the rest folded to one line each. The empty Today/Tomorrow panels move into Right Now's Yours row; they come back as panels on days with events.</p>
     </div>
     <div class="app">
       <div class="appbar"><span class="logo">◆</span><span class="appname">DEAD'S DASHBOARD</span><span style="flex:1"></span><span class="ck" style="color:#022c22;background:#10b981;border-color:#10b981;font-weight:800;font-size:10px;letter-spacing:.1em">BRIEF</span><span class="ck" style="font-size:10px;font-weight:700;letter-spacing:.1em">DIGEST</span><span class="ck" style="font-size:10px">⌕ ⌘K</span><span class="ck" style="font-size:10px;font-weight:700;letter-spacing:.1em">＋ CAPTURE</span></div>
       <div class="navrow"><span class="on">Glance</span><span>News<i>9+</i></span><span>Calendar</span><span>Email<i>3</i></span><span>Family</span><span>OSINT<i>9+</i></span><span>Weather</span><span>Docs</span><span>Economy</span><span>Tools</span></div>
       <div class="appbody">
         <div class="hdr">
-          <div><h2>Good morning, DEAD</h2><div class="date">Saturday, December 19 · JD 353</div></div>
-          <div class="clockrow">
-            <span class="ck z"><b>11:56</b>Z</span>
-            <span class="ck dev"><b>06:56</b>NJ <span class="ph">◐</span></span>
-            <span class="ck"><b>14:56</b>MSK</span>
-            <span class="ck"><b>14:56</b>AMM</span>
-            <span class="ck"><b>15:26</b>THR</span>
-            <span class="ck"><b>19:56</b>PEK <span class="ph">◑</span></span>
-          </div>
+          <div><h2>Good morning, DEAD</h2><div class="date">Saturday, December 19 (JD 353)</div></div>
+          <div style="flex:1"></div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap"><span class="ck" style="font-size:11px;color:#e2e8f0">⇩ OE brief</span><span class="ck" style="font-size:11px;color:#e2e8f0">✉ Send snapshot</span><span class="ck" style="font-size:11px;color:#e2e8f0">＋ Capture</span></div>
+        </div>
+        <div class="bigclocks">
+          <div class="bc zulu"><span class="off">UTC</span><span class="ic">☀</span><b>11:56<small>Z</small></b><span class="nm">Zulu</span><span class="ph2">Sat <em>daytime</em></span></div>
+          <div class="bc dev dawn"><span class="off">UTC−5</span><span class="ic">◒</span><b>06:56</b><span class="nm">New Jersey</span><span class="ph2">Sat <em>dawn</em></span></div>
+          <div class="bc"><span class="off">UTC+3</span><span class="ic">☀</span><b>14:56</b><span class="nm">Moscow</span><span class="ph2">Sat <em>daytime</em></span></div>
+          <div class="bc"><span class="off">UTC+3</span><span class="ic">☀</span><b>14:56</b><span class="nm">Amman</span><span class="ph2">Sat <em>daytime</em></span></div>
+          <div class="bc"><span class="off">UTC+3:30</span><span class="ic">☀</span><b>15:26</b><span class="nm">Tehran</span><span class="ph2">Sat <em>daytime</em></span></div>
+          <div class="bc dusk"><span class="off">UTC+8</span><span class="ic">◓</span><b>19:56</b><span class="nm">Beijing</span><span class="ph2">Sat <em>dusk</em></span></div>
         </div>
         <div class="where"><span class="k" style="font-weight:800">Where you are</span><b>44° ETAD</b><span class="dim">rain ↑46° ↓42° · 15 mph S</span><span class="sep"></span><span>hub</span><span class="cat cat-ifr">IFR</span><span class="dim">TDY day 117 of 160 · ☾ 77% high illum</span><span class="sep"></span><span class="dim">home McGuire AFB 32° cloudy</span><span class="cat cat-vfr">VFR</span><span style="margin-left:auto;font-size:10px;font-weight:700;letter-spacing:.1em" class="dim">WEATHER →</span></div>
 
+        <!-- MORNING BRIEF (kept here, open by default) -->
+        <div class="newsc">
+          <div class="nh"><span class="k" style="font-weight:800">✦ Brief</span><span class="dim" style="font-size:11px">generated 05:31 · GMT+1 (TDY ETAD) · from 40 articles, 12 newsletters, 9 OSINT signals</span><span style="margin-left:auto" class="ck" style="font-size:10px">▴ fold</span><span class="ck" style="color:#022c22;background:#10b981;border-color:#10b981;font-weight:800;font-size:10px">FULL BRIEF</span><span class="ck" style="font-size:10px;font-weight:700">DIGEST</span></div>
+          <div class="head2">Iran's Hormuz interdiction tempo is the story overnight; Taiwan reads warmer; Europe's defence-spending fight continues. <span class="mono faint" style="font-size:10px">illustrative</span></div>
+          <div class="cols">
+            <div><div class="k">Key developments</div><ul>
+              <li>Iran: 154 interdiction acts at the Strait of Hormuz in 7 days; the I&amp;W board moved calm → warning.</li>
+              <li>Belarus: State ordered departure (Level 4).</li>
+              <li>Taiwan: board to watch on PLA activity reporting; single-source posture leads.</li>
+              <li>Cyber: Hong Kong reports breaches up 76%; ransomware hits Italian fashion houses.</li>
+              <li>Europe: Dutch PM's Match Act request splits EU leaders.</li>
+            </ul></div>
+            <div><div class="k">Suggested focus</div><ul>
+              <li>Confirm CENTCOM lift posture against the Iran board's rise.</li>
+              <li>ETAR weather: freezing rain 06–12Z; check the de-ice plan.</li>
+              <li>Recheck the OJAQ crew-rest plan against the IFR window.</li>
+              <li>Clear the two Google security alerts (4 days old).</li>
+            </ul></div>
+          </div>
+          <div class="threads"><span class="k" style="color:var(--amber)">Rising threads</span><span class="thr">China watch</span><span class="thr">Taiwan</span><span class="thr">Post-primacy strategy</span><span class="thr">Europe defense</span><span class="thr">Nvidia–China</span><span class="thr">Autonomy wave</span><span style="margin-left:auto" class="dim">News →</span></div>
+        </div>
         <!-- RIGHT NOW A (compact copy) -->
         <div class="rn">
           <div class="rn-head"><span class="rn-title">Right now</span><span class="meta tabular">as of 11:56Z · since your last look 18 h ago</span><span class="pager">● 4 would page you ▾</span></div>
@@ -680,25 +716,6 @@
           <div class="since"><span class="k" style="font-weight:700">Since your last look</span><span class="chip w">▲ 2 worse</span><span class="chip b">▼ 3 better</span><span class="chip d">◌ 4 went dark</span><span class="chip n">⚑ 3 not opened</span><span class="open">show rows ▾</span></div>
         </div>
 
-        <div class="marker" style="top:792px"><span>bottom of your screen today</span></div>
-
-        <!-- TODAY'S NEWS -->
-        <div class="newsc">
-          <div class="nh"><span class="k" style="font-weight:800">Today's news</span><span class="dim" style="font-size:11px">brief still writing · 1 h 24 m · showing yesterday's brief (Fri 05:31Z) + this morning's top stories</span><span style="margin-left:auto" class="ck">↻ retry</span><span class="ck" style="color:#022c22;background:#10b981;border-color:#10b981;font-weight:800;font-size:10px">FULL BRIEF</span></div>
-          <div class="head2">Iran's Hormuz interdiction tempo is the story; Taiwan reads warmer; Europe's defence spending debate continues. <span class="mono faint" style="font-size:10px">illustrative</span></div>
-          <div class="cols">
-            <div><div class="k">Top stories this morning</div><ul>
-              <li>Hong Kong urges stronger collaboration as cyberattacks surge, breaches up 76% <span class="dim">· SCMP · 1 d</span></li>
-              <li>Ukraine unveils $2,500 smart gun sight for shooting around corners <span class="dim">· The War Zone · 1 d</span></li>
-              <li>Where were other EU leaders when the Dutch PM asked Trump to take the Match Act off the table? <span class="dim">· SCMP · 1 d</span></li>
-            </ul></div>
-            <div><div class="k">Suggested focus (from yesterday's brief)</div><ul>
-              <li>Confirm CENTCOM lift posture against the Iran board's rise.</li>
-              <li>Recheck OJAQ crew-rest plan against the IFR window.</li>
-            </ul></div>
-          </div>
-          <div class="threads"><span class="k" style="color:var(--amber)">Rising threads</span><span class="thr">China watch</span><span class="thr">Taiwan</span><span class="thr">Post-primacy strategy</span><span class="thr">Europe defense</span><span class="thr">Nvidia–China</span><span class="thr">Autonomy wave</span><span style="margin-left:auto" class="dim">News →</span></div>
-        </div>
 
         <!-- NEEDS YOU -->
         <div class="card" style="padding:0;overflow:hidden">
@@ -711,6 +728,7 @@
         </div>
 
         <!-- FOLDED WORLD DETAIL -->
+        <div class="fold1"><b>Breaking &amp; critical</b><span>5 headlines in the last day · top 3 also in the brief · Thesis on hover</span><span class="open">open ▾</span></div>
         <div class="fold1"><b>Global reach</b><span>11 rows · <span style="color:#fcd34d">1 new</span> (Belarus departure) · 8 conflict · OJAQ IFR vis 05Z · <span class="dim">4 routine NOTAMs hidden</span></span><span class="open">open ▾</span></div>
         <div class="fold1"><b>7-day demand</b><span>CENTCOM <span style="color:#fcd34d">rise +129</span> · INDOPACOM <span style="color:#fcd34d">rise +31</span> · 3 hold · <span class="skill">skill 32% of 135 scored</span> · crews not declared</span><span class="open">open ▾</span></div>
         <div class="fold1"><b>Posture moves</b><span>0 corroborated · 6 single-source leads, none counted on Glance</span><span class="open">OSINT →</span></div>
@@ -718,7 +736,16 @@
         <div class="fold1"><b>Alerts on this device</b><span>push on · 2 devices</span><span class="open">▾</span></div>
       </div>
     </div>
-    <p class="note">Gone from Glance: On your radar (counts live on the tab badges), the What moved card (now the strip), the Alerts, Tasks and Family tiles (now the pager count and the Yours row), world rows in Needs you (now in Global reach), Breaking &amp; critical as its own section (its best headlines are in Today's news), and the themes block (OSINT › Feeds).</p>
+    <p class="note">Gone from Glance: On your radar (counts live on the tab badges), the What moved card (now the strip), the Alerts, Tasks and Family tiles (now the pager count and the Yours row), world rows in Needs you (now in Global reach), Breaking &amp; critical as a full list (now a one-line fold; its top stories feed the brief), and the themes block (OSINT › Feeds).</p>
+    <div class="card">
+      <div class="k">The brief card while today's brief is still writing</div>
+      <p class="mute" style="margin:4px 0 10px">Today it says "being generated" with no time and no end. Proposed: it says how long, keeps yesterday's brief in place (marked old) after 3 minutes, and names the reason if it failed.</p>
+      <div class="newsc">
+        <div class="nh"><span class="k" style="font-weight:800">✦ Brief</span><span style="font-size:11px;color:#fcd34d">today's brief still writing · 1 h 24 m</span><span class="dim" style="font-size:11px">· showing yesterday's (Fri 05:31) until it lands</span><span style="margin-left:auto" class="ck">↻ retry</span><span class="ck" style="color:#022c22;background:#10b981;border-color:#10b981;font-weight:800;font-size:10px">FULL BRIEF</span></div>
+        <div class="head2" style="opacity:.75"><span class="std" style="margin:0 8px 0 0">YESTERDAY</span>Iran's Hormuz pressure builds; INDOPACOM quiet; Europe weighs defence spending. <span class="mono faint" style="font-size:10px">illustrative</span></div>
+        <div class="cols" style="opacity:.75"><div><div class="k">Key developments (Fri)</div><ul><li>…</li></ul></div><div><div class="k">Suggested focus (Fri)</div><ul><li>…</li></ul></div></div>
+      </div>
+    </div>
   </section>
 
   <!-- ===================================================== PLAN -->
@@ -755,8 +782,8 @@
     <div class="phase">
       <div class="phase-h"><span class="pn">Phase 3</span><b>The rest of the page</b><span class="size">medium · presentation only</span></div>
       <ol>
-        <li><b>Compact header:</b> greeting + date + clock chips on one row (<code>WorldClocks.tsx</code> gains a compact mode; the big tiles stay behind "edit clocks"); <code>WhereYouAre</code> on one line.</li>
-        <li><b>Today's news:</b> the brief card and Breaking &amp; critical merge under Right Now: the brief's headline and key developments, else the fallback; the top 3 critical headlines; rising threads. Thesis buttons move to hover.</li>
+        <li><b>Header:</b> clock tiles unchanged; <code>WhereYouAre</code> on one line (the moon line goes into its hover text unless illumination is HIGH or LOW).</li>
+        <li><b>Morning Brief:</b> stays under the clocks, open by default; rising threads move into its footer. Breaking &amp; critical becomes a one-line fold below Needs you, Thesis buttons on hover.</li>
         <li><b>Needs you:</b> your actions only (tasks, mail asks, family); the world rows move to Global reach.</li>
         <li><b>Calendar:</b> empty Today/Tomorrow collapse into the Yours row; panels return when there are events.</li>
         <li><b>Folds:</b> Global reach, 7-day demand and Posture moves become one-line folds that open in place (fold state remembered per browser). Posture moves shows corroborated rows only on Glance.</li>
@@ -777,7 +804,7 @@
     <div class="card">
       <div class="k">Decisions for you</div>
       <div class="dec"><span class="dn2">1</span><p><b>Right Now: A, B or C?</b> <span class="rec">Recommend A</span>: a ranked top 3 plus named tiles.</p></div>
-      <div class="dec"><span class="dn2">2</span><p><b>Clocks: compact chips, or keep the big tiles?</b> <span class="rec">Recommend compact by default</span>, with the big tiles still a setting. They currently take a sixth of the first screen.</p></div>
+      <div class="dec"><span class="dn2">2</span><p><b>Clocks and the Morning Brief:</b> <span class="rec">decided: both stay at the top</span>, the clock tiles as they are and the brief open beneath them.</p></div>
       <div class="dec"><span class="dn2">3</span><p><b>A standing red: outlined or filled?</b> <span class="rec">Recommend outlined</span>, still red, with its age. Filled is kept for what's new since your look.</p></div>
       <div class="dec"><span class="dn2">4</span><p><b>Demand while its skill is under 50%: muted or amber?</b> <span class="rec">Recommend muted</span> (amber value, slate tile, skill shown). It turns amber once the forecast earns it.</p></div>
       <div class="dec"><span class="dn2">5</span><p><b>Cut On your radar outright, or fold it?</b> <span class="rec">Recommend cut</span>. Every count on it is on a tab badge.</p></div>
