@@ -9,7 +9,11 @@ import { todayInTz } from "@/lib/date";
 import { DEFAULT_ZONE } from "@/lib/effectiveZone";
 import { isValidTz } from "@/lib/worldClocks";
 import { getCurrentConditions, type CurrentConditions } from "@/lib/currentConditions";
-import { getFlightCategories, getTafOutlook, type TafOutlook } from "@/lib/aviationWx";
+import { getFlightCategories, getTafOutlook, getTafReports, type TafOutlook } from "@/lib/aviationWx";
+import { categoryDriver, tafNextChange, inNwsCoverage } from "@/lib/hereHome";
+import { getCountryHolidaysLive } from "@/lib/holidays";
+import { fetchWithTimeout } from "@/lib/fetchTimeout";
+import { withTimeout } from "@/lib/withTimeout";
 import { fetchLocationHazards } from "@/lib/severeWeather";
 import { getTrackingRegistry } from "@/lib/trackingOps";
 import type { FlightCategory } from "@/lib/types";
@@ -35,6 +39,14 @@ export interface HereWeather {
     label: string;
     tdy: { day: number; days: number; endDate: string } | null;
     current: CurrentConditions | null;
+    /** The trip's country, when the label names one (holidays). */
+    country: string | null;
+    /** The next public holiday there within 10 days; null = none or not read. */
+    holiday: { label: string; date: string; daysUntil: number; active: boolean } | null;
+    /** Every public holiday there in the next 10 days (the schedule's week). */
+    holidays: { label: string; date: string }[];
+    /** false = the holiday feed did not answer (UNKNOWN, not "none"). */
+    holidayLive: boolean;
   } | null;
   airfield: {
     icao: string;
@@ -45,10 +57,18 @@ export interface HereWeather {
     why: HereWhy;
     whyLabel: string;
     cat: FlightCategory;
+    /** What sets a sub-VFR category ("ceiling 500 ft"). */
+    driver: string | null;
+    /** When the TAF's prevailing category next differs from now's. */
+    change: { cat: FlightCategory; atISO: string } | null;
     taf: TafOutlook | null;
     hazard: { severity: "severe" | "elevated"; flags: string[] } | null;
   } | null;
-  home: { label: string; current: CurrentConditions | null; icao: string | null; cat: FlightCategory | null } | null;
+  home: {
+    label: string; current: CurrentConditions | null; icao: string | null; cat: FlightCategory | null;
+    /** NWS alerts at home; null when home is outside NWS coverage (not asked). */
+    alerts: { live: boolean; events: string[] } | null;
+  } | null;
   /** Tonight's lunar budget where you are (lib/moon.ts, pure maths — no feed). */
   lunar: { illumPct: number; phaseName: string; band: "lo" | "mid" | "hi"; moonFreeDarkH: number | null; moonlitDarkH: number | null; darkH: number | null; line: string; zone: string } | null;
   live: { openMeteo: boolean; awc: boolean };
@@ -93,13 +113,20 @@ export async function GET(request: Request) {
   const nearHome = home && trip && !tripIsHome ? pickHereAirfield(home, fields, null) : null;
   const icaos = [nearHere?.icao, nearHome?.icao].filter((x): x is string => !!x);
 
-  const [cur, homeCur, cats, taf, hazards] = await Promise.all([
+  const away = !!(home && trip && !tripIsHome);
+  const [cur, homeCur, cats, taf, hazards, tafRep, holidays, homeAlerts] = await Promise.all([
     herePt ? getCurrentConditions(herePt.lat, herePt.lon) : Promise.resolve(null),
     home && trip && !tripIsHome ? getCurrentConditions(home.lat, home.lon) : Promise.resolve(null),
-    icaos.length ? getFlightCategories(icaos) : Promise.resolve({ live: true, byIcao: {} as Record<string, { flightCategory: FlightCategory }> }),
+    icaos.length ? getFlightCategories(icaos) : Promise.resolve({ live: true, byIcao: {} as Record<string, { flightCategory: FlightCategory; ceilingFt?: number | null; visMi?: number | null }> }),
     nearHere ? getTafOutlook([nearHere.icao]).catch(() => ({} as Record<string, TafOutlook>)) : Promise.resolve({} as Record<string, TafOutlook>),
     nearHere ? fetchLocationHazards([{ label: nearHere.icao, lat: nearHere.lat, lon: nearHere.lon }]).catch(() => []) : Promise.resolve([]),
+    nearHere ? getTafReports([nearHere.icao]).catch(() => null) : Promise.resolve(null),
+    hereCountry ? withTimeout(getCountryHolidaysLive(hereCountry, Date.now(), 10), 4_000) : Promise.resolve(null),
+    away && home && inNwsCoverage(home.lat, home.lon) ? nwsAlertEvents(home.lat, home.lon) : Promise.resolve(null),
   ]);
+  const hereCat: FlightCategory = nearHere ? cats.byIcao[nearHere.icao]?.flightCategory ?? "UNKNOWN" : "UNKNOWN";
+  const hereObs = nearHere ? cats.byIcao[nearHere.icao] : undefined;
+  const herePeriods = nearHere ? tafRep?.byIcao[nearHere.icao]?.periods ?? [] : [];
 
   // Tonight's moon where you are: the place's own zone (Open-Meteo's, else the
   // trip's, else the device's) so "dark 1905–0620" is local to the place.
@@ -117,18 +144,25 @@ export async function GET(request: Request) {
       label: herePt.label,
       tdy: trip ? { day: Math.max(1, dayDiff(trip.startDate, today) + 1), days: Math.max(1, dayDiff(trip.startDate, trip.endDate) + 1), endDate: trip.endDate } : null,
       current: cur,
+      country: hereCountry,
+      holiday: holidays?.holidays.find((h) => h.daysUntil <= 10) ?? null,
+      holidays: (holidays?.holidays ?? []).filter((h) => h.daysUntil <= 10).map((h) => ({ label: h.label, date: h.date })),
+      holidayLive: !hereCountry || holidays?.live === true,
     } : null,
     airfield: nearHere ? {
       icao: nearHere.icao, label: nearHere.label, km: Math.round(nearHere.km),
       why: nearHere.why, whyLabel: hereWhyLabel(nearHere.why, hereCountry),
-      cat: cats.byIcao[nearHere.icao]?.flightCategory ?? "UNKNOWN",
+      cat: hereCat,
+      driver: categoryDriver(hereCat, hereObs?.ceilingFt, hereObs?.visMi),
+      change: tafNextChange(herePeriods, Date.now(), hereCat),
       taf: taf[nearHere.icao] ?? null,
       hazard: hazards[0] ? { severity: hazards[0].severity, flags: hazards[0].flags } : null,
     } : null,
-    home: home && trip && !tripIsHome ? {
+    home: away && home ? {
       label: home.label, current: homeCur,
       icao: nearHome?.icao ?? null,
       cat: nearHome ? cats.byIcao[nearHome.icao]?.flightCategory ?? "UNKNOWN" : null,
+      alerts: homeAlerts,
     } : null,
     lunar,
     live: { openMeteo: !herePt || cur != null, awc: cats.live },
@@ -140,4 +174,16 @@ export async function GET(request: Request) {
     cache.set(key, { data, expires: Date.now() + TTL_MS });
   }
   return NextResponse.json(data);
+}
+
+/** The NWS alert events active at a point — names only. `live:false` when
+ *  the feed did not answer (UNKNOWN, never "no alerts"). */
+async function nwsAlertEvents(lat: number, lon: number): Promise<{ live: boolean; events: string[] }> {
+  try {
+    const res = await fetchWithTimeout(`https://api.weather.gov/alerts/active?point=${lat.toFixed(4)},${lon.toFixed(4)}`, { headers: { "User-Agent": "DEAD-Dashboard", Accept: "application/geo+json" }, cache: "no-store" }, 6_000);
+    if (!res.ok) return { live: false, events: [] };
+    const j = await res.json() as { features?: { properties?: { event?: unknown } }[] };
+    const events = (j.features ?? []).map((f) => String(f?.properties?.event ?? "")).filter(Boolean).slice(0, 6);
+    return { live: true, events };
+  } catch { return { live: false, events: [] }; }
 }

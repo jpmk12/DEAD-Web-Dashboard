@@ -3,7 +3,7 @@ import { auth } from "@/lib/auth";
 import { getUserPrefs } from "@/lib/userPrefs";
 import { normEmail } from "@/lib/allowlist";
 import { getActiveTrip } from "@/lib/trips";
-import { ensureTripTz } from "@/lib/timezoneLookup";
+import { ensureTripTz, lookupTimezone } from "@/lib/timezoneLookup";
 import { resolveZone, zoneLabel, DEFAULT_ZONE } from "@/lib/effectiveZone";
 import { isValidTz } from "@/lib/worldClocks";
 import { todayInTz } from "@/lib/date";
@@ -24,7 +24,12 @@ export async function GET(request: Request) {
   const prefs = await getUserPrefs(email).catch(() => null);
   const lookupDay = todayInTz(deviceOk ?? prefs?.timezone ?? DEFAULT_ZONE);
   const trip = await getActiveTrip(email, lookupDay).catch(() => null);
-  const tripTz = await ensureTripTz(email, trip);
+  // The home location's zone (the clocks' HOME tag) — looked up beside the
+  // trip's, bounded: a slow lookup leaves HOME untagged, never the page waiting.
+  const homeLookup = prefs?.localLat != null && prefs?.localLon != null
+    ? Promise.race([lookupTimezone(prefs.localLat, prefs.localLon), new Promise<null>((r) => setTimeout(() => r(null), 3_000))]).catch(() => null)
+    : Promise.resolve(null);
+  const [tripTz, homeTz] = await Promise.all([ensureTripTz(email, trip), homeLookup]);
   const r = resolveZone({ mode: prefs?.timezoneMode, pref: prefs?.timezone, device: deviceOk, trip: tripTz });
   return NextResponse.json({
     zone: r.zone,
@@ -32,5 +37,6 @@ export async function GET(request: Request) {
     label: zoneLabel(r.zone),
     device: deviceOk,
     trip: trip ? { label: trip.label, endDate: trip.endDate, tz: tripTz } : null,
+    home: homeTz ? { zone: homeTz, label: prefs?.localCity?.trim() || "Home" } : null,
   });
 }

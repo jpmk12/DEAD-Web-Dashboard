@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { renderClocks, DEFAULT_CLOCKS, isValidTz, type ClockDef, type DayPhase } from "@/lib/worldClocks";
+import { renderClocks, DEFAULT_CLOCKS, isValidTz, clocksWithContext, clockTagText, type ClockDef, type DayPhase, type TaggedClockDef } from "@/lib/worldClocks";
+import { useEffectiveZone } from "@/lib/zoneClient";
 import { DAY_PHASE_ICONS } from "@/lib/icons";
 
 // The clock row under the Glance greeting — "big digits" design: one tile
@@ -14,11 +15,19 @@ import { DAY_PHASE_ICONS } from "@/lib/icons";
 // the tile for the device's own zone gets a sky border so "here" is never
 // in doubt.
 //
+// YOU and HOME (2026-12-21, Glance redesign phase 3): a tag names the tile
+// you are living on (the TDY zone while a trip is active, else the effective
+// zone) and the tile for home. While a trip is active and none of your
+// clocks keeps its time, a tile is ADDED for it and leaves with the trip —
+// "edit clocks" has the switch. A tile whose calendar date differs from
+// yours says so ("Sun 20"), read against YOUR zone, not the laptop's.
+//
 // Client-only (the same hydration rule as the greeting — the server's zone
 // is not the reader's), ticking once a minute on the minute so every tile
 // flips together. The list is editable inline and remembered per browser.
 
 const KEY = "glance.clocks";
+const AUTO_KEY = "glance.clocks.autoTdy";
 
 function loadClocks(): ClockDef[] {
   try {
@@ -47,9 +56,12 @@ export default function WorldClocks() {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<{ label: string; tz: string }>({ label: "", tz: "" });
   const [deviceTz, setDeviceTz] = useState("UTC");
+  const [autoTdy, setAutoTdy] = useState(true);
+  const zone = useEffectiveZone();
 
   useEffect(() => {
     setClocks(loadClocks());
+    try { setAutoTdy(localStorage.getItem(AUTO_KEY) !== "0"); } catch { /* ignore */ }
     setDeviceTz(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
     setNow(Date.now());
     let interval: ReturnType<typeof setInterval> | null = null;
@@ -65,28 +77,49 @@ export default function WorldClocks() {
     try { localStorage.setItem(KEY, JSON.stringify(next)); } catch { /* ignore */ }
   };
 
+  const toggleAuto = (on: boolean) => {
+    setAutoTdy(on);
+    try { localStorage.setItem(AUTO_KEY, on ? "1" : "0"); } catch { /* ignore */ }
+  };
+
   if (now === null) return null;
-  const rows = renderClocks(now, clocks, deviceTz);
+  const youTz = zone.zone || deviceTz;
+  const tagged = clocksWithContext(clocks, {
+    youTz,
+    homeTz: zone.home?.zone ?? null,
+    trip: zone.trip?.tz ? { label: zone.trip.label, tz: zone.trip.tz } : null,
+    autoTdy,
+  }, now);
+  const byKey = new Map<string, TaggedClockDef>(tagged.map((c) => [`${c.label}|${c.tz}`, c]));
+  // Dates are read against YOUR clock (the TDY zone while away), not the laptop's.
+  const rows = renderClocks(now, tagged, youTz);
+  const autoTile = tagged.find((c) => c.auto);
   // Phones get three tiles a row (six clocks = two tidy rows); tablets four;
   // desktops all six. A forced six-up grid squeezed the digits past their
   // tiles on a phone.
+  // Seven or eight (the TDY tile added) stay one row on a desktop.
+  const LG: Record<number, string> = { 5: "lg:grid-cols-5", 6: "lg:grid-cols-6", 7: "lg:grid-cols-7", 8: "lg:grid-cols-8" };
   const cols = rows.length <= 3
     ? "grid-cols-3"
     : rows.length <= 4
       ? "grid-cols-2 sm:grid-cols-4"
-      : "grid-cols-3 sm:grid-cols-4 lg:grid-cols-6";
+      : `grid-cols-3 sm:grid-cols-4 ${LG[rows.length] ?? "lg:grid-cols-6"}`;
 
   return (
     <section aria-label="World clocks">
       <div className={`grid gap-2 sm:gap-2.5 ${cols}`}>
         {rows.map((c) => {
           const zulu = c.tz === "UTC";
-          const here = c.tz === deviceTz;
+          const t = byKey.get(`${c.label}|${c.tz}`);
+          const tags = t?.tags ?? [];
+          const here = tags.includes("you");
+          const home = tags.includes("home");
+          const tagText = clockTagText(tags);
           const phase = PHASE[c.phase];
           const Glyph = DAY_PHASE_ICONS[c.phase];
           // Zulu and "here" keep their identity borders; the sky still shows
           // the phase underneath.
-          const border = zulu ? "border-emerald-500/50" : here ? "border-sky-500/45" : "";
+          const border = zulu ? "border-emerald-500/50" : here ? "border-sky-500/60" : home ? "border-violet-400/45" : "";
           const sky = zulu
             ? "bg-gradient-to-b from-emerald-500/[0.08] to-slate-950"
             : phase.sky.replace(/^border-\S+\s/, "");
@@ -94,7 +127,7 @@ export default function WorldClocks() {
           return (
             <div
               key={`${c.label}|${c.tz}`}
-              title={`${c.tz} · ${phase.label}${c.dayOffset ? ` · ${c.dayOffset > 0 ? "tomorrow" : "yesterday"} relative to you` : ""}${here ? " · your zone" : ""}`}
+              title={`${c.tz} · ${phase.label}${c.dayOffset ? ` · ${c.dayOffset > 0 ? "tomorrow" : "yesterday"} relative to you` : ""}${here ? " · the clock you are living on" : ""}${home ? " · home" : ""}${t?.auto ? " · added for your TDY" : ""}`}
               className={`relative min-w-0 overflow-hidden rounded-xl border px-1.5 sm:px-2 pt-2.5 pb-2 text-center shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] ${border || phase.sky.match(/^border-\S+/)?.[0] || "border-slate-700"} ${sky}`}
             >
               {/* The part of the day, in the corner — glyph AND sky so it reads
@@ -108,16 +141,21 @@ export default function WorldClocks() {
                   className={`absolute top-1.5 right-1.5 ${phase.glyph} ${c.phase === "night" ? "opacity-70" : "opacity-90"}`}
                 />
               )}
-              <span className="block text-[8.5px] font-mono tracking-[0.12em] text-slate-600 leading-none">{c.utcOffset || "—"}</span>
+              <span className="flex items-center justify-center gap-1 text-[8.5px] font-mono tracking-[0.12em] text-slate-600 leading-none">
+                {tagText && (
+                  <span data-clock-tag={tags.join(" ")} className={`font-sans font-extrabold tracking-wider rounded px-1 py-px text-[7.5px] ${here ? "bg-sky-300 text-sky-950" : "bg-violet-300 text-violet-950"}`}>{tagText}</span>
+                )}
+                <span className={tagText ? "max-sm:hidden" : ""}>{c.utcOffset || "—"}</span>
+              </span>
               <span className={`block font-mono text-[24px] sm:text-[26px] lg:text-[30px] font-black leading-none tabular-nums tracking-tight mt-1.5 ${digits}`}>
                 {c.time}{zulu && <span className="text-[12px] font-bold text-slate-500 ml-0.5">Z</span>}
               </span>
               <span className="block mt-2 text-[9.5px] sm:text-[10.5px] font-extrabold uppercase tracking-widest sm:tracking-[0.18em] text-slate-300 truncate">{c.label}</span>
               <span className="block text-[9.5px] text-slate-500 mt-0.5">
-                {c.weekday}{c.dayOffset > 0 ? " +1" : c.dayOffset < 0 ? " −1" : ""}
+                {c.weekday}{c.dayOffset !== 0 && <span className="text-amber-300/90 font-semibold"> {c.date}</span>}
                 <span className={`ml-1 ${phase.glyph} opacity-80`}>{phase.label}</span>
               </span>
-              {editing && (
+              {editing && !t?.auto && (
                 <button type="button" onClick={() => persist(clocks.filter((x) => !(x.label === c.label && x.tz === c.tz)))}
                   className="absolute top-1 left-1.5 text-slate-600 hover:text-red-300 text-sm leading-none" aria-label={`Remove ${c.label} clock`}>×</button>
               )}
@@ -126,7 +164,16 @@ export default function WorldClocks() {
         })}
       </div>
 
-      <div className="mt-1 flex justify-end">
+      <div className="mt-1 flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+        {autoTile && !editing && (
+          <span data-clock-auto className="mr-auto text-[9.5px] text-sky-300/70">{autoTile.label} added for your TDY · ends with the trip</span>
+        )}
+        {editing && (
+          <label className="mr-auto flex items-center gap-1.5 text-[10.5px] text-slate-400">
+            <input type="checkbox" checked={autoTdy} onChange={(e) => toggleAuto(e.target.checked)} className="accent-sky-400" />
+            Add a clock for my TDY while a trip is active
+          </label>
+        )}
         {editing ? (
           <form
             className="flex flex-wrap items-center gap-1"

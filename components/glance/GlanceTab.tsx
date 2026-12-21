@@ -14,12 +14,16 @@ import type { MissionProfile } from "@/lib/missionProfile";
 import RightNow from "@/components/glance/RightNow";
 import { lazyClient } from "@/lib/lazyClient";
 import WorldClocks from "@/components/glance/WorldClocks";
-import WhereYouAre from "@/components/glance/WhereYouAre";
+import WhereYouAre, { hereUrl } from "@/components/glance/WhereYouAre";
+import BriefCard from "@/components/glance/BriefCard";
+import { eventsOn, nextEventFrom, weekItems, weekStrip, daysBetween, inDaysLabel, dayLabel } from "@/lib/scheduleWeek";
+import { sharedGet } from "@/lib/sharedGet";
+import type { HereWeather } from "@/app/api/weather/here/route";
 import { useEffectiveZone, type EffectiveZone } from "@/lib/zoneClient";
-import { ymdInZone, addDays, zoneDayStartMs, zoneDayEndMs, timeInZone, zoneLabel } from "@/lib/effectiveZone";
+import { ymdInZone, addDays, timeInZone, zoneLabel } from "@/lib/effectiveZone";
 import { useSession } from "next-auth/react";
 import { Tab } from "@/components/layout/TabBar";
-import { BriefIcon, ReachIcon } from "@/lib/icons";
+import { ReachIcon } from "@/lib/icons";
 import ZonePin from "@/components/ZonePin";
 import { useEventActions, EventActionCluster, EventActionPanels } from "@/components/calendar/eventActions";
 import { getForceProtectionData } from "@/lib/forceProtectionClient";
@@ -165,28 +169,114 @@ function localTodayStr(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
-// Does an event cover the given calendar date IN THE EFFECTIVE ZONE? All-day
-// events carry floating date-only start/end (end EXCLUSIVE) and must be
-// compared as calendar dates — converting them to an instant parses them as
-// UTC midnight, which in behind-UTC zones lands on the previous evening and
-// leaks an all-day holiday (e.g. "Flag Day") into BOTH today and tomorrow.
-// Timed events keep instant math against the zone's day bounds.
-function eventCoversLocalDate(
-  e: { start: string; end: string; isAllDay?: boolean },
-  dayStr: string,
-  dayStart: number,
-  dayEnd: number,
-): boolean {
-  if (e.isAllDay) {
-    const s = (e.start || "").slice(0, 10);
-    if (!s) return false;
-    const rawEnd = (e.end || "").slice(0, 10);
-    const endExclusive = rawEnd && rawEnd > s ? rawEnd : addDays(s, 1);
-    return s <= dayStr && dayStr < endExclusive;
-  }
-  const t0 = ms(e.start), t1 = ms(e.end);
-  return (t0 >= dayStart && t0 <= dayEnd) || (t0 < dayStart && t1 > dayStart);
+// The schedule column beside the brief (2026-12-21, Glance redesign phase 3,
+// lib/scheduleWeek): Today and Tomorrow in the effective zone; an empty day
+// is ONE line ("Open day"), both empty merge into one; the next thing on the
+// calendar with how far off; this week's host-nation holidays and the TDY's
+// last day (from the Here read — the same request WhereYouAre makes); and a
+// 7-day strip, a dot per event and an amber one for a holiday.
+function ScheduleColumn({ events, zone, scheduleZoneNote, onNavigate }: { events: CalendarEvent[]; zone: EffectiveZone; scheduleZoneNote: string; onNavigate: (tab: Tab) => void }) {
+  const [here, setHere] = useState<HereWeather | null>(null);
+  // Dates are the reader's (the effective zone in THIS browser); the server
+  // would render its own day — hydrate first, then draw the dates.
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+    let alive = true;
+    const load = () => sharedGet<HereWeather>(hereUrl()).then((r) => { if (alive && r.ok) setHere(r.body); });
+    void load();
+    window.addEventListener("here:changed", load);
+    return () => { alive = false; window.removeEventListener("here:changed", load); };
+  }, []);
+  if (!mounted) return <section data-schedule className="min-w-0 h-[220px] rounded-lg border border-slate-800 bg-slate-900/40 animate-pulse" />;
+  const today = ymdInZone(Date.now(), zone.zone);
+  const tomorrow = addDays(today, 1);
+  const todayEv = eventsOn(events, today, zone.zone).slice(0, 6);
+  const tomorrowEv = eventsOn(events, tomorrow, zone.zone).slice(0, 6);
+  // What comes after tomorrow — the line that gives an open day its meaning.
+  const nextLater = nextEventFrom(events, addDays(today, 2), zone.zone);
+  const holidays = here?.here?.holidays ?? [];
+  const country = here?.here?.country ?? null;
+  const tdyEnd = zone.trip?.endDate ?? here?.here?.tdy?.endDate ?? null;
+  const week = weekItems(today, holidays, country, tdyEnd);
+  const strip = weekStrip(events, today, zone.zone, holidays, tdyEnd);
+  const nextLine = nextLater ? (
+    <span>
+      <span className="text-slate-500">Next:</span> {dayLabel(nextLater.day)}
+      {!nextLater.event.isAllDay && nextLater.event.start ? ` · ${timeInZone(Date.parse(nextLater.event.start), zone.zone)}` : ""} {nextLater.event.title}
+      <span className="text-slate-500"> ({inDaysLabel(daysBetween(today, nextLater.day))})</span>
+    </span>
+  ) : <span className="text-slate-500">Nothing on the calendar in the coming weeks.</span>;
+  const bothEmpty = todayEv.length === 0 && tomorrowEv.length === 0;
+
+  // A render function, not a component: a component declared here would be a
+  // new type each render and remount the rows (losing an open edit panel).
+  const renderDay = (title: string, day: string, list: CalendarEvent[]) => (
+    <div data-sched-day={title.toLowerCase()} className="border-t border-slate-800/70 first:border-t-0">
+      <div className="flex items-baseline gap-2 px-3 pt-2">
+        <span className="text-[10px] font-bold uppercase tracking-widest text-slate-300">{title}</span>
+        <span className="text-[10px] text-slate-500">{dayLabel(day)}</span>
+      </div>
+      {list.length === 0
+        ? <p className="px-3 pb-2 pt-0.5 text-[12px] text-slate-400"><b className="text-slate-300 font-semibold">Open day.</b></p>
+        : <ul className="divide-y divide-slate-800/60">{list.map((e) => <ScheduleRow key={e.id} e={e} zone={zone} onNavigate={onNavigate} />)}</ul>}
+    </div>
+  );
+
+  return (
+    <section data-schedule className="min-w-0 rounded-lg border border-slate-800 bg-slate-900/40 overflow-hidden">
+      <div className="flex items-center gap-2 px-3 py-2 border-b border-slate-800/70">
+        <span className="text-[11px] font-bold uppercase tracking-widest text-slate-200">Your schedule</span>
+        <ZonePin zone={zone} className="text-[10px] font-mono text-slate-500">{scheduleZoneNote}</ZonePin>
+        <button onClick={() => onNavigate("calendar")} className="ml-auto text-[9px] font-bold uppercase tracking-wider text-slate-500 hover:text-emerald-300">Calendar →</button>
+      </div>
+      {bothEmpty ? (
+        <div data-sched-day="both">
+          <div className="flex items-baseline gap-2 px-3 pt-2">
+            <span className="text-[10px] font-bold uppercase tracking-widest text-slate-300">Today &amp; tomorrow</span>
+            <span className="text-[10px] text-slate-500">{dayLabel(today)} – {dayLabel(tomorrow)}</span>
+          </div>
+          <p data-sched-open className="px-3 pb-2 pt-0.5 text-[12px] text-slate-300"><b className="font-semibold">Open both days.</b> {nextLine}</p>
+        </div>
+      ) : (
+        <>
+          {renderDay("Today", today, todayEv)}
+          {renderDay("Tomorrow", tomorrow, tomorrowEv)}
+          {nextLater && <p className="px-3 pb-2 text-[11px] text-slate-300 border-t border-slate-800/50 pt-1.5">{nextLine}</p>}
+        </>
+      )}
+      {week.length > 0 && (
+        <div data-sched-week className="border-t border-slate-800/70 px-3 py-2">
+          <p className="text-[10px] font-bold uppercase tracking-widest text-slate-300 mb-1">This week</p>
+          <ul className="space-y-0.5">
+            {week.map((w) => (
+              <li key={`${w.kind}-${w.day}`} className={`flex gap-2 text-[11.5px] ${w.kind === "holiday" ? "text-amber-200/90" : "text-sky-200/90"}`}>
+                <span className="font-mono text-[10.5px] w-12 flex-shrink-0 text-slate-400">{dayLabel(w.day).split(" ").slice(0, 2).join(" ")}</span>
+                <span className="min-w-0">{w.label}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <div data-sched-strip className="grid grid-cols-7 gap-1 px-2 pb-2 pt-1.5 border-t border-slate-800/70">
+        {strip.map((c) => (
+          <button key={c.day} onClick={() => onNavigate("calendar")}
+            title={`${dayLabel(c.day)} · ${c.events ? `${c.events} event${c.events === 1 ? "" : "s"}` : "open"}${c.holiday ? ` · ${c.holiday}` : ""}${c.tdyEnd ? " · TDY ends" : ""}`}
+            className={`rounded-md py-1 text-center ${c.today ? "bg-emerald-500/10 border border-emerald-500/30" : "border border-transparent hover:border-slate-700"}`}>
+            <span className="block text-[9px] uppercase tracking-wider text-slate-500">{c.weekday}</span>
+            <span className={`block text-[12px] font-bold ${c.today ? "text-emerald-300" : "text-slate-200"}`}>{c.date}</span>
+            <span className="flex justify-center gap-0.5 h-1.5 mt-0.5">
+              {Array.from({ length: Math.min(3, c.events) }).map((_, i) => <i key={i} className="w-1 h-1 rounded-full bg-slate-300" />)}
+              {c.holiday && <i className="w-1 h-1 rounded-full bg-amber-400" />}
+              {c.tdyEnd && <i className="w-1 h-1 rounded-full bg-sky-400" />}
+            </span>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
 }
+
 function taskDueState(due?: string): "overdue" | "today" | "future" | "none" {
   if (!due) return "none";
   const taskDate = due.substring(0, 10);
@@ -344,7 +434,7 @@ export default function GlanceTab({
     return () => { cancelled = true; clearInterval(id); if (retry) clearTimeout(retry); };
   }, [visTick, active]);
   // Rising threads from the News tab's latest stored session (today or
-  // yesterday) — one row at the top of Breaking & critical (REVIEW-2026-10
+  // yesterday) — the footer of the brief card since 2026-12-21 (REVIEW-2026-10
   // N11). Stored rows, no model call, one cheap GET when Glance is active.
   const [risingThreads, setRisingThreads] = useState<{ date: string; labels: string[] } | null>(null);
   useEffect(() => {
@@ -841,17 +931,6 @@ export default function GlanceTab({
     ) : row;
   };
 
-  // ── Derived: today's schedule ──
-  const todayYmd = ymdInZone(Date.now(), zone.zone);
-  const tomorrowYmd = addDays(todayYmd, 1);
-  const todayEvents = calendarEvents
-    .filter((e) => eventCoversLocalDate(e, todayYmd, zoneDayStartMs(todayYmd, zone.zone), zoneDayEndMs(todayYmd, zone.zone)))
-    .sort((a, b) => ms(a.start) - ms(b.start))
-    .slice(0, 6);
-  const tomorrowEvents = calendarEvents
-    .filter((e) => eventCoversLocalDate(e, tomorrowYmd, zoneDayStartMs(tomorrowYmd, zone.zone), zoneDayEndMs(tomorrowYmd, zone.zone)))
-    .sort((a, b) => ms(a.start) - ms(b.start))
-    .slice(0, 6);
   const scheduleZoneNote = zone.source === "trip" && zone.trip
     ? `${zone.label} · TDY ${zone.trip.label}`
     : zone.source === "pinned" ? `${zone.label} · pinned` : zone.label;
@@ -889,18 +968,6 @@ export default function GlanceTab({
 
   // Acknowledge the changes after a short dwell (a quick tab-flip won't reset
   // the highlights; an actual look will). Writes the new baseline for next time.
-  // Brief fold — remembered per browser; default open so the first visit
-  // reads the overview. The key was bumped (v2) when the open state became
-  // the full overview: a fold remembered against the old one-liner would
-  // otherwise keep the new overview hidden on a browser that never chose that.
-  const [briefOpen, setBriefOpen] = useState(true);
-  useEffect(() => {
-    try { setBriefOpen(localStorage.getItem("glance.briefOpen.v2") !== "0"); } catch { /* ignore */ }
-  }, []);
-  useEffect(() => {
-    try { localStorage.setItem("glance.briefOpen.v2", briefOpen ? "1" : "0"); } catch { /* ignore */ }
-  }, [briefOpen]);
-
   // One-page OE brief: fetch the snapshot, render the standalone HTML in the
   // browser (lib/oeBriefExport, pure), download. Also reachable from the
   // command palette via the `oebrief:export` event.
@@ -1012,138 +1079,25 @@ export default function GlanceTab({
           that is (REVIEW-2026-10 W1). Deterministic, one cached route. ── */}
       <WhereYouAre onOpen={() => onNavigate("weather")} />
 
-      {/* ── Morning brief — right under the clocks: the first sentence of
-          the day sits with the first look at the day. OPEN by default it is
-          a real overview: the full headline, the key developments and the
-          suggested focus (the sections a reader wants before the status
-          row; schedule/stories/trends/connections stay in the modal).
-          FOLDED it is one line (two on a phone) so the status row beneath
-          holds still. The 2026-09-29 layout pass had made the one-liner
-          the whole card, which read as "the brief is two lines now". ── */}
-      <section className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 overflow-hidden">
-        <div className="flex flex-wrap lg:flex-nowrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5">
-          <span className="flex items-center gap-1.5 text-emerald-400 text-[11px] font-bold uppercase tracking-widest flex-shrink-0">
-            <BriefIcon size={14} strokeWidth={2.5} className="leading-none" /> Brief
-          </span>
-          <button
-            type="button"
-            onClick={() => setBriefOpen((v) => !v)}
-            aria-expanded={briefOpen}
-            title={briefOpen ? "Fold the brief to one line" : briefing?.headline ?? ""}
-            className={`basis-full lg:basis-auto lg:flex-1 min-w-0 text-left font-semibold text-slate-100 leading-snug ${
-              briefOpen ? "text-[15px] sm:text-base" : "text-[13.5px] line-clamp-2 lg:line-clamp-1"
-            }`}
-          >
-            {briefing
-              ? briefing.headline
-              : warming
-                ? "Pulling your news, mail and calendar together…"
-                : "Your brief is being generated from today's news and newsletters."}
-          </button>
-          <span className="text-[10px] font-mono text-slate-600 flex-shrink-0 hidden sm:inline">
-            {briefing?.generatedAtMs
-              ? new Date(briefing.generatedAtMs).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
-              : ""}
-          </span>
-          {briefing && ((briefing.suggestedFocus?.length ?? 0) > 0 || (briefing.keyDevelopments?.length ?? 0) > 0) && (
-            <button
-              type="button"
-              onClick={() => setBriefOpen((v) => !v)}
-              aria-expanded={briefOpen}
-              className="text-[10px] font-semibold text-slate-500 hover:text-emerald-300 flex-shrink-0 whitespace-nowrap"
-            >
-              {briefOpen ? "▾ fold" : `▸ ${(briefing.keyDevelopments?.length ?? 0) + (briefing.suggestedFocus?.length ?? 0)} points`}
-            </button>
-          )}
-          <span className="flex gap-2 flex-shrink-0 ml-auto">
-            <button
-              onClick={onOpenBrief}
-              className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-md transition-all whitespace-nowrap"
-            >
-              Full brief
-            </button>
-            <button
-              onClick={onOpenDigest}
-              className="bg-slate-800 hover:bg-slate-700 border border-slate-700 hover:border-slate-500 text-slate-300 text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-md transition-all whitespace-nowrap"
-            >
-              Digest
-            </button>
-          </span>
-        </div>
-        {briefOpen && briefing && ((briefing.keyDevelopments?.length ?? 0) > 0 || (briefing.suggestedFocus?.length ?? 0) > 0 || (briefing.weather?.length ?? 0) > 0) && (
-          <div className="px-4 pb-3.5 pt-2.5 border-t border-emerald-500/15 grid gap-x-6 gap-y-3 md:grid-cols-2">
-            {/* The brief's travel-aware weather lines (home · TDY · today's
-                destinations) — already in the cached brief, rendered only in
-                the modal before (REVIEW-2026-10 W1). Zero cost. */}
-            {(briefing.weather?.length ?? 0) > 0 && (
-              <div className="min-w-0 md:col-span-2">
-                <p className="text-[9px] font-bold uppercase tracking-widest text-sky-400/80 mb-1.5">Weather &amp; travel</p>
-                <ul className="space-y-1 sm:columns-2 sm:gap-6">
-                  {briefing.weather!.slice(0, 4).map((w, i) => (
-                    <li key={i} className="flex gap-2 text-[13px] text-slate-300 leading-snug break-inside-avoid">
-                      <span className="text-sky-500 mt-0.5 flex-shrink-0">☼</span>
-                      <span className="min-w-0">{w}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {(briefing.keyDevelopments?.length ?? 0) > 0 && (
-              <div className="min-w-0">
-                <p className="text-[9px] font-bold uppercase tracking-widest text-emerald-500/80 mb-1.5">Key developments</p>
-                <ul className="space-y-1.5">
-                  {briefing.keyDevelopments.slice(0, 5).map((d, i) => (
-                    <li key={i} className="flex gap-2 text-sm text-slate-300 leading-snug">
-                      <span className="text-slate-500 mt-0.5 flex-shrink-0">•</span>
-                      <span className="min-w-0">{d}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {(briefing.suggestedFocus?.length ?? 0) > 0 && (
-              <div className="min-w-0">
-                <p className="text-[9px] font-bold uppercase tracking-widest text-emerald-500/80 mb-1.5">Suggested focus</p>
-                <ul className="space-y-1.5">
-                  {briefing.suggestedFocus.slice(0, 4).map((f, i) => (
-                    <li key={i} className="flex gap-2 text-sm text-slate-300 leading-snug">
-                      <span className="text-emerald-500 mt-0.5 flex-shrink-0">▸</span>
-                      <span className="min-w-0">{f}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </div>
-        )}
-      </section>
-
-      {/* ── Your day: Today and Tomorrow, directly under the brief (they
-          sat at the bottom of the rail; "buried too far down", 2026-10-05).
-          Bucketed and labelled in the effective zone. ── */}
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Panel title="Today" badge={<ZonePin zone={zone} className="text-[10px] font-mono text-slate-500">{scheduleZoneNote}</ZonePin>} onJump={() => onNavigate("calendar")}>
-          {todayEvents.length === 0 ? (
-            <Empty>Nothing on the calendar today.</Empty>
-          ) : (
-            <ul className="divide-y divide-slate-800/60">
-              {todayEvents.map((e) => (
-                <ScheduleRow key={e.id} e={e} zone={zone} onNavigate={onNavigate} />
-              ))}
-            </ul>
-          )}
-        </Panel>
-        <Panel title="Tomorrow" onJump={() => onNavigate("calendar")}>
-          {tomorrowEvents.length === 0 ? (
-            <Empty>Nothing on the calendar tomorrow.</Empty>
-          ) : (
-            <ul className="divide-y divide-slate-800/60">
-              {tomorrowEvents.map((e) => (
-                <ScheduleRow key={e.id} e={e} zone={zone} onNavigate={onNavigate} />
-              ))}
-            </ul>
-          )}
-        </Panel>
+      {/* ── The brief and your schedule side by side — the two things read
+          first (2026-12-21, Glance redesign phase 3). The brief is never
+          stuck (components/glance/BriefCard); an empty day is one line plus
+          what is next, this week's holidays and the TDY end, and a 7-day
+          strip (ScheduleColumn below, lib/scheduleWeek). ── */}
+      <div className="grid gap-3 lg:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)] items-start">
+        <BriefCard
+          briefing={briefing}
+          warming={warming}
+          zone={zone.zone}
+          inputs={{ articles, newsletters, events: calendarEvents, osint: osintTop }}
+          taskTitles={tasks.map((t) => t.title)}
+          risingThreads={risingThreads}
+          onTaskCreated={(t) => setTasks((prev) => [t as GoogleTask, ...prev])}
+          onNavigate={onNavigate}
+          onOpenBrief={onOpenBrief}
+          onOpenDigest={onOpenDigest}
+        />
+        <ScheduleColumn events={calendarEvents} zone={zone} scheduleZoneNote={scheduleZoneNote} onNavigate={onNavigate} />
       </div>
 
       {/* ── Right Now — five plain questions, each with a word badge, a why
@@ -1452,13 +1406,6 @@ export default function GlanceTab({
 
           {/* Breaking & critical */}
           <Panel title="Breaking & critical" onJump={() => onNavigate("news")}>
-            {risingThreads && risingThreads.labels.length > 0 && (
-              <button onClick={() => onNavigate("news")} className="w-full text-left flex items-center gap-2 px-3 py-2 border-b border-slate-800/60 bg-amber-500/[0.04] hover:bg-amber-500/[0.08] transition-colors" title={`Threads rising on the News tab's ${risingThreads.date} board`}>
-                <span className="text-[9px] font-bold uppercase tracking-widest text-amber-300 flex-shrink-0">🧵 Rising threads</span>
-                <span className="text-[11px] text-slate-300 truncate">{risingThreads.labels.join(" · ")}</span>
-                <span className="ml-auto text-[10px] text-slate-600 flex-shrink-0">News →</span>
-              </button>
-            )}
             {breaking.length === 0 ? (
               warming ? <SkeletonRows n={4} /> : <Empty>No critical stories surfaced.</Empty>
             ) : (

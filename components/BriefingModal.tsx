@@ -5,7 +5,7 @@ import { NewsItem, NewsletterSummary, CalendarEvent, GoogleTask } from "@/lib/ty
 import { clientCache } from "@/lib/clientCache";
 import type { TrendMover } from "@/lib/trends";
 import { suggestTrip, type TripSuggestion } from "@/lib/tripSuggest";
-import { CACHE_KEY as BRIEFING_CACHE_KEY, getInflight } from "@/lib/briefingPrefetch";
+import { CACHE_KEY as BRIEFING_CACHE_KEY, getInflight, watchBrief, getBriefState } from "@/lib/briefingPrefetch";
 import { zoneForRequests } from "@/lib/zoneClient";
 import { BriefIcon, DigestIcon, CloseIcon } from "@/lib/icons";
 import { LED_CLASS, LED_GLOW } from "@/lib/levelTokens";
@@ -217,8 +217,11 @@ export default function BriefingModal({
       });
       const data = await res.json();
       if (data.error) throw new Error(data.error);
-      setBriefing(data.briefing);
-      clientCache.set(BRIEFING_CACHE_KEY, data.briefing, 15 * 60 * 1000);
+      // Still writing in the background (202): wait on the shared poll.
+      const b = (res.status === 202 || data.pending) ? await watchBrief(data.startedAt) : data.briefing;
+      if (!b) { const st = getBriefState().state; throw new Error(st.status === "failed" ? st.reason : "Today's brief did not finish — retry"); }
+      setBriefing(b as Briefing);
+      clientCache.set(BRIEFING_CACHE_KEY, b, 15 * 60 * 1000);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to refresh");
     } finally {
@@ -251,7 +254,7 @@ export default function BriefingModal({
           if (cancelled) return;
           const result = clientCache.peek<Briefing>(BRIEFING_CACHE_KEY);
           if (result) { setBriefing(result); }
-          else { setError("Failed to generate briefing"); }
+          else { const st = getBriefState().state; setError(st.status === "failed" ? st.reason : "Failed to generate briefing"); }
         }).finally(() => { if (!cancelled) setLoading(false); });
         return () => { cancelled = true; };
       }
@@ -278,12 +281,15 @@ export default function BriefingModal({
         }),
         signal: controller.signal,
       })
-        .then((r) => r.json())
-        .then((data) => {
+        .then(async (r) => ({ r, data: await r.json() }))
+        .then(async ({ r, data }) => {
           if (cancelled) return;
           if (data.error) throw new Error(data.error);
-          setBriefing(data.briefing);
-          clientCache.set(BRIEFING_CACHE_KEY, data.briefing, 15 * 60 * 1000);
+          const b = (r.status === 202 || data.pending) ? await watchBrief(data.startedAt) : data.briefing;
+          if (cancelled) return;
+          if (!b) { const st = getBriefState().state; throw new Error(st.status === "failed" ? st.reason : "Today's brief did not finish — retry"); }
+          setBriefing(b as Briefing);
+          clientCache.set(BRIEFING_CACHE_KEY, b, 15 * 60 * 1000);
         })
         .catch((e) => {
           if (cancelled || e.name === "AbortError") return;

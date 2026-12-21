@@ -6590,6 +6590,86 @@ as fixtures (badges, summary, order, better / dark, Yours, pager, the
 Access door, the boards door, phone width, no page errors). No new npm
 dep (esbuild `0`).
 
+### Glance redesign — phase 3: the top of the page (2026-12-21, "Yes"; `docs/mockups/glance-v2.html` pages 1–2)
+Order now: header → clocks → Here / Home → **brief | schedule side by side**
+(`lg:grid-cols-[1.75fr_1fr]`) → Right Now → … The old Today / Tomorrow
+panels are gone (the schedule column replaces them); the Rising-threads row
+moved from Breaking & critical into the brief's footer.
+- **Clocks** (`lib/worldClocks.ts`, tested): `clocksWithContext(defs, {youTz,
+  homeTz, trip, autoTdy}, now)` tags the tile you are living on **YOU** (the
+  trip's zone while a TDY is active, else the effective zone) and the home
+  location's zone **HOME** (sky / violet chips + borders; at home one tile reads
+  YOU · HOME; Zulu never tagged). Matching is the same id first, then
+  `sameClock` (same offset now AND in six months — Berlin = Paris, not New
+  York = Bogotá), so a Jordan TDY tags Amman, not Moscow. While a trip is
+  active and no clock keeps its time, a tile is ADDED (`auto`, label
+  `shortClockLabel`, "added for your TDY · ends with the trip") — switch in
+  "edit clocks" (`localStorage glance.clocks.autoTdy`). A tile whose date
+  differs from YOURS shows the date ("Sun 20", amber), read against the YOU
+  zone. `/api/zone` now returns `home {zone, label}` (Open-Meteo
+  `lookupTimezone` on the home coords, bounded 3 s). Up to 8 tiles stay one row.
+- **Here / Home** (`WhereYouAre.tsx`, wording PURE in `lib/hereHome.ts`,
+  tested): HERE (sky, wide) — temp, sky, the field's category **with its
+  driver** (`categoryDriver`: the lower class of ceiling / visibility, both on
+  a tie), when it changes (`tafNextChange`: the TAF's PREVAILING periods, a
+  TEMPO is not a change — "IFR until ~15Z, then MVFR"), sunset, the moon ONLY
+  when illumination is HIGH or LOW, the next host-nation holiday within 10 d
+  (`getCountryHolidaysLive` on the trip's country; a dead feed says UNKNOWN).
+  HOME (violet, narrow, only while away) — temp, sky, KWRI category, local
+  time, and NWS alerts at home (`inNwsCoverage` decides whether to ask; a dead
+  feed reads "UNKNOWN", never "no alerts"). `/api/weather/here` gained
+  `airfield.driver / change`, `here.country / holiday / holidays /
+  holidayLive`, `home.alerts`; both Glance readers share ONE request through
+  `sharedGet(hereUrl())`.
+- **The brief is never stuck** (`components/glance/BriefCard.tsx`, rules in
+  `lib/briefExtras.ts`, tested). `/api/briefing` POST follows the latency rule
+  now: the generation runs in the BACKGROUND, the request waits `WAIT_MS` 20 s,
+  else answers **202 `{pending, startedAt}`**; a coalesced second request is
+  bounded the same way; a failed generation is held 60 s (`briefFailure`, the
+  reason from `classifyModelFailure`) and `?refresh=1` passes the hold. NEW
+  `GET /api/briefing?tz=` (reads only — never starts a generation): today's
+  brief, else `{pending, startedAt, failed, latest}` with the newest OLDER
+  brief (`getLatestBriefingFor`). The reply is parsed through
+  `parseModelJson` (the bare `JSON.parse(extractJsonObject)` slipped past the
+  discipline scan because it was split over two lines). `lib/briefingPrefetch.ts`
+  holds ONE shared state (`idle | writing | failed | ready`, `subscribeBrief`,
+  `checkBriefStatus` on mount, `watchBrief` polls every 10 s ≤ 7 min,
+  `retryBriefing` = refresh=1); the modal waits on the same poll for a 202.
+  The card: header "written 09:02 (6 h ago) · 40 articles · 12 newsletters ·
+  9 OSINT signals" (times in the effective zone); writing → "today's still
+  writing · N m", and after `WRITING_FALLBACK_MS` 3 min — or on a failure (red
+  border, the reason, ↻ Retry) — the older brief stays on screen marked
+  **YESTERDAY / EARLIER / OLDER** (`olderLabel`).
+- **Since this brief** (dashed amber line): the alerts first seen AFTER the
+  brief was written (`sinceBrief`, red first, ≤3, "see Right Now ↓"). The
+  times come from the NEW `alert_first_seen` table (`lib/alertFirstSeen.ts`):
+  every alerts pass INSERTs each id's first sighting (`computeAlerts` →
+  `AlertItem.firstSeenMs`, bounded 3 s); the store's FIRST batch is written as
+  0 ("there before we looked"), so a deploy never claims old alerts are new;
+  rows kept 30 d after last seen.
+- **Where-to-look tags**: the brief prompt asks one more field in the SAME
+  call, `keyAreas` (iw · posture · airfield · weather · cyber · space · economy
+  · news, one per key development); `normalizeAreas` maps aliases, nulls an
+  invented word (no tag, never a guess); each tag opens its tab (`AREA_TAB`).
+  Briefs cached before this carry none. **Focus → task**: ＋ task POSTs
+  `focusTaskTitle(focus)` to `/api/tasks`; "✓ in tasks" when `focusIsTask`
+  finds it among your tasks (case / punctuation ignored).
+- **Schedule column** (`ScheduleColumn` in GlanceTab, PURE in
+  `lib/scheduleWeek.ts`, tested — `eventCoversLocalDate` moved there): Today
+  and Tomorrow in the effective zone; an empty day is "Open day."; both empty
+  merge into "Open both days. Next: Thu 24 Dec · 09:00 Staff sync (in 3
+  days)"; **This week** = host-nation holidays (from the Here read) and the
+  TDY's last day when inside 7 days; a **7-day strip** (a dot per event, amber
+  for a holiday, sky for the TDY end). Rendered after mount (the server would
+  draw its own day — React #418 in the first check run).
+Verified in headless Chromium against the build with routed fixtures (24
+checks: tags, the auto tile, Here / Home text, the three brief states, Since
+this brief, tags opening OSINT, ＋ task POSTed, rising threads, schedule
+beside the brief, phone no overflow, no page errors); the phase-2 check,
+lazy-check and the sweep clean. Not verified: the live Opus reply's
+`keyAreas` field and the first-seen store against a real database. No new
+npm dep (esbuild `0`).
+
 ### Glance hero = live status row (`components/glance/StatusRow.tsx`) — SUPERSEDED 2026-12-21 (Right Now, above)
 The Glance hero is a row of six live tiles — **Posture · Bases · I&W ·
 Demand · 7d · Alerts · Family** — each deep-linking to the surface that owns

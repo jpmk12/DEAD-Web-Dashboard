@@ -29,6 +29,7 @@ import { recordSensorDay } from "./sensorStore";
 import { sensorKey } from "./sensorKeys";
 import { getLineReads } from "./lineReadAssemble";
 import { getChokepointReads } from "./chokepointReads";
+import { noteAlertsSeen } from "./alertFirstSeen";
 import { todayZulu, addDaysYmd } from "./missionLines";
 
 export interface AlertItem {
@@ -37,6 +38,9 @@ export interface AlertItem {
   kind: "force" | "weather" | "neo" | "warning" | "spectrum" | "line";
   title: string;
   sub: string;
+  /** When the alerts pass first saw this id (ms; 0 = there before the store
+   *  began; absent = not recorded). lib/alertFirstSeen.ts. */
+  firstSeenMs?: number;
 }
 
 export interface AlertCheck {
@@ -305,6 +309,9 @@ async function build(): Promise<AlertCheck> {
   ]);
   const alerts: AlertItem[] = parts.flat();
 
+  // First sightings, bounded — a slow store leaves the times off, never the list.
+  const seen = await within(noteAlertsSeen(alerts.map((a) => a.id)), 3_000);
+  if (seen) for (const a of alerts) if (seen[a.id] != null) a.firstSeenMs = seen[a.id];
   const body: AlertCheck = { now: Date.now(), alerts };
   cache = { at: Date.now(), body };
   return body;

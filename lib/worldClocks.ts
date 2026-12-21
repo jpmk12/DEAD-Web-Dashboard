@@ -8,6 +8,16 @@
 
 export interface ClockDef { label: string; tz: string }
 
+/** Who a tile belongs to: YOU = the clock you are living on (the TDY zone
+ *  while a trip is active, else the effective zone); HOME = the home
+ *  location's zone; TDY = a tile the app added for the trip. */
+export type ClockTag = "you" | "home" | "tdy";
+export interface TaggedClockDef extends ClockDef {
+  tags: ClockTag[];
+  /** Added by the app for an active trip — not in the user's own list. */
+  auto?: boolean;
+}
+
 export const DEFAULT_CLOCKS: ClockDef[] = [
   { label: "New Jersey", tz: "America/New_York" },
   { label: "Zulu", tz: "UTC" },
@@ -33,6 +43,8 @@ export function phaseForHour(hour: number): DayPhase {
 export interface ClockView extends ClockDef {
   time: string;        // "14:05"
   weekday: string;     // "Mon"
+  /** Day of the month in that zone (shown when the date differs from yours). */
+  date: number;
   hour: number;        // 0-23 in that zone
   /** That zone's calendar day relative to the device's: -1, 0, +1. */
   dayOffset: number;
@@ -71,16 +83,17 @@ export function formatUtcOffset(minutes: number): string {
 
 export function renderClock(nowMs: number, def: ClockDef, deviceTz: string): ClockView {
   if (!isValidTz(def.tz)) {
-    return { ...def, time: "--:--", weekday: "", hour: 0, dayOffset: 0, phase: "day", isNight: false, utcOffset: "", valid: false };
+    return { ...def, time: "--:--", weekday: "", date: 0, hour: 0, dayOffset: 0, phase: "day", isNight: false, utcOffset: "", valid: false };
   }
   const d = new Date(nowMs);
   const time = new Intl.DateTimeFormat("en-GB", { timeZone: def.tz, hourCycle: "h23", hour: "2-digit", minute: "2-digit" }).format(d);
   const weekday = new Intl.DateTimeFormat("en-US", { timeZone: def.tz, weekday: "short" }).format(d);
   const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: def.tz, hourCycle: "h23", hour: "2-digit" }).format(d));
+  const date = Number(new Intl.DateTimeFormat("en-US", { timeZone: def.tz, day: "numeric" }).format(d));
   const dayOffset = isValidTz(deviceTz) ? dayNumber(d, def.tz) - dayNumber(d, deviceTz) : 0;
   const phase = phaseForHour(hour);
   return {
-    ...def, time, weekday, hour, dayOffset, phase,
+    ...def, time, weekday, date, hour, dayOffset, phase,
     isNight: phase === "night",
     utcOffset: formatUtcOffset(utcOffsetMinutes(d, def.tz)),
     valid: true,
@@ -105,4 +118,68 @@ export function renderClocks(nowMs: number, defs: ClockDef[], deviceTz: string):
     }))
     .sort((a, b) => a.off - b.off || a.i - b.i)
     .map((x) => x.view);
+}
+
+/** Do two zones keep the same clock — today AND half a year from now? Two
+ *  ids for one set of rules (Europe/Berlin and Europe/Paris) count as the
+ *  same clock; a zone that only matches today (one observes DST, the other
+ *  does not) does not. */
+export function sameClock(a: string, b: string, nowMs: number): boolean {
+  if (a === b) return true;
+  if (!isValidTz(a) || !isValidTz(b)) return false;
+  if (isZulu(a) && isZulu(b)) return true;
+  const d1 = new Date(nowMs), d2 = new Date(nowMs + 182 * 86_400_000);
+  return utcOffsetMinutes(d1, a) === utcOffsetMinutes(d1, b) && utcOffsetMinutes(d2, a) === utcOffsetMinutes(d2, b);
+}
+
+/** "Spangdahlem (TDY)" / "Spangdahlem AB, Germany" → "Spangdahlem". */
+export function shortClockLabel(label: string): string {
+  const s = label.replace(/\(.*?\)/g, " ").split(",")[0].replace(/\b(AB|AFB|Air Base|Air Force Base)\b\.?/gi, " ").replace(/\s+/g, " ").trim();
+  return (s || label).slice(0, 18);
+}
+
+export interface ClockContext {
+  /** The zone you are living on now (lib/effectiveZone: pin › trip › device). */
+  youTz: string | null;
+  /** The home location's zone. */
+  homeTz: string | null;
+  /** The active trip, when its zone is known. */
+  trip: { label: string; tz: string } | null;
+  /** The "add a clock for my TDY" switch (default on). */
+  autoTdy: boolean;
+}
+
+/** The user's clocks, tagged — and, while a trip is active and none of the
+ *  clocks keeps its time, one tile added for it (auto, removed with the trip).
+ *  Zulu never carries YOU or HOME. PURE. */
+export function clocksWithContext(defs: ClockDef[], ctx: ClockContext, nowMs: number): TaggedClockDef[] {
+  const tripTz = ctx.trip && isValidTz(ctx.trip.tz) ? ctx.trip.tz : null;
+  const youTz = tripTz ?? (ctx.youTz && isValidTz(ctx.youTz) ? ctx.youTz : null);
+  const homeTz = ctx.homeTz && isValidTz(ctx.homeTz) ? ctx.homeTz : null;
+  const out: TaggedClockDef[] = defs.map((d) => ({ ...d, tags: [] }));
+  // The same zone id first (Amman, not Moscow, for a Jordan TDY — both are
+  // UTC+3 all year), then any clock keeping the same time.
+  const firstMatch = (tz: string) => out.find((c) => c.tz === tz) ?? out.find((c) => !isZulu(c.tz) && sameClock(c.tz, tz, nowMs));
+  if (youTz && !isZulu(youTz)) {
+    let you = firstMatch(youTz);
+    if (!you && tripTz && ctx.autoTdy) {
+      you = { label: shortClockLabel(ctx.trip!.label), tz: tripTz, tags: [], auto: true };
+      out.push(you);
+    }
+    if (you) { you.tags.push("you"); if (tripTz) you.tags.push("tdy"); }
+  }
+  if (homeTz && !isZulu(homeTz)) {
+    const home = firstMatch(homeTz);
+    if (home) home.tags.push("home");
+  }
+  return out;
+}
+
+/** The words on a tile's tag. */
+export function clockTagText(tags: ClockTag[]): string | null {
+  const you = tags.includes("you"), home = tags.includes("home"), tdy = tags.includes("tdy");
+  if (you && home) return "YOU · HOME";
+  if (you) return tdy ? "YOU · TDY" : "YOU";
+  if (home) return "HOME";
+  return null;
 }

@@ -15,6 +15,8 @@ export interface EffectiveZone {
   label: string;
   device: string | null;
   trip: { label: string; endDate: string; tz: string | null } | null;
+  /** The home location's zone (absent on an older answer or no home set). */
+  home?: { zone: string; label: string } | null;
 }
 
 export const ZONE_CACHE_KEY = "zone:effective";

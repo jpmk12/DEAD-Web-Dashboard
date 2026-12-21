@@ -662,6 +662,15 @@ const SCHEMA_STATEMENTS = [
   // Web-push subscriptions (installable app → OS notifications). One row per
   // browser endpoint; `seen_ids` is THAT device's watermark over the stable
   // alert ids from lib/alerts.ts, because the server keeps no global one.
+  // When the alerts pass first saw each alert id (lib/alertFirstSeen.ts) —
+  // the brief card's "Since this brief" line. 0 = there before the store began.
+  `CREATE TABLE IF NOT EXISTS alert_first_seen (
+    id         VARCHAR(191) NOT NULL,
+    first_seen BIGINT       NOT NULL,
+    last_seen  BIGINT       NOT NULL,
+    PRIMARY KEY (id),
+    INDEX idx_alert_seen_last (last_seen)
+  )`,
   `CREATE TABLE IF NOT EXISTS push_subscriptions (
     endpoint     VARCHAR(1024) NOT NULL,
     user_email   VARCHAR(255)  NOT NULL DEFAULT '',

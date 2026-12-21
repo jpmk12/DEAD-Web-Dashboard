@@ -11,6 +11,8 @@ export interface CachedBriefing {
   headline: string;
   schedule: string[];
   keyDevelopments: string[];
+  /** One where-to-look tag per key development (lib/briefExtras); absent on older briefs. */
+  keyAreas?: (string | null)[];
   topStories: string[];
   connections: string;
   suggestedFocus: string[];
