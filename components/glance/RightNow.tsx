@@ -268,14 +268,14 @@ export default function RightNow({
 
 function Block({ b, onGo }: { b: RnBlock; onGo: () => void }) {
   const quiet = b.badge !== "look";
+  // A block with nowhere to go (still reading) is a box, not a disabled button.
+  const Tag = b.door ? "button" : "div";
   return (
-    <button
-      type="button"
-      onClick={onGo}
-      disabled={!b.door}
+    <Tag
+      {...(b.door ? { type: "button" as const, onClick: onGo } : {})}
       data-rn-block={b.key}
       data-badge={b.badge}
-      className={`text-left rounded-xl border p-3 grid gap-1.5 content-start min-w-0 transition-colors hover:bg-slate-800/40 disabled:cursor-default ${BLOCK_CLS[b.badge]}`}
+      className={`text-left rounded-xl border p-3 grid gap-1.5 content-start min-w-0 transition-colors ${b.door ? "hover:bg-slate-800/40" : ""} ${BLOCK_CLS[b.badge]}`}
     >
       <span>
         <span className="block text-[9.5px] font-extrabold uppercase tracking-[0.16em] text-slate-400">{b.label}</span>
@@ -286,6 +286,6 @@ function Block({ b, onGo }: { b: RnBlock; onGo: () => void }) {
       {b.why && <span className={`text-[11.5px] leading-relaxed text-slate-300 ${quiet ? "max-sm:hidden" : ""}`}>{b.why}</span>}
       {b.also.length > 0 && <span className={`text-[10.5px] leading-relaxed text-slate-500 border-t border-slate-800 pt-1.5 ${quiet ? "max-sm:hidden" : ""}`}>Also: {b.also.join(" · ")}</span>}
       {b.door && <span className="text-[11px] font-bold text-sky-300">{b.doorLabel}</span>}
-    </button>
+    </Tag>
   );
 }
