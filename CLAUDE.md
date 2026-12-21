@@ -6541,7 +6541,56 @@ Right Now / posture moves / breaking still there, the look request made,
 today's date in the header, Lines on Calendar, the crew editor in
 Preferences › Mission, no page errors. No new npm dep (esbuild `0`).
 
-### Glance hero = live status row (`components/glance/StatusRow.tsx`)
+### Glance redesign — phase 2: Right Now as five questions (2026-12-21, "let's do it"; `docs/mockups/glance-v2.html` page 3)
+The eight colour-only StatusRow tiles are gone (`StatusRow.tsx` deleted):
+"I see lots of colors, but the wording doesn't cue me what I am looking
+at". **`lib/rightNow.ts`** (PURE, client-safe, tested in
+`tests/rightNow.test.ts` with the review's Dec 19 capture as the fixture)
+builds five blocks, each a plain question with a WORD badge, the answer by
+name, a why sentence that opens with what changed and when, up to three
+runners-up, and a named door:
+- **Warning boards** — "Is a crisis building?" (`/api/warning`, drivers
+  named) · **My airfields** — "Can my fields operate?" (SITREP summaries,
+  worst LED with its axis in words) · **Access & crises** — "Could access
+  close?" (Glance's Global-reach items with the `mine` flag) · **GPS ·
+  cyber · space** — "Is the signal environment degraded?"
+  (`/api/spectrum`, worded: "GPS interference active · Iran") · **Watched
+  places** — "Is anywhere I watch dangerous?" (every posture row, green
+  included, with chronicity streaks and the "you haven't opened X" gap).
+- **One badge rule** (`badgeFor(tone, changedUp, inAO)`): each block has a
+  HIGH level (board ≥ warning, field red, place red, access red, spectrum
+  red). **LOOK NOW** = high AND up since your last look AND inside your AO;
+  **KNOWN** = high, already high at the last look (age in the why);
+  **WATCH** = elevated below high, or high outside the AO (Belarus ordered
+  departure, not watched); **CLEAR** = all answered, nothing elevated
+  ("absence of signal, not evidence of calm"); **NO DATA** = worst is
+  UNKNOWN (a field whose lights are all `u`); **READING** while a feed has
+  not answered — never clear. Boards, fields and places are in the AO by
+  construction; an access item only when it names your hub / spokes / TDY.
+- **"Since your last look"**: the OE look (`/api/oe-delta` — RightNow now
+  owns that request; it MOVES the look, so it is asked once per visit and
+  again after 30 min) for boards / fields / places; for access items and
+  the spectrum lead, a per-browser remembered set (`localStorage
+  glance.rightnow.seen`, `rollSeen` — the OE look's one-hour session rule;
+  no look recorded → nothing claims to be new).
+- **Layout** (`components/glance/RightNow.tsx`): header with "N would page
+  you ▾" (the alerts list as a menu — the Alerts tile's replacement), the
+  summary line ("2 need a look now · 2 to watch · 1 known and unchanged")
+  with the legend, the blocks ordered LOOK NOW first then the fixed order
+  (5 across on xl, 3 / 2 / 1 narrower), "Better since your look" + "went
+  dark" from the delta, and a one-line **Yours** strip (overdue / due
+  tasks, mail asks, family past due — the Tasks and Family tiles'
+  replacement; the items themselves are in Needs you). On a phone only
+  LOOK NOW blocks keep their why and runners-up.
+- **Global Reach Watch** is no longer a standing section: the Access
+  block's door opens it in place directly under Right Now
+  (`#glance-access`, "close ▴").
+Verified in headless Chromium against the build with the capture routed
+as fixtures (badges, summary, order, better / dark, Yours, pager, the
+Access door, the boards door, phone width, no page errors). No new npm
+dep (esbuild `0`).
+
+### Glance hero = live status row (`components/glance/StatusRow.tsx`) — SUPERSEDED 2026-12-21 (Right Now, above)
 The Glance hero is a row of six live tiles — **Posture · Bases · I&W ·
 Demand · 7d · Alerts · Family** — each deep-linking to the surface that owns
 it (Regional / Watch › SITREP via `watch:focus` / Watch › I&W / the demand

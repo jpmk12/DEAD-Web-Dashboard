@@ -11,7 +11,7 @@ import { chatterLine } from "@/lib/chatterLine";
 import type { ChatterCluster } from "@/lib/mobilityChatter";
 import type { ThemeRead } from "@/lib/themes";
 import type { MissionProfile } from "@/lib/missionProfile";
-import StatusRow from "@/components/glance/StatusRow";
+import RightNow from "@/components/glance/RightNow";
 import { lazyClient } from "@/lib/lazyClient";
 import WorldClocks from "@/components/glance/WorldClocks";
 import WhereYouAre from "@/components/glance/WhereYouAre";
@@ -292,6 +292,12 @@ export default function GlanceTab({
   const [reachGroupsOpen, setReachGroupsOpen] = useState<Set<ReachCat>>(new Set());
   // Force Protection Watch — RED/AMBER locations surface in needs-you-now.
   const [forceWatch, setForceWatch] = useState<ForceWatchItem[]>([]);
+  // Every watched place (green included) for Right Now's "Watched places" —
+  // null until the posture feed first answers, so the block reads "reading",
+  // never an empty watch.
+  const [forceAll, setForceAll] = useState<ForceWatchItem[] | null>(null);
+  // Right Now's Access & crises door opens the full list in place.
+  const [reachOpen, setReachOpen] = useState(false);
   // The declared hub/spokes (Mission Profile) — what "mine" means on the
   // Global Reach list. One cheap GET, cached 10 min; no model call.
   const [profile, setProfile] = useState<MissionProfile | null>(null);
@@ -393,20 +399,6 @@ export default function GlanceTab({
     return () => { if (t) clearTimeout(t); document.removeEventListener("visibilitychange", onVis); };
   }, []);
 
-  // "Your last look" for the OE series (surface "oe"). The What moved card
-  // that used to make this request left Glance (2026-12-21); the request
-  // stays, because GET /api/oe-delta is what moves the look forward, and the
-  // assistant, the attention gaps and the coming Right Now read it. Once per
-  // visit, again on returning after 30 min.
-  useEffect(() => {
-    if (!active || status !== "authenticated") return;
-    let last = 0;
-    const look = () => { last = Date.now(); fetch("/api/oe-delta").catch(() => {}); };
-    look();
-    const onVis = () => { if (document.visibilityState === "visible" && Date.now() - last > 30 * 60_000) look(); };
-    document.addEventListener("visibilitychange", onVis);
-    return () => document.removeEventListener("visibilitychange", onVis);
-  }, [active, status]);
 
 
   // Severe-weather threats for the user's locations (+ active tropical systems),
@@ -441,6 +433,7 @@ export default function GlanceTab({
   // modal shows, finally on the surface you actually start the day on. The
   // summary endpoint reads the 10-min-cached assembly, so poll slowly.
   const [sitreps, setSitreps] = useState<GlanceSitrep[]>([]);
+  const [sitrepsLoaded, setSitrepsLoaded] = useState(false);
   useEffect(() => {
     if (!active || status !== "authenticated") return;
     let cancelled = false;
@@ -454,6 +447,7 @@ export default function GlanceTab({
           // last real LEDs and re-ask shortly instead of showing the stub.
           if (d.pending) { if (attempt < 3) retry = setTimeout(() => load(attempt + 1), 10_000); if (sitreps.length) return; }
           setSitreps(d.bases);
+          if (!d.pending || attempt >= 3) setSitrepsLoaded(true);
         })
         .catch(() => {});
     };
@@ -473,6 +467,7 @@ export default function GlanceTab({
         .then((d) => {
           if (cancelled) return;
           setForceWatch((d.assessments ?? []).filter((a) => a.composite !== "green"));
+          setForceAll(d.assessments ?? []);
         })
         .catch(() => {});
     };
@@ -1151,19 +1146,82 @@ export default function GlanceTab({
         </Panel>
       </div>
 
-      {/* ── Hero: live status row ──
-          Posture · Bases · I&W · Demand · Alerts · Family — each a live tile
-          that deep-links. The north star's verb is "see changes"; a hero of
-          day-cached prose could not show one. The per-base LED strip that
-          used to sit below the brief is folded into the Bases tile (the
-          Watch pane keeps the full strip). */}
-      <StatusRow
+      {/* ── Right Now — five plain questions, each with a word badge, a why
+          and a door (components/glance/RightNow, lib/rightNow; Glance
+          redesign phase 2). Replaced the eight colour-only StatusRow tiles. */}
+      <RightNow
         active={active}
-        forceWatch={forceWatch}
+        forceWatch={forceAll ?? []}
+        forceLoaded={forceAll !== null}
         sitreps={sitreps}
+        sitrepsLoaded={sitrepsLoaded}
+        access={threats || forceAll !== null ? reach.map((r) => ({ id: r.id, title: r.title, sub: r.sub, tone: r.tone, cat: r.cat, mine: reachMine.has(r.id), ...(r.country ? { country: r.country } : {}) })) : null}
         tasks={{ due: dueTasks.length, overdue: overdueTaskCount, asks: emailAsks.length, items: dueTasks.map((x) => `${x.t.title}${x.state === "overdue" ? " (overdue)" : ""}`), askItems: emailAsks.map((e) => e.label) }}
         onNavigate={onNavigate}
+        onOpenAccess={() => setReachOpen(true)}
       />
+      {/* ── Global Reach Watch — the full "Could access close?" list, opened in
+          place from Right Now's Access & crises block (Glance redesign phase
+          2: it was a standing section; now it is the block's detail). ── */}
+      {reachOpen && reach.length > 0 && (
+        <section id="glance-access" className="rounded-lg border border-amber-500/30 bg-amber-500/[0.04] p-4 card-hover scroll-mt-24">
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <div className="flex items-center gap-2 text-amber-400 text-[11px] font-bold uppercase tracking-widest">
+              <ReachIcon size={15} strokeWidth={2.5} className="leading-none" /> Global Reach Watch
+            </div>
+            <span
+              className="text-[10px] text-slate-600 font-mono hidden sm:block"
+              title="Crises that could pull airlift (HADR/NEO) plus weather that could impede it, ranked by proximity to your bases. Tap a row to open the Weather tab."
+            >
+              crises &amp; weather affecting reach
+            </span>
+            <button type="button" onClick={() => setReachOpen(false)} className="text-[10px] font-bold uppercase tracking-wider text-slate-400 hover:text-slate-100 border border-slate-700 rounded px-1.5 py-0.5">close ▴</button>
+          </div>
+          {/* Category filter chips — counts always visible even when collapsed */}
+          <div className="flex flex-wrap gap-1.5 mb-3">
+            {([["all", "All", reach.length], ...REACH_CAT_ORDER.map((c) => [c, `${REACH_CAT_META[c].icon} ${REACH_CAT_META[c].label}`, reachCounts[c]] as [ReachCat, string, number])] as [("all" | ReachCat), string, number][])
+              .filter(([key, , n]) => key === "all" || n > 0)
+              .map(([key, label, n]) => (
+                <button
+                  key={key}
+                  onClick={() => setReachFilter(key)}
+                  className={`text-[10px] font-mono rounded px-2 py-0.5 border transition-colors inline-flex items-center gap-1 ${reachFilter === key ? "border-sky-500/50 bg-sky-500/15 text-sky-200" : "border-slate-700 text-slate-400 hover:text-slate-200"}`}
+                >
+                  {label} <span className="opacity-60">{n}</span>
+                </button>
+              ))}
+          </div>
+          <ul className="space-y-1.5">
+            {reachEntries.map((e) => {
+              if (e.kind === "item") return <li key={e.item.id}>{reachRow(e.item)}</li>;
+              const open = reachGroupsOpen.has(e.cat);
+              const nouns = new Set(e.items.map((i) => i.glabel));
+              const FALLBACK_NOUN: Record<ReachCat, string> = { neo: "evacuation/NEO advisory", disaster: "disaster", weather: "weather hazard", conflict: "conflict alert", gps: "GPS/EW alert", airspace: "airspace NOTAM" };
+              const noun = nouns.size === 1 ? [...nouns][0] : FALLBACK_NOUN[e.cat];
+              const cls = `group w-full text-left flex items-start gap-3 px-3 py-2 border-l-2 ${e.tone === "red" ? "border-l-red-500/70" : "border-l-amber-500/70"} hover:bg-slate-800/40 transition-colors rounded-r`;
+              return (
+                <li key={`grp-${e.cat}`}>
+                  <button
+                    onClick={() => setReachGroupsOpen((prev) => { const n = new Set(prev); n.has(e.cat) ? n.delete(e.cat) : n.add(e.cat); return n; })}
+                    className={`${cls} w-full`}
+                  >
+                    <span className={`mt-0.5 flex-shrink-0 ${e.tone === "red" ? "text-red-400" : "text-amber-400"}`}>{REACH_CAT_META[e.cat].icon}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm text-slate-200 group-hover:text-emerald-400 transition-colors"><span className="text-slate-500 text-[10px] mr-1">{open ? "▾" : "▸"}</span>{e.items.length} {pluralize(noun, e.items.length)}</span>
+                      <span className="block text-[11px] text-slate-500 truncate">{aorBreakdown(e.items)}</span>
+                    </span>
+                  </button>
+                  {open && (
+                    <ul className="space-y-1 mt-1 pl-6">
+                      {e.items.map((it) => <li key={it.id}>{reachRow(it)}</li>)}
+                    </ul>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
 
 
       {/* ── Needs you now — your own actions and the red rows, ABOVE the
@@ -1300,65 +1358,6 @@ export default function GlanceTab({
           </Panel>
 
 
-      {/* ── Global Reach Watch: NEO / disasters / weather, de-crowded ── */}
-      {reach.length > 0 && (
-        <section className="rounded-lg border border-amber-500/30 bg-amber-500/[0.04] p-4 card-hover">
-          <div className="flex items-center justify-between gap-2 mb-3">
-            <div className="flex items-center gap-2 text-amber-400 text-[11px] font-bold uppercase tracking-widest">
-              <ReachIcon size={15} strokeWidth={2.5} className="leading-none" /> Global Reach Watch
-            </div>
-            <span
-              className="text-[10px] text-slate-600 font-mono hidden sm:block"
-              title="Crises that could pull airlift (HADR/NEO) plus weather that could impede it, ranked by proximity to your bases. Tap a row to open the Weather tab."
-            >
-              crises &amp; weather affecting reach
-            </span>
-          </div>
-          {/* Category filter chips — counts always visible even when collapsed */}
-          <div className="flex flex-wrap gap-1.5 mb-3">
-            {([["all", "All", reach.length], ...REACH_CAT_ORDER.map((c) => [c, `${REACH_CAT_META[c].icon} ${REACH_CAT_META[c].label}`, reachCounts[c]] as [ReachCat, string, number])] as [("all" | ReachCat), string, number][])
-              .filter(([key, , n]) => key === "all" || n > 0)
-              .map(([key, label, n]) => (
-                <button
-                  key={key}
-                  onClick={() => setReachFilter(key)}
-                  className={`text-[10px] font-mono rounded px-2 py-0.5 border transition-colors inline-flex items-center gap-1 ${reachFilter === key ? "border-sky-500/50 bg-sky-500/15 text-sky-200" : "border-slate-700 text-slate-400 hover:text-slate-200"}`}
-                >
-                  {label} <span className="opacity-60">{n}</span>
-                </button>
-              ))}
-          </div>
-          <ul className="space-y-1.5">
-            {reachEntries.map((e) => {
-              if (e.kind === "item") return <li key={e.item.id}>{reachRow(e.item)}</li>;
-              const open = reachGroupsOpen.has(e.cat);
-              const nouns = new Set(e.items.map((i) => i.glabel));
-              const FALLBACK_NOUN: Record<ReachCat, string> = { neo: "evacuation/NEO advisory", disaster: "disaster", weather: "weather hazard", conflict: "conflict alert", gps: "GPS/EW alert", airspace: "airspace NOTAM" };
-              const noun = nouns.size === 1 ? [...nouns][0] : FALLBACK_NOUN[e.cat];
-              const cls = `group w-full text-left flex items-start gap-3 px-3 py-2 border-l-2 ${e.tone === "red" ? "border-l-red-500/70" : "border-l-amber-500/70"} hover:bg-slate-800/40 transition-colors rounded-r`;
-              return (
-                <li key={`grp-${e.cat}`}>
-                  <button
-                    onClick={() => setReachGroupsOpen((prev) => { const n = new Set(prev); n.has(e.cat) ? n.delete(e.cat) : n.add(e.cat); return n; })}
-                    className={`${cls} w-full`}
-                  >
-                    <span className={`mt-0.5 flex-shrink-0 ${e.tone === "red" ? "text-red-400" : "text-amber-400"}`}>{REACH_CAT_META[e.cat].icon}</span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-sm text-slate-200 group-hover:text-emerald-400 transition-colors"><span className="text-slate-500 text-[10px] mr-1">{open ? "▾" : "▸"}</span>{e.items.length} {pluralize(noun, e.items.length)}</span>
-                      <span className="block text-[11px] text-slate-500 truncate">{aorBreakdown(e.items)}</span>
-                    </span>
-                  </button>
-                  {open && (
-                    <ul className="space-y-1 mt-1 pl-6">
-                      {e.items.map((it) => <li key={it.id}>{reachRow(it)}</li>)}
-                    </ul>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      )}
 
       {/* ── Body ── */}
       <div className="space-y-6">
