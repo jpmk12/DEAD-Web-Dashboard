@@ -16,9 +16,11 @@ export function applyTheme(theme: AppTheme) {
 export default function ThemeApplicator() {
   useEffect(() => {
     sharedGet<{ prefs?: { theme?: string } }>("/api/user-prefs")
-      .then(({ body }) => {
-        const prefs = body?.prefs ?? {};
-        const t = prefs.theme as AppTheme;
+      .then(({ ok, body }) => {
+        // A failed read keeps the theme already applied from this browser —
+        // never resets it to the default.
+        if (!ok || !body?.prefs) return;
+        const t = body.prefs.theme as AppTheme;
         const theme: AppTheme = VALID.includes(t) ? t : "nightwatch";
         applyTheme(theme);
       })

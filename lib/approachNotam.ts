@@ -38,6 +38,8 @@ const MONITOR_RE = /\b(?:FAR\s*FIELD\s+MON(?:ITOR)?|FFM|(?:GS|GP|LOC|LLZ)[\s-]*M
 // A category or minimum taken away — the approach itself stays (CAT I).
 const CAT_RE = /\bCAT\s*(?:II|III|2|3)(?:\s*\/\s*(?:III|3))?[ABC]?\b|\bCATII\b|\bCATIII\b/i;
 const CAT_I_ONLY = /\bCAT\s*(?:I|1)\b(?!\s*\/|I)/i;
+// The aid named and then said to be out, nothing between but its runway.
+const AID_ITSELF_OUT_RE = /\b(?:ILS|LOC|LOCALIZER|GS|GLIDE\s?SLOPE|VOR|TACAN|NDB|DME|PAR)\s+(?:RWY\s*\S+\s+)?(?:U\/S|UNSERVICEABLE|OTS|OUT OF SERVICE|INOP|NOT AVBL|UNAVBL)\b/;
 // Lighting and procedure text: a component, never the aid.
 const LIGHTING_RE = /\b(?:LGT[A-Z]*|LIGHT[A-Z]*|REIL|RAIL|RAI|PAPI|VASI|ALSF?\d?|MALSR?|SSAL[RF]?|ODALS|RCLL?|TDZL?|HIRL|MIRL|LIRL|THR|THRESHOLD)\b/i;
 const CHANGED_RE = /\bPROCEDURE\s+CHANGED\b|\bCHANGED\b.*\bMNM|\bMINIMUMS?\b|\bMNM\b|\bNOTE\b|\bAMDT\b|\bCHART\b/i;
@@ -65,6 +67,10 @@ export function readApproachNotam(text: string): ApproachRead {
       ? { effect: "advisory", aid, runway, why: "procedure or minimums changed — the approach remains" }
       : { effect: aid ? "advisory" : "none", aid, runway, why: aid ? "no outage stated" : "not an approach NOTAM" };
   }
+  // The aid ITSELF out ("ILS RWY 22 U/S. CAT II/III NOT AVBL", "ILS U/S DUE
+  // MONITOR FAILURE") is an outage whatever else the NOTAM goes on to say —
+  // the monitor and CAT readings below are for an aid that still radiates.
+  if (aid && AID_ITSELF_OUT_RE.test(up)) return { effect: "outage", aid, runway, why: `${aid}${runway ? ` RWY ${runway}` : ""} unusable` };
   if (MONITOR_RE.test(up)) {
     return { effect: "advisory", aid, runway, why: `${aid ?? "ILS"} monitor out — the aid still radiates; CAT II/III normally not authorised, CAT I usable unless the NOTAM says otherwise` };
   }
@@ -73,7 +79,7 @@ export function readApproachNotam(text: string): ApproachRead {
   }
   // A lighting component out (PAPI, approach / threshold lights) raises
   // minimums at most; it does not take the approach away.
-  if (LIGHTING_RE.test(up) && !/\b(ILS|LOC|LOCALIZER|GS|GLIDE\s?SLOPE|VOR|TACAN|NDB|DME|PAR)\s+(?:RWY\s*\S+\s+)?(?:U\/S|UNSERVICEABLE|OTS|OUT OF SERVICE|INOP)/.test(up)) {
+  if (LIGHTING_RE.test(up)) {
     return { effect: "advisory", aid, runway, why: "lighting component out — minimums may rise; the approach remains" };
   }
   if (!aid) return { effect: "none", aid, runway, why: "not an approach NOTAM" };

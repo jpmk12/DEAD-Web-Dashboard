@@ -423,9 +423,11 @@ const SCHEMA_STATEMENTS = [
 
   `CREATE TABLE IF NOT EXISTS newsletter_cache (
     id         VARCHAR(255) PRIMARY KEY,
+    user_email VARCHAR(255) NOT NULL DEFAULT '',
     summary    JSON         NOT NULL,
     cached_at  BIGINT       NOT NULL,
-    INDEX idx_cached_at (cached_at)
+    INDEX idx_cached_at (cached_at),
+    INDEX idx_nl_user (user_email, cached_at)
   ) ENGINE=InnoDB`,
 
   `CREATE TABLE IF NOT EXISTS email_classification_cache (
@@ -905,6 +907,9 @@ const SCHEMA_STATEMENTS = [
 // doesn't leave the schema half-applied with no recovery path. Repeated boots
 // of the same version are no-ops.
 const COLUMN_MIGRATIONS: { table: string; column: string; ddl: string }[] = [
+  // Newsletter summaries are per user (review 2026-12-21): each comes from its
+  // owner's inbox. '' = pre-split rows, honoured as the OWNER's (lib/userScope).
+  { table: "newsletter_cache", column: "user_email", ddl: "ALTER TABLE newsletter_cache ADD COLUMN user_email VARCHAR(255) NOT NULL DEFAULT '', ADD INDEX idx_nl_user (user_email, cached_at)" },
   // Daily snapshot automatic send (2026-12-07, step 2). refresh_enc holds the
   // signed-in Google refresh token ENCRYPTED (lib/tokenVault.ts), kept only
   // while the daily send is on.

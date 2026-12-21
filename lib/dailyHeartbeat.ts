@@ -27,6 +27,7 @@ import { pruneOldUsage } from "./anthropicLog";
 import { pruneOldTrips } from "./trips";
 import { pruneHouseholdBills } from "./householdStore";
 import { pruneLineReads } from "./missionLineStore";
+import { pruneDailySeries } from "./sensorStore";
 import { getLineReads } from "./lineReadAssemble";
 
 export const HEARTBEAT_INTERVAL_MS = 6 * 60 * 60_000;
@@ -87,5 +88,6 @@ async function runPass(): Promise<void> {
     bounded(pruneOldTrips(), 20_000),
     bounded(pruneHouseholdBills(), 20_000),
     bounded(pruneLineReads(), 20_000),
+    bounded(pruneDailySeries(), 20_000),
   ]);
 }

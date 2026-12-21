@@ -35,3 +35,21 @@ export function takeDoor(name: string, maxAgeMs = 15_000, now = Date.now()): unk
   if (!p || now - p.at > maxAgeMs) return undefined;
   return p.detail;
 }
+
+/** Forget a parked event — a tab that handled the event LIVE calls this so a
+ *  later remount (Docs → Files → Docs) does not apply it a second time. */
+export function forgetDoor(name: string): void {
+  parked.delete(name);
+}
+
+/** Take the NEWER of several parked kinds (both are cleared). */
+export function takeNewestDoor(names: string[], maxAgeMs = 15_000, now = Date.now()): { name: string; detail: unknown } | undefined {
+  let best: { name: string; detail: unknown; at: number } | undefined;
+  for (const n of names) {
+    const p = parked.get(n);
+    parked.delete(n);
+    if (!p || now - p.at > maxAgeMs) continue;
+    if (!best || p.at >= best.at) best = { name: n, detail: p.detail, at: p.at };
+  }
+  return best ? { name: best.name, detail: best.detail } : undefined;
+}

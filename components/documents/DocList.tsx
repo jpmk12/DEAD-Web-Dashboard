@@ -1,6 +1,6 @@
 "use client";
 
-import { takeDoor } from "@/lib/doorBuffer";
+import { forgetDoor, takeDoor } from "@/lib/doorBuffer";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatDistanceToNow, parseISO } from "date-fns";
 import TagManagerModal from "./TagManagerModal";
@@ -154,6 +154,7 @@ export default function DocList({ selectedId, onSelect, onCreate, refreshKey, on
   // Let other components (the editor's property pills) drive the search box.
   useEffect(() => {
     const onSearch = (e: Event) => {
+      forgetDoor("docs:search");
       const q = (e as CustomEvent).detail;
       if (typeof q === "string") setSearch(q);
     };

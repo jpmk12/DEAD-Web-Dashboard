@@ -45,7 +45,7 @@ const cache = new Map<string, { text: string; expires: number }>();
 
 export async function GET(req: Request) {
   const rawAor = new URL(req.url).searchParams.get("aor");
-  const aor: Aor | null = rawAor && rawAor !== "UNKNOWN" && rawAor in AOR_LABELS ? (rawAor as Aor) : null;
+  const aor: Aor | null = rawAor && rawAor !== "UNKNOWN" && Object.hasOwn(AOR_LABELS, rawAor) ? (rawAor as Aor) : null;
   const ck = aor ?? "ALL";
   const keep = (a: Aor) => !aor || a === aor;
   const session = await auth();

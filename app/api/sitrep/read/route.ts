@@ -220,6 +220,9 @@ export async function POST(req: Request) {
       console.error("sitrep read — model returned no usable JSON:", raw.slice(0, 300));
       return NextResponse.json({ ...fallbackCommanderRead(s.mission, base.icao), ai: false, reason: "model-empty" });
     }
+    // Expired reads are dropped as new ones land (review 2026-12-21: the key
+    // carries a status fingerprint, so the map only ever grew).
+    if (cache.size > 200) { const now = Date.now(); for (const [k, v] of cache) if (v.expires <= now) cache.delete(k); }
     cache.set(cacheKey, { bluf, watch, asks, expires: Date.now() + TTL });
     rememberSitrepRead(base.icao, { bluf, watch, asks });
     return NextResponse.json({ bluf, watch, asks, ai: true });

@@ -112,7 +112,9 @@ export async function PATCH(request: Request) {
   let place: { location: string; lat: number; lon: number } | undefined;
   let located: { display: string; via: string; lat: number; lon: number } | null = null;
   let nextLabel = label;
-  if (location.toLowerCase() !== existing.location.trim().toLowerCase()) {
+  // Compared EXACTLY (review 2026-12-21): case is meaningful here — an ICAO in
+  // capitals resolves as an airfield, the same letters in lower case geocode.
+  if (location !== existing.location.trim()) {
     const geo = await locateTripPlace(location);
     if (!geo) return NextResponse.json({ error: `Couldn't locate "${location}" — try a city + state/country, or the airfield's ICAO in capitals.` }, { status: 422 });
     place = { location, lat: geo.lat, lon: geo.lon };

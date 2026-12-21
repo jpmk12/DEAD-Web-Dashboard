@@ -1,7 +1,8 @@
 "use client";
 
+import type { HoverStore } from "@/lib/hoverStore";
 import "leaflet/dist/leaflet.css";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { MapContainer, TileLayer, Circle, CircleMarker, GeoJSON, Marker, Pane, Polyline, Polygon, Popup, Rectangle, Tooltip, useMap, useMapEvents } from "react-leaflet";
 import L from "leaflet";
 import "@/lib/leafletGuard";
@@ -408,9 +409,9 @@ export interface CrisisMapProps {
   /** An event the board's list asks the map to show (flies + rings it). */
   focusEvent?: { id: string; lat: number; lon: number; key: number } | null;
   /** An event row the pointer is on — drawn as a ring on the map. */
-  hoverEvent?: { lat: number; lon: number } | null;
+  /** Linked hover from the board's lists (lib/hoverStore) — only the overlay subscribes. */
+  hover?: HoverStore | null;
   /** A country row the pointer is on — outlined on the map. */
-  hoverCountry?: string | null;
   /** The map's own pick of an event (a marker click) — the board marks the row. */
   onSelectEvent?: (id: string | null) => void;
   /** A search the board can answer by SELECTING a place (an ICAO or a
@@ -479,7 +480,7 @@ function SizeWatcher({ bounds }: { bounds: Bounds | null }) {
   return null;
 }
 
-export default function CrisisMap({ boardAor = null, onPickAor, domain = null, starAors = [], myFields = [], sinceMs = 0, active = true, commandRows = [], onOpenRoom, iwBoards = [], column = false, place = null, fieldAt = null, refreshTick = 0, onSearch, onEvents, onPick, focusEvent = null, hoverEvent = null, hoverCountry = null, onSelectEvent }: CrisisMapProps = {}) {
+export default function CrisisMap({ boardAor = null, onPickAor, domain = null, starAors = [], myFields = [], sinceMs = 0, active = true, commandRows = [], onOpenRoom, iwBoards = [], column = false, place = null, fieldAt = null, refreshTick = 0, onSearch, onEvents, onPick, focusEvent = null, hover = null, onSelectEvent }: CrisisMapProps = {}) {
   const [data, setData] = useState<WeatherThreats>(EMPTY);
   const [tracked, setTracked] = useState<Tracked[]>([]);
   const [advisories, setAdvisories] = useState<TravelAdvisory[]>([]);
@@ -828,12 +829,25 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
   // they are ON (each on the 5-min cycle). Before this every one of them was
   // fetched every 5 minutes whatever the toggles said. Turning a layer off
   // clears its source-down mark — an unread source is not a down one.
+  // When each layer last answered in this refresh cycle (review 2026-12-21):
+  // a layer the level turns off and back on (Auto by level) keeps the data it
+  // has instead of re-asking on every drill; ↻ and the 5-min cycle still re-read.
+  const layerSeen = useRef(new Map<LayerKey, { at: number; tick: number; down: boolean }>());
   const layerFetch = <T,>(key: LayerKey, url: string, src: string | null, take: (d: T) => void, down: (d: T) => boolean) => {
     if (!on[key]) { if (src) markSrc(src, false); return undefined; }
+    const seen = layerSeen.current.get(key);
+    if (seen && seen.tick === refreshKey && Date.now() - seen.at < 5 * 60_000) { if (src) markSrc(src, seen.down); return undefined; }
     const ctrl = new AbortController();
+    const tick = refreshKey;
     fetch(url, { signal: ctrl.signal })
       .then((r) => (r.ok ? (r.json() as Promise<T>) : null))
-      .then((d) => { if (!d) return; take(d); if (src) markSrc(src, down(d)); })
+      .then((d) => {
+        if (!d) return;
+        take(d);
+        const isDown = down(d);
+        layerSeen.current.set(key, { at: Date.now(), tick, down: isDown });
+        if (src) markSrc(src, isDown);
+      })
       .catch(() => {});
     return () => ctrl.abort();
   };
@@ -1120,12 +1134,6 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
     setSelected(focusEvent.id);
     setFlyTo({ lat: focusEvent.lat, lon: focusEvent.lon, zoom: 5, key: focusEvent.key });
   }, [focusEvent?.key]); // eslint-disable-line react-hooks/exhaustive-deps
-  // The country row under the pointer, outlined on the map.
-  const hoverFeature = useMemo(() => {
-    if (!hoverCountry || !countriesFc) return null;
-    const want = normalizeCountryName(hoverCountry).toLowerCase();
-    return countriesFc.features.find((x) => [x.properties.name, x.properties.admin].some((n) => n && normalizeCountryName(n).toLowerCase() === want)) ?? null;
-  }, [hoverCountry, countriesFc]);
   // Conflict and ACLED points cluster by place at low zoom (lib/eventGroups) —
   // the list groups the same events the same way.
   const cellDeg = clusterCellDeg(zoom);
@@ -1589,12 +1597,7 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
                 />
               </Pane>
             )}
-            {hoverFeature && (
-              <GeoJSON key={`hover-${hoverCountry}`} data={hoverFeature as unknown as GeoJSON.Feature} interactive={false} style={() => ({ color: "#7dd3fc", weight: 2.5, opacity: 0.95, fill: true, fillColor: "#7dd3fc", fillOpacity: 0.08 })} />
-            )}
-            {hoverEvent && (
-              <CircleMarker center={[hoverEvent.lat, hoverEvent.lon]} radius={16} interactive={false} pathOptions={{ color: "#7dd3fc", weight: 2.5, opacity: 0.95, fillOpacity: 0, dashArray: "4 3" }} />
-            )}
+            {hover && <HoverMarks store={hover} countriesFc={countriesFc} />}
             {on.commands && countryPick && (() => {
               const posture = postureFor(countryPick.props, postures);
               const name = countryPick.props.admin || countryPick.props.name;
@@ -2181,5 +2184,26 @@ function GpsAreaPopup({ a, col }: { a: GpsArea; col: string }) {
       <details className="mt-1"><summary className="cursor-pointer text-slate-500">NOTAM text</summary><div className="text-slate-700 whitespace-pre-wrap max-h-[140px] overflow-auto">{a.text}</div></details>
       <div className="text-slate-500 mt-1">DoD DAIP (GPS_WAAS) — planning SA, verify with current NOTAMs</div>
     </div>
+  );
+}
+
+const HOVER_RING = { color: "#7dd3fc", weight: 2.5, opacity: 0.95, fillOpacity: 0, dashArray: "4 3" } as const;
+const HOVER_FILL = () => ({ color: "#7dd3fc", weight: 2.5, opacity: 0.95, fill: true, fillColor: "#7dd3fc", fillOpacity: 0.08 });
+
+/** The row under the pointer: a ring at an event, an outline on a country.
+ *  Subscribes to the board's hover store on its own, so a mouse move over
+ *  the lists re-renders this overlay only. */
+function HoverMarks({ store, countriesFc }: { store: HoverStore; countriesFc: CountryFc | null }) {
+  const h = useSyncExternalStore(store.subscribe, store.get, store.get);
+  const feature = useMemo(() => {
+    if (!h.country || !countriesFc) return null;
+    const want = normalizeCountryName(h.country).toLowerCase();
+    return countriesFc.features.find((x) => [x.properties.name, x.properties.admin].some((n) => n && normalizeCountryName(n).toLowerCase() === want)) ?? null;
+  }, [h.country, countriesFc]);
+  return (
+    <>
+      {feature && <GeoJSON key={`hover-${h.country}`} data={feature as unknown as GeoJSON.Feature} interactive={false} style={HOVER_FILL} />}
+      {h.evt && <CircleMarker center={[h.evt.lat, h.evt.lon]} radius={16} interactive={false} pathOptions={HOVER_RING} />}
+    </>
   );
 }

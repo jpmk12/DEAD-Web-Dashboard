@@ -49,6 +49,10 @@ let polling: Promise<unknown> | null = null;
 interface StatusBody {
   briefing?: unknown; pending?: boolean; startedAt?: number | null;
   failed?: string | null; latest?: OlderBrief | null; error?: string;
+  /** The brief returned is the OLD one: a refresh is still being written. */
+  regenerating?: boolean;
+  /** A refresh newer than the brief returned failed (the old brief stands). */
+  refreshFailed?: string | null;
 }
 
 async function readStatus(): Promise<StatusBody | null> {
@@ -59,12 +63,17 @@ async function readStatus(): Promise<StatusBody | null> {
   } catch { return null; }
 }
 
+/** Take a brief from a status reply. True only when it is the FINAL one — a
+ *  brief served while a refresh is still being written is kept on screen but
+ *  the poll goes on; a refresh that failed after it is reported. */
 function adopt(b: StatusBody): boolean {
   if (b.latest) older = b.latest;
   if (b.briefing) {
     clientCache.set(CACHE_KEY, b.briefing, CACHE_TTL.NEWS);
     const rec = b.briefing as BriefUpgradeRecord;
     lastBrief = { ...rec, inputs: rec.inputs ?? lastBrief?.inputs };
+    if (b.regenerating) return false;
+    if (b.refreshFailed) { setState({ status: "failed", reason: b.refreshFailed }); return true; }
     setState({ status: "ready" });
     return true;
   }
@@ -99,6 +108,7 @@ export function checkBriefStatus(): void {
   if (clientCache.isFresh(CACHE_KEY)) { if (state.status !== "ready") setState({ status: "ready" }); return; }
   void readStatus().then((b) => {
     if (!b || adopt(b)) return;
+    if (b.regenerating && b.startedAt) { void watchBrief(b.startedAt); return; }
     if (b.failed && state.status !== "writing") setState({ status: "failed", reason: b.failed });
     else if (b.pending && b.startedAt) void watchBrief(b.startedAt);
     else emit();

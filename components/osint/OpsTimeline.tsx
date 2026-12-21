@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { planView, packRows, rangeLabel, sliceAt, changePoints, zuluStamp, spanText, windowVerdict, PROC_TITLE, BEST_MIN_H, type OpsTimeline as Timeline, type TlLane, type Tone, type ClosureLike, type LimitWindow, type SliceTone, type Proc, type ProcStrip, type StripTone, type BestWindow, type StandingLimit } from "@/lib/opsTimeline";
 import { resolveWall } from "@/lib/plannerTools";
 import type { Limfac } from "@/lib/limfac";
@@ -52,7 +52,9 @@ function fitLabel(label: string, short: string | undefined, px: number): string 
   return "";
 }
 
-function Lane({ lane, pct, trackPx, tafEndMs }: { lane: TlLane; pct: (ms: number) => number; trackPx: number; tafEndMs: number | null }) {
+// Memoised (review 2026-12-21): the scrub cursor moves on every pointer
+// move, and the lanes do not change with it.
+const Lane = memo(function Lane({ lane, pct, trackPx, tafEndMs }: { lane: TlLane; pct: (ms: number) => number; trackPx: number; tafEndMs: number | null }) {
   const placed = packRows(lane.segs);
   const rows = Math.max(1, ...placed.map((p) => p.row + 1));
   const rowH = rows === 1 ? 18 : 15;
@@ -84,7 +86,7 @@ function Lane({ lane, pct, trackPx, tafEndMs }: { lane: TlLane; pct: (ms: number
       </div>
     </div>
   );
-}
+});
 
 /** Beyond the TAF the read is the model's — drawn a step fainter (NOTAMs are
  *  published, not forecast, and keep full strength). */
@@ -101,7 +103,9 @@ const STRIP_BAR: Record<StripTone, string> = {
 
 /** One process as an hourly strip: clear (green) · limited (amber / red, the
  *  limits on hover and in the readout) · UNKNOWN (dashed — never clear). */
-function StripRow({ strip, standing, pct, trackPx, tafEndMs }: { strip: ProcStrip; standing: StandingLimit[]; pct: (ms: number) => number; trackPx: number; tafEndMs: number | null }) {
+// Memoised (review 2026-12-21): the scrub cursor moves on every pointer
+// move, and the lanes do not change with it.
+const StripRow = memo(function StripRow({ strip, standing, pct, trackPx, tafEndMs }: { strip: ProcStrip; standing: StandingLimit[]; pct: (ms: number) => number; trackPx: number; tafEndMs: number | null }) {
   const st = standing.filter((x) => x.proc === strip.proc);
   return (
     <div className="flex items-center gap-2 h-[17px]">
@@ -124,7 +128,7 @@ function StripRow({ strip, standing, pct, trackPx, tafEndMs }: { strip: ProcStri
       </div>
     </div>
   );
-}
+});
 
 /** 0 °C crossings closer than a label's width are one marker: the air
  *  hovering at freezing reads "±0°" (its times in the tooltip), never a pile
@@ -144,7 +148,9 @@ function crossingMarks(cs: Timeline["temp"]["crossings"], pct: (ms: number) => n
   }));
 }
 
-function TempLane({ tl, pct, trackPx }: { tl: Timeline; pct: (ms: number) => number; trackPx: number }) {
+// Memoised (review 2026-12-21): the scrub cursor moves on every pointer
+// move, and the lanes do not change with it.
+const TempLane = memo(function TempLane({ tl, pct, trackPx }: { tl: Timeline; pct: (ms: number) => number; trackPx: number }) {
   const pts = tl.temps;
   const vals = pts.flatMap((p) => [p.c, p.dew]).filter((v): v is number => v != null);
   if (!vals.length) {
@@ -186,7 +192,7 @@ function TempLane({ tl, pct, trackPx }: { tl: Timeline; pct: (ms: number) => num
       </div>
     </div>
   );
-}
+});
 
 const RO_TONE: Record<SliceTone, string> = {
   r: "text-red-300 font-semibold", a: "text-amber-200 font-semibold", i: "text-sky-300", g: "text-emerald-300/90", u: "text-slate-400 italic", n: "text-slate-500",
@@ -257,6 +263,8 @@ export default function OpsTimeline({ tl, closures, zone, icao, limfacs }: {
   const [trackPx, setTrackPx] = useState(600);
   const [openRows, setOpenRows] = useState<Set<string>>(new Set());
   const trackRef = useRef<HTMLDivElement | null>(null);
+  const rafRef = useRef<number | null>(null);
+  useEffect(() => () => { if (rafRef.current != null) cancelAnimationFrame(rafRef.current); }, []);
   const view = useMemo(() => planView(tl, closures), [tl, closures]);
   const { lane: notam, windows, standing, strips, best } = view;
   const changes = useMemo(() => changePoints(tl, [notam]), [tl, notam]);
@@ -397,7 +405,9 @@ export default function OpsTimeline({ tl, closures, zone, icao, limfacs }: {
       onKeyDown={(e) => {
         if ((e.target as HTMLElement).tagName === "INPUT") return;
         if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); step(e.key === "ArrowRight" ? 1 : -1, e.shiftKey); }
-        if (e.key === "Escape") { setCur(null); setPinned(false); setBestHi(null); }
+        // Esc clears the cursor first; only with nothing to clear does it fall
+        // through to the board (which goes up a level).
+        if (e.key === "Escape" && (cur != null || pinned || bestHi != null)) { e.preventDefault(); setCur(null); setPinned(false); setBestHi(null); }
       }}
     >
       <div className="flex items-baseline gap-2 flex-wrap mb-1">
@@ -540,9 +550,15 @@ export default function OpsTimeline({ tl, closures, zone, icao, limfacs }: {
               ref={trackRef}
               className="absolute top-0 bottom-0 right-0 cursor-crosshair touch-pan-y select-none"
               style={{ left: `${LABEL_COL}px` }}
-              onPointerMove={(e) => { if (pinned && e.pointerType === "mouse") return; const m = msAt(e.clientX); if (m != null) setCur(m); }}
+              onPointerMove={(e) => {
+                if (pinned && e.pointerType === "mouse") return;
+                const x = e.clientX;
+                // One update per frame, not per pointer event (review 2026-12-21).
+                if (rafRef.current != null) cancelAnimationFrame(rafRef.current);
+                rafRef.current = requestAnimationFrame(() => { rafRef.current = null; const m = msAt(x); if (m != null) setCur(m); });
+              }}
               onPointerDown={(e) => { if (e.pointerType !== "mouse") { const m = msAt(e.clientX); if (m != null) setCur(m); } }}
-              onPointerLeave={(e) => { if (!pinned && e.pointerType === "mouse") setCur(null); }}
+              onPointerLeave={(e) => { if (rafRef.current != null) { cancelAnimationFrame(rafRef.current); rafRef.current = null; } if (!pinned && e.pointerType === "mouse") setCur(null); }}
               onClick={(e) => { const m = msAt(e.clientX); if (m != null) setCur(m); setPinned((p) => !p); }}
             >
               {curPct != null && (

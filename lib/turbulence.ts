@@ -120,7 +120,7 @@ export function readTurbulence(i: TurbulenceInputs): TurbulenceRead {
   if (gusty) drivers.push({ tone: "a", source: "TAF", text: `TAF ${gusty.change ? `${gusty.change} ` : ""}${gusty.kt}G${gusty.g} kt ${win(gusty.from, gusty.to, now)} — a ${gusty.g - gusty.kt}-kt gust spread; mechanical turbulence on short final likely` });
 
   // 3. SIGMET — warned (turbulence, or mountain wave).
-  const sig = i.sigmets?.live
+  const sig = i.sigmets?.items.length
     ? [
         ...sigmetsNear(i.sigmets.items, "turbulence", i.field, i.elevFt ?? 0, now, 12, i.icao ?? null),
         ...sigmetsNear(i.sigmets.items, "mountain wave", i.field, i.elevFt ?? 0, now, 12, i.icao ?? null),

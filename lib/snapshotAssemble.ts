@@ -27,6 +27,11 @@ import { spaceWeatherImpacts, spaceWxSentence } from "./spaceWeatherOps";
 import { getTodaySessionAny, getLatestSession } from "./threadHistory";
 import { getAllCachedSummaries } from "./newsletterCache";
 import { getUpcomingEvents } from "./calendar";
+import { getActiveTrip } from "./trips";
+import { ensureTripTz } from "./timezoneLookup";
+import { resolveZone, DEFAULT_ZONE } from "./effectiveZone";
+import { todayInTz } from "./date";
+import { eventsOn } from "./scheduleWeek";
 import { getEconomicWarfare } from "./economicWarfareAssess";
 import { getPostureMoves } from "./postureMovesAssemble";
 import { chatterLine } from "./chatterLine";
@@ -92,7 +97,7 @@ export async function assembleSnapshot(o: AssembleOptions): Promise<SnapshotInpu
     withTimeout(getTrackingRegistry(), 12_000),
     withTimeout(getLatestBriefingFor(o.email), 6_000),
     want.has("news") ? withTimeout(getTodaySessionAny(), 6_000) : Promise.resolve(null),
-    want.has("newsletters") ? withTimeout(getAllCachedSummaries(), 6_000) : Promise.resolve(null),
+    want.has("newsletters") ? withTimeout(getAllCachedSummaries(o.email), 6_000) : Promise.resolve(null),
     want.has("calendar") && o.accessToken ? withTimeout(getUpcomingEvents(o.accessToken, o.email), 12_000) : Promise.resolve(null),
     want.has("economy") ? withTimeout(getEconomicWarfare({ maxWaitMs: 12_000 }), 15_000) : Promise.resolve(null),
     want.has("osint") ? withTimeout(getPostureMoves(8_000), 10_000) : Promise.resolve(null),
@@ -244,25 +249,29 @@ export async function assembleSnapshot(o: AssembleOptions): Promise<SnapshotInpu
     .map((n) => ({ source: n.source.toUpperCase(), subject: n.subject, bullets: n.bullets, date: n.date ? n.date.slice(0, 10) : null })) : null;
 
   // ── Calendar: today and tomorrow in the user's zone ──
+  // The WORK calendar only (review 2026-12-21): the account's own primary
+  // calendar. Shared family calendars, subscriptions and other people's
+  // calendars the account can see are left out — family information is
+  // never in the snapshot. The day is the EFFECTIVE zone's (an active TDY
+  // wins over the saved pref, the brief's own rule), and an event spanning
+  // several days is listed on each day it covers.
   let calendar: SnapshotInput["calendar"] = null;
   if (events) {
-    const zone = prefs?.timezone || "UTC";
+    const me = o.email.toLowerCase();
+    const work = events.filter((e) => !e.calendarId || e.calendarId === "primary" || e.calendarId.toLowerCase() === me);
+    const trip = await withTimeout(getActiveTrip(o.email, todayInTz(prefs?.timezone || DEFAULT_ZONE)), 4_000);
+    const tripTz = trip ? await withTimeout(ensureTripTz(o.email, trip), 4_000) : null;
+    const zone = resolveZone({ mode: prefs?.timezoneMode, pref: prefs?.timezone, device: null, trip: tripTz ?? null }).zone;
     const today = zoneParts(now, zone).ymd;
-    const tomorrow = zoneParts(now + 86_400_000, zone).ymd;
-    calendar = events
-      .map((e) => {
-        const start = Date.parse(e.start);
-        if (e.isAllDay) {
-          const ymd = e.start.slice(0, 10);
-          return { ymd, day: zoneParts(Date.parse(`${ymd}T12:00:00Z`), "UTC").day, time: "all day", title: e.title, location: e.location ?? null, sort: Date.parse(`${ymd}T00:00:00Z`) };
-        }
-        const z = zoneParts(start, zone);
-        return { ymd: z.ymd, day: z.day, time: `${z.hm} ${z.abbr}`, title: e.title, location: e.location ?? null, sort: start };
-      })
-      .filter((e) => e.ymd === today || e.ymd === tomorrow)
-      .sort((a, b) => a.sort - b.sort)
-      .slice(0, 30)
-      .map(({ day, time, title, location }) => ({ day, time, title, location }));
+    const days = [today, zoneParts(now + 86_400_000, zone).ymd === today ? zoneParts(now + 2 * 86_400_000, zone).ymd : zoneParts(now + 86_400_000, zone).ymd];
+    calendar = days.flatMap((ymd) => eventsOn(work, ymd, zone).map((e) => {
+      const day = zoneParts(Date.parse(`${ymd}T12:00:00Z`), "UTC").day;
+      if (e.isAllDay) return { day, time: "all day", title: e.title, location: e.location ?? null };
+      const st = Date.parse(e.start);
+      const z = zoneParts(st, zone);
+      const time = z.ymd === ymd ? `${z.hm} ${z.abbr}` : `continues (from ${z.day} ${z.hm} ${z.abbr})`;
+      return { day, time, title: e.title, location: e.location ?? null };
+    })).slice(0, 30);
   }
 
   // ── Economy ──

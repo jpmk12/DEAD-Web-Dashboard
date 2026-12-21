@@ -353,7 +353,13 @@ export function liftRead(series: SeriesPoint[], today: string, tankers: SeriesPo
   return { today: todayV, normal: b.mean, kind: b.kind, samples: b.samples, high: hw.isHigh, label };
 }
 
+// Bumped by every reset: an assembly that started before a write (a LIMFAC,
+// a new base, an ARTCC change) must not cache its pre-write payload over it
+// (review 2026-12-21).
+let sitrepGen = 0;
+
 export function resetSitrepCache(): void {
+  sitrepGen++;
   cache.clear();
   sitrepInflight.clear();
 }
@@ -436,6 +442,7 @@ async function assembleSitrepOnce(base: SitrepBase, cacheKey: string): Promise<S
 
   const icao = base.icao.toUpperCase();
   const now = Date.now();
+  const gen = sitrepGen;
 
   // Every source starts AT ONCE (2026-11-24, "the SITREP should load
   // faster"): the second group never depended on the first, and running them
@@ -776,6 +783,8 @@ async function assembleSitrepOnce(base: SitrepBase, cacheKey: string): Promise<S
   }
 
   if (partial.length) payload.partial = partial;
-  cache.set(cacheKey, { payload, expires: now + (partial.length ? PARTIAL_TTL_MS : TTL_MS) });
+  // The expiry runs from when the payload is READY, not when the assembly
+  // began (a 20-s cold assembly used to keep a 30-s partial read for 10 s).
+  if (gen === sitrepGen) cache.set(cacheKey, { payload, expires: Date.now() + (partial.length ? PARTIAL_TTL_MS : TTL_MS) });
   return payload;
 }

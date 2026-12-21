@@ -349,6 +349,12 @@ const hhmmToMin = (s: string): number | null => {
 export function parseNotamSchedule(text: string): ScheduleRule[] | null {
   const up = text.toUpperCase();
   if (!HAS_SCHEDULE_RE.test(up)) return null;     // no schedule → continuous
+  // "DLY 0600-1400 EXC SAT SUN": the exception days are not read, so the
+  // schedule is UNREADABLE (drawn SCHED), never every day.
+  // "EXC SAT SUN" / "EXC HOL" removes days from the schedule; reading it
+  // without the exception would draw closures on the days it is open. An
+  // "EXC EMERG" exempts traffic, not days, and is ignored here.
+  if (/\bEXC(?:EPT)?\s+(?:(?:MON|TUE|WED|THU|FRI|SAT|SUN)\b|HOL|PH\b|PUBLIC\s+HOL|WEEKENDS?\b)/.test(up)) return [];
   const rules: ScheduleRule[] = [];
   SCHEDULE_CLAUSE_RE.lastIndex = 0;
   for (const m of up.matchAll(SCHEDULE_CLAUSE_RE)) {
@@ -559,6 +565,7 @@ export interface OperatingHours { subject: "airfield" | "fuel"; rules: ScheduleR
 
 const AD_HOURS_RE = /\b(?:AD|AERODROME|AIRPORT|AIRFIELD)\b[^.]{0,24}?\b(?:(?:HR|HRS|HOURS)\s+(?:OF\s+)?(?:OPS?|OPR|OPERATIONS?|SER|SERVICE)|(?:OPR|OPS)\s+(?:HR|HRS|HOURS)|OPN|OPEN|AVBL)\b/;
 const FUEL_HOURS_RE = /\bFUEL(?:LING)?\b[^.]{0,30}?\b(?:(?:HR|HRS|HOURS)\s+(?:OF\s+)?(?:OPS?|OPR|OPERATIONS?|SER|SERVICE)|AVBL|AVAILABLE)\b/;
+const AD_CLOSED_RE = /\b(?:AD|AERODROME|AIRPORT|AIRFIELD)\s+(?:CLSD|CLOSED)\b/;
 const NOT_AVBL_RE = /\b(?:NOT\s+AVBL|UNAVBL|NOT\s+AVAILABLE)\b/;
 
 /** The operating-hours reading of a NOTAM, or null when it is not one. A
@@ -569,6 +576,9 @@ export function operatingHours(text: string): OperatingHours | null {
   const sched = parseNotamSchedule(up);
   if (!sched) return null;
   if (NOT_AVBL_RE.test(up)) return null;          // "FUEL NOT AVBL 2200-0600" is a limited window, not hours
+  // "AD CLSD DUE WIP, AVBL FOR EMERG ONLY. MON-FRI 0600-1600" is a CLOSURE
+  // with exceptions, not opening hours (read as hours, the field read OPEN).
+  if (AD_CLOSED_RE.test(up)) return null;
   if (AD_HOURS_RE.test(up) && !/\b(?:TWY|TAXIWAY|RWY|APRON)\b[^.]{0,12}\b(?:OPN|AVBL)\b/.test(up)) return { subject: "airfield", rules: sched };
   if (FUEL_HOURS_RE.test(up)) return { subject: "fuel", rules: sched };
   return null;

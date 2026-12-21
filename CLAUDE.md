@@ -8077,6 +8077,92 @@ No new npm dep (esbuild `0`).
   sender rules keep `last30d` + `bareWord`. The diag's note says how to
   read each.
 
+### Review 2026-12-21 (security · bugs · performance, everything since 0ef2ce5)
+Four read-only reviews over the ~360 files changed since the October review,
+each finding checked against the code before it was fixed. Keep the RULE:
+- **Security.** (1) A removed crew account keeps NOTHING: the daily-snapshot
+  scheduler checks the allowlist before each send and `revokeAutoSend` turns
+  the send off and deletes the sealed refresh token; `verifyXUploadToken`
+  deletes a capture token whose owner is no longer allowed; an owner may
+  revoke anyone's capture token (`DELETE /api/settings/x-token?email=`).
+  (2) **A changed snapshot address drops the stored sending permission**
+  (`setPendingAddress` clears `auto_enabled` / `refresh_enc` when the address
+  differs), and the confirm code claims a try atomically (`code_tries < max`
+  in the UPDATE — two parallel guesses can no longer both spend one try).
+  (3) **`newsletter_cache` is per user** (`user_email`, additive column +
+  index, read through `scopeClause`): the snapshot, the newsletters route and
+  "Your watchlist today" read only the caller's own summaries (crew get no
+  ✉ pool items on the watchlist); the shared I&W / themes pool reads the
+  owner's (no email = owner). (4) The H-hour cache is bounded (200, expired
+  swept first) and a hit carries the CALLER's label. (5) `Object.hasOwn` on
+  every lookup keyed by a request value (`AOR_LABELS[aor]` read `toString`
+  as a command). (6) A theme POST with an unknown `id` is a NEW theme
+  (it skipped `THEME_MAX`). Not changed: crew writing themes (by design), the
+  themes samples showing owner newsletter subjects to crew (shared team
+  pool), body caps applied after a chunked body is read (L6).
+- **NOTAMs.** "AD CLSD … MON-FRI 0600-1600" is a CLOSURE, never operating
+  hours (`AD_CLOSED_RE` in `operatingHours`); a schedule with "EXC SAT SUN" /
+  "EXC HOL" is UNREADABLE (`parseNotamSchedule` → `[]`, never read without
+  its exception — "EXC EMERG" exempts traffic and is ignored); "ILS RWY 22
+  U/S" is an outage even when the text also says CAT II/III or monitor
+  (`AID_ITSELF_OUT_RE`, checked before the monitor / CAT rules).
+- **Series and caches.** A line-read pass where ANY slotted SITREP timed out
+  is a dead SITREP family (`sources.sitrep` false) — its UNKNOWN never
+  reaches the day-peak `line_read_daily`. `resetSitrepCache` bumps a
+  generation so an assembly in flight cannot cache its pre-write payload, and
+  the expiry runs from when the payload is ready. Alert first-seen: every
+  sighting in the store's first 30 min is "there before we looked"
+  (`__seed__` marker row) — a partial first pass cannot make the next pass's
+  alerts "new since the brief". A failed newsletters job is held 60 s
+  (`?refresh=1` passes it). SIGMETs are `live` only when BOTH AWC feeds
+  answered; the icing / turbulence reads use whatever SIGMETs arrived either
+  way (live decides only whether "none" may be claimed).
+- **Snapshot calendar = the WORK calendar**: the account's own primary
+  calendar only (shared family / subscribed calendars left out), days in the
+  EFFECTIVE zone (active TDY wins), a multi-day event listed on each day it
+  covers (`eventsOn`).
+- **Ops timeline**: a STANDING RED limit stays in the hourly strips
+  (`splitStanding().stripRest`) — a runway closed all 72 h no longer leaves
+  the launch strip green with a "best window"; standing AMBER limits still
+  leave the strips and every standing limit still leaves the windows.
+- **Trips**: a location change is compared EXACTLY — "etad" → "ETAD" moves
+  the trip (an ICAO in capitals resolves as an airfield, lower case geocodes).
+- **Client.** The brief GET says `regenerating` / `refreshFailed` when today's
+  row exists but a refresh is running or failed (the card no longer reads
+  ready mid-refresh); a failed newsletters read is NAMED, never an empty
+  queue; Glance's pending-SITREP poll reads a ref (stale closure); the ops
+  timeline's Esc is taken only when it had something to clear; the command
+  board applies only its newest load and keeps polling after a gateway
+  error; a door taken live is `forgetDoor`-ed so a remount cannot replay it,
+  and the board takes the NEWEST of `watch:focus` / `regional:select`
+  (`takeNewestDoor`); a failed prefs / watchlist read no longer resets the
+  theme or clears the ⚑ chips; the Lines strip keeps one retry chain and
+  shows the lines after 8 tries; the snapshot send polls until its own log
+  row lands; a duplicate clock is ignored.
+- **Performance.** Linked hover is an external store (`lib/hoverStore.ts`):
+  rows write, only the map's `HoverMarks` overlay subscribes — hovering no
+  longer re-renders the board and the Crisis map. EventsPanel memoises on the
+  scope's VALUE. Ops-timeline lanes are `memo` and the scrub updates once per
+  frame. Glance's 4-s cache tick re-renders only when `clientCache.version()`
+  moved. Crisis-map layers keep their data for the cycle when the level turns
+  them off and on (`layerSeen`). Theme proposals: lift before the regex
+  test, compiled phrase sets cached, `hitsOf` memoised, one computation per
+  user + signature in flight; `candidateTerms` is memoised by text (8,000).
+  `termRegex` compiled once per term. Bounded: the SITREP-read cache (expired
+  swept past 200), the brief's day-keyed maps, the snapshot builds. Retention:
+  `pruneDailySeries` (sensor_daily + indicator_daily, 400 d) from the
+  heartbeat. The CommandBoard pending poll stops while the window is hidden.
+- Not changed: a possible second automatic snapshot send if Gmail accepted
+  the message but `finishAutoSend` could not write (retry after 10 min); a
+  fresh automatic send joining a manual build started seconds earlier;
+  `precisionOutageCover` naming the other runway end without knowing it has a
+  precision approach (it reads PMC "not reported out" and says confirm it).
+Verified: tsc, 2,258 tests, the build, esbuild `0`; the Glance phase-5 page
+check, the OSINT gap checks s2–s4 (s1's "red" count fails only because its
+fixture's events are now older than 7 days), map-check, lazy-check, the
+sweep (no findings) and a new hover check (ring on row hover, cleared on
+leave). No new npm dep.
+
 ### First-load split (2026-10-28, "press with the lazy load")
 The dashboard page's first-load JS went from **423 KB gzip (1,557 KB raw)
 to 231 KB gzip (795 KB raw)**; the page chunk from 306 → 117 KB gzip

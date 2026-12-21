@@ -43,14 +43,18 @@ export async function POST(req: Request) {
   const phrases = Array.isArray(body.phrases) ? body.phrases : typeof body.phrasesText === "string" ? parsePhrasesText(body.phrasesText) : [];
   const err = validateThemeDraft({ name: body.name, phrases });
   if (err) return NextResponse.json({ error: err }, { status: 422 });
-  const id = typeof body.id === "string" ? body.id : undefined;
+  const rawId = typeof body.id === "string" ? body.id : undefined;
+  // An id names an EXISTING theme; an unknown id is a new theme and goes
+  // through the register cap like any other (a client-chosen id skipped it).
+  const known = rawId ? await getTheme(rawId) : null;
+  const id = known ? rawId : undefined;
   if (!id) {
     const existing = await listThemes();
     if (existing === null) return NextResponse.json({ error: "Could not save the theme — the store did not answer." }, { status: 503 });
     if (existing.length >= THEME_MAX) return NextResponse.json({ error: `The register holds ${THEME_MAX} themes — remove one first.` }, { status: 422 });
   }
   const exclude = Array.isArray(body.exclude) ? body.exclude : typeof body.excludeText === "string" ? parsePhrasesText(body.excludeText) : undefined;
-  const before = id ? await getTheme(id) : null;
+  const before = known;
   const draft = normalizeThemeDraft({ name: body.name, phrases, boards: body.boards, exclude: exclude ?? before?.exclude ?? [] });
   const theme = await upsertTheme(draft, email, id);
   resetWarningCache();

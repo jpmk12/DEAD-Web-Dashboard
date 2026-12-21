@@ -123,6 +123,16 @@ export async function finishAutoSend(email: string, r: { ok: boolean; error?: st
   );
 }
 
+/** Turn the daily send off and DELETE the stored sending permission — used when
+ *  the account is no longer allowed to sign in (a removed crew member). */
+export async function revokeAutoSend(email: string, reason: string): Promise<void> {
+  const pool = await getDb();
+  await pool.execute(
+    "UPDATE snapshot_settings SET auto_enabled = 0, refresh_enc = NULL, auto_error = ? WHERE user_email = ?",
+    [reason.slice(0, 255), email],
+  );
+}
+
 /** Set (or change) the address: it is unconfirmed until its code is entered. Returns the code to email. */
 export async function setPendingAddress(email: string, to: string): Promise<string> {
   const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
@@ -130,7 +140,10 @@ export async function setPendingAddress(email: string, to: string): Promise<stri
   await pool.execute(
     `INSERT INTO snapshot_settings (user_email, to_address, confirmed_at, code_hash, code_expires, code_tries, updated_at)
      VALUES (?, ?, NULL, ?, ?, 0, ?)
-     ON DUPLICATE KEY UPDATE to_address = VALUES(to_address), confirmed_at = NULL, code_hash = VALUES(code_hash),
+     ON DUPLICATE KEY UPDATE
+       auto_enabled = IF(to_address <=> VALUES(to_address), auto_enabled, 0),
+       refresh_enc  = IF(to_address <=> VALUES(to_address), refresh_enc, NULL),
+       to_address = VALUES(to_address), confirmed_at = NULL, code_hash = VALUES(code_hash),
        code_expires = VALUES(code_expires), code_tries = 0, updated_at = VALUES(updated_at)`,
     [email, to, sha(`${email}|${to}|${code}`), new Date(Date.now() + CODE_TTL_MS), new Date()],
   );
@@ -146,9 +159,16 @@ export async function confirmAddress(email: string, code: string): Promise<Confi
   if (!r.code_expires || new Date(r.code_expires).getTime() < Date.now()) return "expired";
   if (r.code_tries >= CODE_MAX_TRIES) return "locked";
   const pool = await getDb();
+  // Claim a try ATOMICALLY before comparing, so parallel guesses each spend
+  // one of the five (a read-then-increment let them all judge the old count).
+  const [claim] = await pool.execute(
+    "UPDATE snapshot_settings SET code_tries = code_tries + 1 WHERE user_email = ? AND code_hash = ? AND code_tries < ?",
+    [email, r.code_hash, CODE_MAX_TRIES],
+  );
+  if (((claim as { affectedRows?: number }).affectedRows ?? 0) === 0) return "locked";
   if (sha(`${email}|${r.to_address}|${code.trim()}`) !== r.code_hash) {
-    await pool.execute("UPDATE snapshot_settings SET code_tries = code_tries + 1 WHERE user_email = ?", [email]);
-    return r.code_tries + 1 >= CODE_MAX_TRIES ? "locked" : "wrong";
+    const [[after]] = await pool.query<(RowDataPacket & { code_tries: number })[]>("SELECT code_tries FROM snapshot_settings WHERE user_email = ?", [email]);
+    return (after?.code_tries ?? CODE_MAX_TRIES) >= CODE_MAX_TRIES ? "locked" : "wrong";
   }
   await pool.execute("UPDATE snapshot_settings SET confirmed_at = ?, code_hash = NULL, code_expires = NULL, code_tries = 0, updated_at = ? WHERE user_email = ?", [new Date(), new Date(), email]);
   return "confirmed";

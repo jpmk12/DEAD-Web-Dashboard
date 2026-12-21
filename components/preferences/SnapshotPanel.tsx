@@ -61,13 +61,14 @@ export default function SnapshotPanel() {
   }, [load]);
 
   // After Send now: re-read every 5 s until the send finishes (≤ 3 min).
-  const watchSend = useCallback((tries = 0) => {
+  const watchSend = useCallback((tries = 0, since = Date.now()) => {
     if (pollRef.current) clearTimeout(pollRef.current);
     pollRef.current = setTimeout(async () => {
       const b = await load();
-      if (b?.sending && tries < 36) { watchSend(tries + 1); return; }
+      // Only THIS send's row answers it — an earlier send's row is not news.
+      const last = b?.log.find((l) => l.kind === "snapshot" && Date.parse(l.at) >= since - 5000);
+      if ((b?.sending || !last) && tries < 36) { watchSend(tries + 1, since); return; }
       setBusy(null);
-      const last = b?.log.find((l) => l.kind === "snapshot");
       if (last) setMsg(last.ok ? { tone: "ok", text: `Sent to ${last.to} (${kb(last.bytes)}).` } : { tone: "err", text: `The send failed: ${last.error ?? "unknown reason"}` });
     }, 5000);
   }, [load]);

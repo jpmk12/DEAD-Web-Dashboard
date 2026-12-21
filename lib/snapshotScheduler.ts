@@ -12,7 +12,8 @@
 // access token. "invalid_grant" means the sign-in was revoked or expired —
 // the day is given up and the panel says to sign in and turn it on again.
 
-import { listAutoUsers, claimAutoSend, finishAutoSend, logSnapshotSend } from "./snapshotStore";
+import { listAutoUsers, claimAutoSend, finishAutoSend, logSnapshotSend, revokeAutoSend } from "./snapshotStore";
+import { isAllowedEmail } from "./allowlist";
 import { scheduleCheck, lateSuffix, AUTO_MAX_TRIES, AUTO_RETRY_GAP_MS } from "./snapshotSchedule";
 import { openRefreshToken } from "./tokenVault";
 import { refreshGoogleToken } from "./auth";
@@ -50,6 +51,13 @@ async function runOnce(nowMs: number): Promise<TickResult> {
   const users = await listAutoUsers();
   let started = 0;
   for (const u of users) {
+    // The send runs from a STORED sign-in, so the allowlist check the session
+    // gets on every turn must be made here: a removed account's send is turned
+    // off and its stored permission deleted, never used again.
+    if (!isAllowedEmail(u.email, process.env.OWNER_EMAIL, process.env.ALLOWED_EMAILS)) {
+      await revokeAutoSend(u.email, "account no longer allowed to sign in — daily send turned off").catch(() => {});
+      continue;
+    }
     const c = scheduleCheck(nowMs, u.state);
     if (!c.due) continue;
     const claimed = await claimAutoSend(u.email, c.day, nowMs, nowMs - AUTO_RETRY_GAP_MS, AUTO_MAX_TRIES);

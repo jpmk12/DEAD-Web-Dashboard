@@ -75,7 +75,11 @@ export default function EventsPanel(p: EventsPanelProps) {
   const [disOpen, setDisOpen] = useState(false);
   const [disType, setDisType] = useState<Set<string>>(new Set());
 
-  const inScope = useMemo(() => (p.rows ? eventsInScope(p.rows, p.scope) : []), [p.rows, p.scope]);
+  // The board rebuilds the scope object on every render; key the memos on its
+  // VALUE (review 2026-12-21), or every hover / poll regroups every event.
+  const scopeKey = JSON.stringify(p.scope);
+  const scope = useMemo(() => p.scope, [scopeKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const inScope = useMemo(() => (p.rows ? eventsInScope(p.rows, scope) : []), [p.rows, scope]);
   const ctx = useMemo(() => ({ myFields: p.myFields, sinceMs: p.sinceMs }), [p.myFields, p.sinceMs]);
   const counts = useMemo(() => lensCounts(inScope, ctx), [inScope, ctx]);
   const shown = useMemo(() => applyLens(inScope, lens, ctx), [inScope, lens, ctx]);
@@ -89,7 +93,7 @@ export default function EventsPanel(p: EventsPanelProps) {
     el?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [p.selectedId]);
 
-  const disasters = useMemo(() => p.allDisasters.filter((d) => scopeHasDisaster(d, p.scope)), [p.allDisasters, p.scope]);
+  const disasters = useMemo(() => p.allDisasters.filter((d) => scopeHasDisaster(d, scope)), [p.allDisasters, scope]);
   const disShown = disType.size ? disasters.filter((d) => disType.has(d.type)) : disasters;
   const typesHere = Array.from(new Set(disasters.map((d) => d.type)));
 

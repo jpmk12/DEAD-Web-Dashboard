@@ -498,3 +498,20 @@ describe("sky lane: the METAR is now, the bar names its ceiling or visibility", 
     expect(skyDriver({ ceilingFt: 900, visMi: 2, sky: "BKN009" }).short).toBe("BKN009 2SM");
   });
 });
+
+describe("review 2026-12-21: a standing RED limit stays in the strips", () => {
+  it("red crosswind all period → launch strip red, no best launch window; amber stays out", () => {
+    const t = opsTimeline({ ...base, hours: hours(72), taf: [taf(0, 30)] });
+    const xw: import("../lib/opsTimeline").TlLane = { key: "xwind", title: "Crosswind", unknown: null,
+      segs: [{ fromMs: t.startMs, toMs: t.startMs + 72 * H, tone: "r", label: "32 kt", detail: "crosswind 32 kt", src: "taf" }] };
+    const t2 = { ...t, lanes: [...t.lanes.filter((l) => l.key !== "xwind"), xw] };
+    const v = ot.planView(t2, []);
+    expect(v.standing.some((s) => s.tone === "r" && s.lane === "xwind")).toBe(true);
+    expect(v.strips.launch.hours.every((h) => h.tone === "r")).toBe(true);
+    expect(v.best.launch).toHaveLength(0);
+    // An amber standing limit (the TACAN case) still leaves the strip to the other limits.
+    const tacan = { fromMs: T0, toMs: T0 + 80 * H, kind: "unserviceable" as const, label: "TACAN", text: "A0123/26 TACAN U/S" };
+    const t3 = { ...t, lanes: t.lanes.map((l) => l.key === "xwind" ? { ...l, unknown: null, segs: [] } : l) };
+    expect(ot.planView(t3, [tacan]).strips.launch.hours.some((h) => h.tone === "g")).toBe(true);
+  });
+});

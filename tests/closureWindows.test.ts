@@ -296,3 +296,12 @@ describe("DLY schedules, time-first schedules and operating hours (2026-11-27)",
     expect(all.map((x) => x.label).sort()).toEqual(["Airfield hours", "Airfield hours", "RWY 05/23"]);
   });
 });
+
+describe("review 2026-12-21: closures read as hours, EXC days", () => {
+  it("'AD CLSD … MON-FRI 0600-1600' is a closure, not operating hours", () => {
+    expect(ss.operatingHours("AD CLSD DUE WIP, AVBL FOR EMERG ONLY. MON-FRI 0600-1600")).toBeNull();
+  });
+  it("a schedule with EXC is unreadable, never read without the exception", () => {
+    expect(parseNotamSchedule("RWY 05/23 CLSD DLY 0600-1400 EXC SAT SUN")).toEqual([]);
+  });
+});

@@ -1,6 +1,6 @@
 "use client";
 
-import { takeDoor } from "@/lib/doorBuffer";
+import { forgetDoor, takeDoor } from "@/lib/doorBuffer";
 import { useEffect, useState } from "react";
 import DocList from "./DocList";
 import DocEditor from "./DocEditor";
@@ -79,6 +79,7 @@ export default function DocumentsTab() {
   // channel style as `docs:search`; no prop drilling from the shell.
   useEffect(() => {
     const onOpen = (e: Event) => {
+      forgetDoor("docs:open");
       const id = (e as CustomEvent<string>).detail;
       if (typeof id !== "string" || !id) return;
       switchPane("docs");

@@ -257,9 +257,11 @@ export default function TabShell() {
   const loadWatchlist = useCallback(() => {
     // Shared with the other mount-time readers; a "changed" event asks fresh.
     sharedGet<{ prefs?: { watchlist?: string[] } }>("/api/user-prefs", { fresh: watchlistLoaded.current })
-      .then(({ body }) => {
+      .then(({ ok, body }) => {
         watchlistLoaded.current = true;
-        setWatchlist(body?.prefs?.watchlist ?? []);
+        // A failed read keeps the watchlist held — never clears the ⚑ chips.
+        if (!ok || !Array.isArray(body?.prefs?.watchlist)) return;
+        setWatchlist(body.prefs.watchlist);
       })
       .catch(() => {});
   }, []);

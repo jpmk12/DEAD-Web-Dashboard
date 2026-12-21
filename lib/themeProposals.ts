@@ -230,11 +230,24 @@ const pct = (x: number) => `${Math.round(x * 100)}%`;
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const keyOf = (s: string) => s.toLowerCase().replace(/[’']/g, "'");
 
+// Compiled phrase sets, shared across calls (review 2026-12-21: `covered`
+// compiled two regexes per candidate term — thousands per pass, ~4 s of CPU
+// on a busy pool). Bounded so a long-lived process does not grow without end.
+const reCache = new Map<string, RegExp | null>();
+function cachedRegex(phrases: string[]): RegExp | null {
+  const k = phrases.join("\u0001");
+  if (reCache.has(k)) return reCache.get(k)!;
+  if (reCache.size > 4_000) reCache.clear();
+  const re = themeRegex(phrases);
+  reCache.set(k, re);
+  return re;
+}
+
 /** True when a term is one of the phrases, a phrase is inside it, or it is inside a phrase. */
 function covered(term: string, phrases: string[]): boolean {
-  const re = themeRegex(phrases);
+  const re = cachedRegex(phrases);
   if (re && re.test(term)) return true;
-  const tre = themeRegex([term]);
+  const tre = cachedRegex([term]);
   return !!tre && phrases.some((p) => tre.test(p));
 }
 
@@ -247,11 +260,15 @@ export function proposeThemes(seeds: ThemeSeed[], rows: TuneRow[], existing: Pic
   // Shared per-row candidate terms (one extraction per row for every seed).
   const termCache = new Map<string, Map<string, string>>();
   const terms = (r: TuneRow) => { let m = termCache.get(r.id); if (!m) { m = candidateTerms(r.text); termCache.set(r.id, m); } return m; };
+  const hitMemo = new Map<string, Set<string>>();
   const hitsOf = (phrases: string[], exclude?: string[]): Set<string> => {
-    const re = themeRegex(phrases);
+    const mk = `${phrases.join("\u0001")}\u0002${(exclude ?? []).join("\u0001")}`;
+    const memo = hitMemo.get(mk);
+    if (memo) return memo;
+    const re = cachedRegex(phrases);
     const out = new Set<string>();
-    if (!re) return out;
-    for (const r of rows) if (re.test(exclude?.length ? maskExclusions(r.text, exclude) : r.text)) out.add(r.id);
+    if (re) for (const r of rows) if (re.test(exclude?.length ? maskExclusions(r.text, exclude) : r.text)) out.add(r.id);
+    hitMemo.set(mk, out);
     return out;
   };
   const byId = new Map(rows.map((r) => [r.id, r]));
@@ -299,10 +316,11 @@ export function proposeThemes(seeds: ThemeSeed[], rows: TuneRow[], existing: Pic
     const out: Term[] = [];
     for (const [k, x] of acc) {
       if (x.a < 3 || x.srcA.size < 2) continue;
-      const term = [...x.surface.entries()].sort((p, q) => q[1] - p[1])[0][0];
-      if (covered(term, phrases)) continue;
+      // The cheap test first: most terms fail the lift and never need a regex.
       const lift = (x.a / A) / ((x.b + 1) / (B + 1));
       if (lift < LIFT_MIN) continue;
+      const term = [...x.surface.entries()].sort((p, q) => q[1] - p[1])[0][0];
+      if (covered(term, phrases)) continue;
       out.push({ key: k, term, a: x.a, b: x.b, srcA: x.srcA.size, srcB: x.srcB.size, lift, ids: x.ids });
     }
     return out.sort((p, q) => q.lift - p.lift || q.a - p.a || q.term.length - p.term.length);

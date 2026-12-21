@@ -44,7 +44,11 @@ async function loadSigmets(): Promise<SigmetBody> {
   const sigmets = [...(a?.sigmets ?? []), ...(b?.sigmets ?? [])];
   const failed = [intl.error && `international: ${intl.error}`, dom.error && `domestic: ${dom.error}`].filter(Boolean) as string[];
   return {
-    live: !!(a || b),
+    // Live only when BOTH answered (review 2026-12-21): the international
+    // feed covers every FIR outside the U.S., the domestic one the U.S., so
+    // one dead feed leaves half the world's fields reading "no SIGMET" when
+    // the honest read is UNKNOWN. What did arrive is still drawn.
+    live: !!(a && b),
     reason: failed.length ? failed.join("; ") : null,
     sigmets,
     noGeometry: (a?.noGeometry ?? 0) + (b?.noGeometry ?? 0),

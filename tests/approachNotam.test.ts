@@ -109,3 +109,15 @@ describe("deriveMissionImpact at ETAD", () => {
     expect(m.ccir.some((c) => c.key === "no_approach")).toBe(true);
   });
 });
+
+describe("review 2026-12-21: the aid itself out wins over CAT / monitor wording", () => {
+  it("ILS U/S with a CAT II/III line is an outage", () => {
+    expect(readApproachNotam("ILS RWY 22 U/S. CAT II/III OPS NOT AVBL").effect).toBe("outage");
+  });
+  it("ILS U/S due to a monitor failure is an outage", () => {
+    expect(readApproachNotam("RWY 22 ILS U/S DUE MONITOR FAILURE").effect).toBe("outage");
+  });
+  it("the monitor alone out stays advisory", () => {
+    expect(readApproachNotam(FFM).effect).toBe("advisory");
+  });
+});

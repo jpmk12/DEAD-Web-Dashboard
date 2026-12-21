@@ -606,7 +606,7 @@ export function readIcing(i: IcingInputs): IcingRead {
   }
 
   // 4. SIGMET
-  const sig = i.sigmets?.live ? sigmetIcing(i.sigmets.items, i.field, elevFt ?? 0, now, 12, i.icao ?? null) : [];
+  const sig = i.sigmets?.items.length ? sigmetIcing(i.sigmets.items, i.field, elevFt ?? 0, now, 12, i.icao ?? null) : [];
   for (const s of sig) {
     if (s.unplaced) { drivers.push({ tone: "i", source: "SIGMET", text: s.line }); continue; }
     drivers.push({ tone: s.inEffect ? "r" : "a", source: "SIGMET", text: s.inEffect ? `${s.line} — in effect${s.toMs ? ` until ${hhmm(s.toMs)}` : ""} (a SIGMET icing is severe icing)` : `${s.line} — from ${s.fromMs ? hhmm(s.fromMs) : "?"}` });

@@ -48,7 +48,17 @@ export const termKey = (t: string): string => t.trim().toLowerCase().slice(0, 12
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** Word-bounded, any case, a plural / possessive allowed: "Iran" is not
  *  "Tirana"; "carrier" catches "carriers" and "carrier's". */
+const termReCache = new Map<string, RegExp | null>();
+/** Compiled once per term (review 2026-12-21: rebuilt for every item × term). No `g` flag, so sharing is safe. */
 export function termRegex(term: string): RegExp | null {
+  if (termReCache.has(term)) return termReCache.get(term)!;
+  if (termReCache.size > 2_000) termReCache.clear();
+  const re = buildTermRegex(term);
+  termReCache.set(term, re);
+  return re;
+}
+
+function buildTermRegex(term: string): RegExp | null {
   const t = term.trim();
   if (t.length < 2) return null;
   return new RegExp(`(?<![\\p{L}\\p{N}])${esc(t)}(?:'?s|es)?(?![\\p{L}\\p{N}])`, "iu");

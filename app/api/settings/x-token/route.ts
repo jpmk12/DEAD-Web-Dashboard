@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
-import { normEmail } from "@/lib/allowlist";
+import { normEmail, isOwner } from "@/lib/allowlist";
 import { generateXUploadToken, getXUploadTokenStatus, revokeXUploadToken } from "@/lib/xUploadToken";
 
 export const dynamic = "force-dynamic";
@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 // local script). Session-gated — any allowlisted user manages their own token.
 //   GET    → status { configured, label, createdAt, lastUsedAt } (never the token)
 //   POST   → generate/rotate, returns { token } ONCE
-//   DELETE → revoke
+//   DELETE → revoke (owner: ?email=<address> revokes that user's token)
 
 export async function GET() {
   const session = await auth();
@@ -33,10 +33,12 @@ export async function POST(req: Request) {
   }
 }
 
-export async function DELETE() {
+export async function DELETE(req: Request) {
   const session = await auth();
   if (!session?.accessToken) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const email = normEmail(session.user?.email);
-  await revokeXUploadToken(email).catch(() => {});
+  const other = normEmail(new URL(req.url).searchParams.get("email"));
+  if (other && other !== email && !isOwner(email)) return NextResponse.json({ error: "owner only" }, { status: 403 });
+  await revokeXUploadToken(other || email).catch(() => {});
   return NextResponse.json({ ok: true });
 }

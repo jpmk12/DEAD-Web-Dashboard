@@ -1,6 +1,8 @@
 import type { RowDataPacket } from "mysql2";
 import { getDb } from "./db";
 import { NewsletterSummary } from "./types";
+import { scopeClause } from "./userScope";
+import { ownerEmail } from "./allowlist";
 
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
@@ -29,19 +31,25 @@ export async function getCachedSummaries(ids: string[]): Promise<Map<string, New
   return result;
 }
 
-// Return all non-expired cached summaries (for showing persisted results on reload)
-export async function getAllCachedSummaries(): Promise<NewsletterSummary[]> {
+// Return all non-expired cached summaries OF ONE USER (each user's summaries
+// come from their own inbox — a crew member must never read the owner's).
+// No email → the OWNER's (the shared own-source pool is owner-flavoured, like
+// news curation). Pre-split rows carry user_email = '' and are the owner's.
+export async function getAllCachedSummaries(email?: string): Promise<NewsletterSummary[]> {
+  const who = email || ownerEmail();
+  if (!who) return [];
   const pool = await getDb();
   const cutoff = Date.now() - CACHE_TTL_MS;
+  const sc = scopeClause(who);
   const [rows] = await pool.query<CacheRow[]>(
-    "SELECT id, summary, cached_at FROM newsletter_cache WHERE cached_at >= ? ORDER BY cached_at DESC",
-    [cutoff]
+    `SELECT id, summary, cached_at FROM newsletter_cache WHERE ${sc.clause} AND cached_at >= ? ORDER BY cached_at DESC`,
+    [...sc.params, cutoff]
   );
   return rows.map(rowSummary);
 }
 
 // Persist new summaries (only those with actual bullets). Fire-and-forget at the call site.
-export async function cacheSummaries(summaries: NewsletterSummary[]): Promise<void> {
+export async function cacheSummaries(summaries: NewsletterSummary[], email: string): Promise<void> {
   const toCache = summaries.filter((s) => s.bullets.length > 0);
   if (toCache.length === 0) return;
 
@@ -49,17 +57,18 @@ export async function cacheSummaries(summaries: NewsletterSummary[]): Promise<vo
   const now = Date.now();
 
   // Bulk upsert
-  const placeholders = toCache.map(() => "(?, CAST(? AS JSON), ?)").join(",");
+  const placeholders = toCache.map(() => "(?, ?, CAST(? AS JSON), ?)").join(",");
   const values: (string | number)[] = [];
   for (const s of toCache) {
-    values.push(s.id, JSON.stringify(s), now);
+    values.push(s.id, email, JSON.stringify(s), now);
   }
   await pool.query(
-    `INSERT INTO newsletter_cache (id, summary, cached_at)
+    `INSERT INTO newsletter_cache (id, user_email, summary, cached_at)
      VALUES ${placeholders}
      ON DUPLICATE KEY UPDATE
-       summary   = VALUES(summary),
-       cached_at = VALUES(cached_at)`,
+       user_email = VALUES(user_email),
+       summary    = VALUES(summary),
+       cached_at  = VALUES(cached_at)`,
     values
   );
 

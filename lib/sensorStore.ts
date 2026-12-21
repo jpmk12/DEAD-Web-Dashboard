@@ -114,3 +114,13 @@ export async function replaceSensorSeries(sensorKey: string, points: SeriesPoint
     conn.release();
   }
 }
+
+/** Retention for the daily series (review 2026-12-21: written every day,
+ *  never pruned). The longest reader looks back 90 days (rolling highs, the
+ *  energy baseline); 400 keeps a year for anyone reading history by hand. */
+export async function pruneDailySeries(keepDays = 400): Promise<void> {
+  const cutoff = new Date(Date.now() - keepDays * 86_400_000).toISOString().slice(0, 10);
+  const pool = await getDb();
+  await pool.execute(`DELETE FROM sensor_daily WHERE day < ?`, [cutoff]);
+  await pool.execute(`DELETE FROM indicator_daily WHERE day < ?`, [cutoff]);
+}

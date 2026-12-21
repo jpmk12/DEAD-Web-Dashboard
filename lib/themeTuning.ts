@@ -223,7 +223,22 @@ const keyOf = (s: string) => s.toLowerCase().replace(/[’']/g, "'");
 /** Candidate terms an item carries: designators (KC-46, C-17), capitalised
  *  names and runs of up to three ("Al Udeid", "Strait of Hormuz"), and
  *  plain two-word phrases ("aerial refueling"). Key → the surface form. */
+// Memo by text (review 2026-12-21): the tuning GET, the suggestions and the
+// proposals each re-tokenised the whole 14-day pool on every call. The map
+// returned is shared — callers only read it. Bounded; cleared when full.
+const termMemo = new Map<string, ReadonlyMap<string, string>>();
+const TERM_MEMO_MAX = 8_000;
+
 export function candidateTerms(text: string): Map<string, string> {
+  const hit = termMemo.get(text);
+  if (hit) return hit as Map<string, string>;
+  const out = computeCandidateTerms(text);
+  if (termMemo.size >= TERM_MEMO_MAX) termMemo.clear();
+  termMemo.set(text, out);
+  return out;
+}
+
+function computeCandidateTerms(text: string): Map<string, string> {
   const toks = tokens(text);
   const out = new Map<string, string>();
   const add = (s: string) => {

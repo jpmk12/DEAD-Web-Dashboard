@@ -181,6 +181,8 @@ export default function WorldClocks() {
               e.preventDefault();
               const tz = draft.tz.trim(), label = draft.label.trim() || tz;
               if (!isValidTz(tz)) return;
+              // The same label + zone twice would share a key and × would remove both.
+              if (clocks.some((c) => c.tz === tz && c.label === label)) { setDraft({ label: "", tz: "" }); return; }
               persist([...clocks, { label, tz }].slice(0, 8));
               setDraft({ label: "", tz: "" });
             }}

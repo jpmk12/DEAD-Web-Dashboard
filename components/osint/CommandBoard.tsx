@@ -1,9 +1,10 @@
 "use client";
 
+import { createHoverStore, type HoverStore } from "@/lib/hoverStore";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { openTrackPicker, postTrack, roleBody, untrackAirfieldBody, untrackCountryBody, type TrackResponse } from "@/lib/trackClient";
 import { lazyClient } from "@/lib/lazyClient";
-import { takeDoor } from "@/lib/doorBuffer";
+import { forgetDoor, takeNewestDoor } from "@/lib/doorBuffer";
 import ErrorBoundary from "@/components/ErrorBoundary";
 import RoomBody from "@/components/osint/RoomBody";
 import ChokepointBoard from "@/components/markets/ChokepointBoard";
@@ -101,6 +102,7 @@ export default function CommandBoard({ active }: { active: boolean }) {
   const [pendingNote, setPendingNote] = useState<string | null>(null);
   const sinceRef = useRef<number | null>(null);
   const pollTries = useRef(0);
+  const loadSeq = useRef(0);
   const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dataRef = useRef<Body | null>(null);
   dataRef.current = data;
@@ -148,11 +150,19 @@ export default function CommandBoard({ active }: { active: boolean }) {
   };
 
   // ── Load (bounded; a 202 means the shared assembly is still cold → poll) ──
+  // A pending poll stops while the window is hidden (review 2026-12-21); the
+  // visibilitychange handler below re-reads on return.
+  const pollAgain = () => { if (document.visibilityState === "visible") loadRef.current(); };
+  const loadRef = useRef<() => void>(() => {});
   const load = useCallback(() => {
     const qs = sinceRef.current ? `?since=${sinceRef.current}` : "";
+    // Several doors call load at once (the poll, tracking:changed, a ★, the
+    // window returning): only the NEWEST request's reply is applied.
+    const seq = ++loadSeq.current;
     fetch(`/api/commands${qs}`)
       .then(async (r) => ({ status: r.status, body: (await r.json()) as Body & { error?: string } }))
       .then(({ status, body }) => {
+        if (seq !== loadSeq.current) return;
         if (status === 401) { setError("signed out — sign in again"); return; }
         if (body.error && !body.board) { setError(body.error); return; }
         if (sinceRef.current == null && typeof body.sinceMs === "number") sinceRef.current = body.sinceMs;
@@ -176,15 +186,26 @@ export default function CommandBoard({ active }: { active: boolean }) {
             : "assembling the command picture — first load takes a moment");
           if (pollTimer.current) clearTimeout(pollTimer.current);
           // 5 s between polls (the route answers in ~3 s now), for up to ~3 min.
-          if (pollTries.current < 36) { pollTries.current += 1; pollTimer.current = setTimeout(load, 5_000); }
+          if (pollTries.current < 36) { pollTries.current += 1; pollTimer.current = setTimeout(pollAgain, 5_000); }
         } else { setPendingNote(null); pollTries.current = 0; }
       })
-      .catch(() => setError("could not reach /api/commands"));
+      .catch(() => {
+        if (seq !== loadSeq.current) return;
+        setError("could not reach /api/commands");
+        // A gateway 502 (an HTML body) mid-assembly must not end the poll: the
+        // picture usually lands seconds later.
+        if (pollTries.current > 0 && pollTries.current < 36) {
+          pollTries.current += 1;
+          if (pollTimer.current) clearTimeout(pollTimer.current);
+          pollTimer.current = setTimeout(pollAgain, 5_000);
+        }
+      });
   }, []);
   // The 5-min refresh runs only while the pane is shown and the window is
   // visible — once armed it used to poll forever and keep the whole commands
   // gather warm for nobody (code review 2026-10-28). Returning to the pane or
   // the window catches up at once.
+  loadRef.current = load;
   const activeRef = useRef(active);
   useEffect(() => { activeRef.current = active; }, [active]);
   useEffect(() => { if (armed && active) load(); }, [armed, active, load]);
@@ -269,8 +290,11 @@ export default function CommandBoard({ active }: { active: boolean }) {
       parked.current = { place: { aor: null, country: c, leaf: null } };
       setArmed(true); setDoorTick((t) => t + 1);
     };
-    window.addEventListener("watch:focus", onFocus);
-    window.addEventListener("regional:select", onSel);
+    // Handled live → forget the parked copy (a remount must not re-apply it).
+    const liveFocus = (e: Event) => { forgetDoor("watch:focus"); onFocus(e); };
+    const liveSel = (e: Event) => { forgetDoor("regional:select"); onSel(e); };
+    window.addEventListener("watch:focus", liveFocus);
+    window.addEventListener("regional:select", liveSel);
     // A pasted / reloaded link — ?at= first, the old ?room= second — parked like any other door.
     try {
       const qs = new URLSearchParams(window.location.search);
@@ -279,10 +303,10 @@ export default function CommandBoard({ active }: { active: boolean }) {
     } catch { /* ignore */ }
     // A door fired before this board's chunk arrived (it is lazy inside the
     // OSINT tab) was parked by the shell — take the newer of the two now.
-    const f = takeDoor("watch:focus"), sel = takeDoor("regional:select");
-    if (f && typeof f === "object") onFocus(new CustomEvent("watch:focus", { detail: f }));
-    else if (typeof sel === "string") onSel(new CustomEvent("regional:select", { detail: sel }));
-    return () => { window.removeEventListener("watch:focus", onFocus); window.removeEventListener("regional:select", onSel); };
+    const door = takeNewestDoor(["watch:focus", "regional:select"]);
+    if (door?.name === "watch:focus" && door.detail && typeof door.detail === "object") onFocus(new CustomEvent("watch:focus", { detail: door.detail }));
+    else if (door?.name === "regional:select" && typeof door.detail === "string") onSel(new CustomEvent("regional:select", { detail: door.detail }));
+    return () => { window.removeEventListener("watch:focus", liveFocus); window.removeEventListener("regional:select", liveSel); };
   }, []);
   useEffect(() => {
     if (!data || !parked.current) return;
@@ -445,14 +469,17 @@ export default function CommandBoard({ active }: { active: boolean }) {
   // ── Events (phase 4): the map reports them, the panel lists them by place ──
   const [mapEvents, setMapEvents] = useState<MapEvents | null>(null);
   const [selEvent, setSelEvent] = useState<string | null>(null);
-  const [hoverEvt, setHoverEvt] = useState<{ lat: number; lon: number } | null>(null);
-  const [hoverCountry, setHoverCountry] = useState<string | null>(null);
+  // Linked hover lives in an external store: only the map's overlay re-renders.
+  const hoverRef = useRef<HoverStore | null>(null);
+  if (!hoverRef.current) hoverRef.current = createHoverStore();
+  const hover = hoverRef.current;
+  const setHoverCountry = hover.setCountry;
   const [focusEvt, setFocusEvt] = useState<{ id: string; lat: number; lon: number; key: number } | null>(null);
   const focusOnMap = useCallback((r: EventRow) => { setFocusEvt({ id: r.id, lat: r.lat, lon: r.lon, key: Date.now() }); }, []);
-  const hoverOnMap = useCallback((r: EventRow | null) => setHoverEvt(r ? { lat: r.lat, lon: r.lon } : null), []);
+  const hoverOnMap = useCallback((r: EventRow | null) => hover.setEvt(r ? { lat: r.lat, lon: r.lon } : null), [hover]);
   // A row unmounts without a mouseleave when the place changes.
   const placeKeyStr = atParam(place);
-  useEffect(() => { setHoverEvt(null); setHoverCountry(null); }, [placeKeyStr]);
+  useEffect(() => { hover.clear(); }, [placeKeyStr, hover]);
   // Click = pick: a feature on the map opens its place — only one the board holds.
   const onMapPick = (p: MapPick): boolean => {
     const d = dataRef.current; if (!d) return false;
@@ -891,7 +918,7 @@ export default function CommandBoard({ active }: { active: boolean }) {
           </div>
           <div className={mapFolded ? "hidden xl:block" : ""}>
           <ErrorBoundary label="Crisis map" minHeight="300px">
-            <CrisisMap column place={place} onEvents={setMapEvents} onPick={onMapPick} focusEvent={focusEvt} hoverEvent={hoverEvt} hoverCountry={hoverCountry} onSelectEvent={setSelEvent} fieldAt={fieldAt} refreshTick={mapTick} onSearch={onMapSearch} boardAor={mapAor} onPickAor={setOpenAor} domain={openFc} starAors={starAors} myFields={myFieldsForMap} sinceMs={data?.sinceMs ?? 0} active={active} commandRows={commandRowsForMap} onOpenRoom={openRoom} iwBoards={iwBoardsForMap} />
+            <CrisisMap column place={place} onEvents={setMapEvents} onPick={onMapPick} focusEvent={focusEvt} hover={hover} onSelectEvent={setSelEvent} fieldAt={fieldAt} refreshTick={mapTick} onSearch={onMapSearch} boardAor={mapAor} onPickAor={setOpenAor} domain={openFc} starAors={starAors} myFields={myFieldsForMap} sinceMs={data?.sinceMs ?? 0} active={active} commandRows={commandRowsForMap} onOpenRoom={openRoom} iwBoards={iwBoardsForMap} />
           </ErrorBoundary>
           </div>
         </div>

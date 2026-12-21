@@ -8,6 +8,8 @@ interface Entry<T> {
 }
 
 const store = new Map<string, Entry<unknown>>();
+/** Bumped on every write — a poller re-renders only when something changed. */
+let version = 0;
 
 export const clientCache = {
   /** Returns data only if it's still within its TTL. */
@@ -26,6 +28,12 @@ export const clientCache = {
 
   set<T>(key: string, data: T, ttlMs: number): void {
     store.set(key, { data, ts: Date.now(), ttlMs });
+    version++;
+  },
+
+  /** Changes whenever an entry is written, deleted or cleared. */
+  version(): number {
+    return version;
   },
 
   isFresh(key: string): boolean {
@@ -34,13 +42,14 @@ export const clientCache = {
   },
 
   delete(key: string): void {
-    store.delete(key);
+    if (store.delete(key)) version++;
   },
 
   /** Drop all entries. Used after a prefs save invalidates derived data
    *  across multiple tabs (email priorities, news sort, calendar context). */
   clear(): void {
     store.clear();
+    version++;
   },
 };
 

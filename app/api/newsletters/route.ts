@@ -81,7 +81,11 @@ const JOB_REUSE_MS = 30_000;
 /** A job older than this is abandoned and started again. */
 const JOB_MAX_MS = 5 * 60_000;
 
-interface Job { startedAt: number; doneAt: number | null; partial: Promise<Body>; final: Promise<Body> }
+/** A failed job is held this long (review 2026-12-21): a reload or a second
+ *  device inside it gets the failure, not a fresh Gmail listing + model run. */
+const FAIL_HOLD_MS = 60_000;
+
+interface Job { startedAt: number; doneAt: number | null; failed?: boolean; partial: Promise<Body>; final: Promise<Body> }
 const jobs = new Map<string, Job>();
 
 function pruneJobs(now: number) {
@@ -146,7 +150,7 @@ export async function GET(req: Request) {
   pruneJobs(now);
   let job = jobs.get(key);
   const running = job && job.doneAt === null && now - job.startedAt < JOB_MAX_MS;
-  const reusable = job && job.doneAt !== null && now - job.doneAt < JOB_REUSE_MS && url.searchParams.get("refresh") !== "1";
+  const reusable = job && job.doneAt !== null && now - job.doneAt < (job.failed ? FAIL_HOLD_MS : JOB_REUSE_MS) && url.searchParams.get("refresh") !== "1";
   if (!running && !reusable) {
     job = startJob({
       userEmail, userPrefs, prefs, allRules, fromApp,
@@ -169,7 +173,7 @@ export async function GET(req: Request) {
     // polls and the poll joins this job.
     return NextResponse.json(await j.partial, { status: 202 });
   } catch (err) {
-    jobs.delete(key);
+    // The failed job stays in the map, held FAIL_HOLD_MS; ?refresh=1 retries at once.
     console.error("newsletters: load failed —", err instanceof Error ? err.message : err);
     return NextResponse.json({ error: "Newsletters could not be read this pass — retry." }, { status: 500 });
   }
@@ -191,7 +195,7 @@ function startJob(input: JobInput): Job {
   job.partial = new Promise<Body>((res, rej) => { resolvePartial = res; rejectPartial = rej; });
   job.final = runJob(input, resolvePartial).then(
     (b) => { job.doneAt = Date.now(); resolvePartial(b); return b; },
-    (err) => { job.doneAt = Date.now(); rejectPartial(err); throw err; },
+    (err) => { job.doneAt = Date.now(); job.failed = true; rejectPartial(err); throw err; },
   );
   // Unobserved rejections are reported by the route's own await; keep Node quiet.
   job.partial.catch(() => {});
@@ -243,7 +247,7 @@ async function runJob(input: JobInput, publishPartial: (b: Body) => void): Promi
 
   if (refs.length === 0) {
     // Nothing fetched at all — show everything still in the summary cache.
-    const sorted = sortByPreference(await getAllCachedSummaries(), prefs);
+    const sorted = sortByPreference(await getAllCachedSummaries(userEmail), prefs);
     return { newsletters: sorted, quietSubjects: quietSubjectsOf(sorted), ...base, failed, unmarked: [] };
   }
 
@@ -362,7 +366,7 @@ async function runJob(input: JobInput, publishPartial: (b: Body) => void): Promi
     source: e.source, account: e.account, accountEmail: e.accountEmail,
   }));
   // Only summaries with bullets are cached (a failed batch is retried next load).
-  await cacheSummaries(fresh).catch((e) => console.error("Newsletter cache write failed:", e));
+  await cacheSummaries(fresh, userEmail).catch((e) => console.error("Newsletter cache write failed:", e));
   for (const s of fresh) if (!cached.has(s.id)) cached.set(s.id, s);
 
   const final = ordered(cached);

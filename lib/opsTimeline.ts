@@ -884,10 +884,11 @@ export const STANDING_SHARE = 0.85;
  *  horizon is STANDING: returned once, and its bars removed from what the
  *  windows and strips are computed over. The lanes themselves keep drawing
  *  it — it is a fact; it just must not merge every other limit into one. */
-export function splitStanding(lanes: TlLane[], startMs: number, hours: number): { standing: StandingLimit[]; rest: TlLane[] } {
+export function splitStanding(lanes: TlLane[], startMs: number, hours: number): { standing: StandingLimit[]; rest: TlLane[]; stripRest: TlLane[] } {
   const need = Math.ceil(hours * STANDING_SHARE);
   const standing: StandingLimit[] = [];
   const drop = new Set<TlSeg>();
+  const dropAmber = new Set<TlSeg>();
   for (const l of lanes) {
     const byLabel = new Map<string, TlSeg[]>();
     for (const sg of l.segs) if (sg.tone === "a" || sg.tone === "r") byLabel.set(sg.label, [...(byLabel.get(sg.label) ?? []), sg]);
@@ -902,11 +903,18 @@ export function splitStanding(lanes: TlLane[], startMs: number, hours: number): 
       if (covered < need) continue;
       const worst = segs.slice().sort((a, b) => (a.tone === "r" ? 0 : 1) - (b.tone === "r" ? 0 : 1) || (b.toMs - b.fromMs) - (a.toMs - a.fromMs))[0];
       standing.push({ lane: l.key, label, detail: worst.detail, tone: segs.some((x) => x.tone === "r") ? "r" : "a", proc: segProc(l.key, worst), hours: covered });
-      for (const sg of segs) drop.add(sg);
+      for (const sg of segs) { drop.add(sg); if (sg.tone !== "r") dropAmber.add(sg); }
     }
   }
   standing.sort((a, b) => (a.tone === "r" ? 0 : 1) - (b.tone === "r" ? 0 : 1) || FACTOR_ORDER.indexOf(a.lane) - FACTOR_ORDER.indexOf(b.lane));
-  return { standing, rest: drop.size ? lanes.map((l) => ({ ...l, segs: l.segs.filter((x) => !drop.has(x)) })) : lanes };
+  return {
+    standing,
+    rest: drop.size ? lanes.map((l) => ({ ...l, segs: l.segs.filter((x) => !drop.has(x)) })) : lanes,
+    // The hourly strips keep a standing RED limit's own hours (review
+    // 2026-12-21: a runway closed all 72 h left the launch strip reading
+    // clear, and "best window" offered hours the field could not fly).
+    stripRest: dropAmber.size ? lanes.map((l) => ({ ...l, segs: l.segs.filter((x) => !dropAmber.has(x)) })) : lanes,
+  };
 }
 
 /** "Standing (70 of 72 h) — NOTAMs: TACAN U/S (NOTAM A0123/26)…" */
@@ -1025,9 +1033,9 @@ export function planView(t: OpsTimeline, closures: ClosureLike[]): PlanView {
   const lane = notamLane(closures, t.startMs, t.hours);
   const empty = (proc: Proc): ProcStrip => ({ proc, hours: [], runs: [] });
   if (!t.live) return { lane, standing: [], windows: [], strips: { gen: empty("gen"), launch: empty("launch") }, best: { gen: [], launch: [] } };
-  const { standing, rest } = splitStanding([...t.lanes, lane], t.startMs, t.hours);
-  const gen = processStrip(t, rest, standing, "gen");
-  const launch = processStrip(t, rest, standing, "launch");
+  const { standing, rest, stripRest } = splitStanding([...t.lanes, lane], t.startMs, t.hours);
+  const gen = processStrip(t, stripRest, standing, "gen");
+  const launch = processStrip(t, stripRest, standing, "launch");
   return { lane, standing, windows: limitingWindows(rest), strips: { gen, launch }, best: { gen: bestWindows(t, gen), launch: bestWindows(t, launch) } };
 }
 

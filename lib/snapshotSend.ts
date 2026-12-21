@@ -47,6 +47,9 @@ export function buildSnapshot(email: string, accessToken: string | null): Promis
       at: Date.now(), html: renderSnapshotHtml(input), filename, subject: snapshotSubject(input),
       emailHtml: snapshotEmailHtml(input, filename), emailText: snapshotEmailText(input, filename),
     };
+    // A built file is only ever reused for FRESH_MS; drop the expired ones
+    // (review 2026-12-21: each held a multi-MB HTML file for the process's life).
+    for (const [k, v] of built) if (Date.now() - v.at > FRESH_MS) built.delete(k);
     built.set(email, b);
     failed.delete(email);
     return b;

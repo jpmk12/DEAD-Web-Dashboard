@@ -28,10 +28,11 @@ export async function publishSnapshot(): Promise<void> {
         | null;
       if (!g || g.sending) continue;
       const last = g.log?.find((l) => l.kind === "snapshot" && Date.parse(l.at) >= started - 5000);
-      if (last) {
-        if (last.ok) toast.ok(`Snapshot sent to ${last.to ?? "your work address"}.`);
-        else toast.error(`The snapshot send failed: ${last.error ?? "unknown reason"}`);
-      }
+      // No row for THIS send yet (the job may not have registered when the
+      // first poll ran): keep polling — never end with no word.
+      if (!last) continue;
+      if (last.ok) toast.ok(`Snapshot sent to ${last.to ?? "your work address"}.`);
+      else toast.error(`The snapshot send failed: ${last.error ?? "unknown reason"}`);
       return;
     }
     toast.error("Still sending after 3 minutes — check Preferences → Connections for the outcome.");

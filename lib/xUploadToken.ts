@@ -6,6 +6,7 @@
 
 import { createHash, randomBytes } from "crypto";
 import type { RowDataPacket } from "mysql2";
+import { isAllowedEmail } from "./allowlist";
 import { getDb } from "./db";
 
 const PREFIX = "xcap_";
@@ -83,6 +84,12 @@ export async function verifyXUploadToken(token: string): Promise<string | null> 
   );
   const r = rows[0];
   if (!r) return null;
+  // A token outlives a session: a removed crew member's token must die with
+  // their access (the jwt callback only guards cookie sessions).
+  if (!isAllowedEmail(r.user_email, process.env.OWNER_EMAIL, process.env.ALLOWED_EMAILS)) {
+    pool.execute("DELETE FROM x_upload_tokens WHERE user_email = ?", [r.user_email]).catch(() => {});
+    return null;
+  }
   pool.execute("UPDATE x_upload_tokens SET last_used_at = NOW(3) WHERE token_hash = ?", [hash]).catch(() => {});
   return r.user_email;
 }

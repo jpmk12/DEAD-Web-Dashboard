@@ -28,7 +28,11 @@ export interface ProposalsBody extends ProposeResult {
 const TTL = 30 * 60 * 1000;
 const cache = new Map<string, { at: number; sig: string; body: ProposalsBody }>();
 
-export function resetThemeProposalsCache(): void { cache.clear(); }
+/** One computation per user + signature at a time (review 2026-12-21): the
+ *  Themes card and a second device asked together and each ran the whole pass. */
+const inflight = new Map<string, Promise<ProposalsBody>>();
+
+export function resetThemeProposalsCache(): void { cache.clear(); inflight.clear(); }
 
 const empty = (note: string, answered = false, registryFull = false): ProposalsBody => ({
   generatedAt: new Date().toISOString(), proposals: [], considered: 0, skipped: [], note, answered, registryFull,
@@ -68,7 +72,15 @@ export async function getThemeProposals(email: string): Promise<ProposalsBody> {
   ]);
   const hit = cache.get(email);
   if (hit && hit.sig === sig && Date.now() - hit.at < TTL) return hit.body;
+  const fk = `${email}\u0000${sig}`;
+  const running = inflight.get(fk);
+  if (running) return running;
+  const p = compute(email, sig, seeds, themes, dismissed).finally(() => inflight.delete(fk));
+  inflight.set(fk, p);
+  return p;
+}
 
+async function compute(email: string, sig: string, seeds: ReturnType<typeof profileSeeds>, themes: NonNullable<Awaited<ReturnType<typeof listThemes>>>, dismissed: Set<string>): Promise<ProposalsBody> {
   const pool = await getTuningPool(12_000);
   if (!pool.answered) return { ...empty(pool.note ?? "your sources did not answer"), considered: seeds.length };
 

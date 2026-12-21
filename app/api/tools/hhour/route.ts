@@ -37,6 +37,7 @@ const FORECAST_DAYS = 7;
 const TTL_MS = 10 * 60 * 1000;
 const HOUR_MS = 3_600_000;
 const cache = new Map<string, { data: HConsiderations; expires: number }>();
+const CACHE_MAX = 200;
 
 export interface HConsiderations {
   hMs: number;
@@ -98,7 +99,15 @@ export async function GET(request: Request) {
 
   const key = `${lat.toFixed(2)},${lon.toFixed(2)}|${icao ?? ""}|${country ?? ""}|${Math.floor(hMs / 600_000)}`;
   const hit = cache.get(key);
-  if (hit && hit.expires > Date.now()) return NextResponse.json(hit.data);
+  // The place's label is the caller's own words — never served from another
+  // caller's entry (it is not in the key: the reads do not depend on it).
+  if (hit && hit.expires > Date.now()) return NextResponse.json({ ...hit.data, place: { ...hit.data.place, label } });
+  // Bounded: drop expired entries, then the oldest, past CACHE_MAX.
+  if (cache.size >= CACHE_MAX) {
+    const t = Date.now();
+    for (const [k, v] of cache) if (v.expires <= t) cache.delete(k);
+    while (cache.size >= CACHE_MAX) { const first = cache.keys().next().value; if (first === undefined) break; cache.delete(first); }
+  }
 
   const now = Date.now();
   const hoursOut = (hMs - now) / HOUR_MS;

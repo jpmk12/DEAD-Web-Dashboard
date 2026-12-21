@@ -127,6 +127,11 @@ const briefStarted = new Map<string, number>();
 /** The last failed generation per key, held 60 s so a poll reports the reason
  *  instead of re-spending (the Threads / Economy read rule). */
 const briefFailure = new Map<string, { at: number; reason: string; status: number }>();
+/** Day-keyed maps only grow; anything older than a day is dropped (review 2026-12-21). */
+function pruneBriefMaps(now = Date.now()): void {
+  for (const [k, v] of briefFailure) if (now - v.at > 86_400_000) briefFailure.delete(k);
+  for (const [k, v] of briefStarted) if (now - v > 86_400_000 && !inflightBrief.has(k)) briefStarted.delete(k);
+}
 const FAILURE_HOLD_MS = 60_000;
 /** The request waits this long; past it the generation keeps running in the
  *  background and the answer is 202 `pending` (the latency rule — an Opus
@@ -263,6 +268,7 @@ export async function POST(request: Request) {
   genPromise.catch(() => {}); // no unhandled rejection if nobody awaits a failed gen
   inflightBrief.set(genKey, genPromise);
   const startedAt = Date.now();
+  pruneBriefMaps();
   briefStarted.set(genKey, startedAt);
   briefFailure.delete(genKey);
 
@@ -525,6 +531,7 @@ export async function POST(request: Request) {
   } catch (err) {
     rejectGen(err);
     if (err instanceof BriefError) {
+      pruneBriefMaps();
       if (err.status >= 500) briefFailure.set(genKey, { at: Date.now(), reason: String(err.body.error ?? "Briefing failed"), status: err.status });
       return NextResponse.json(err.body, { status: err.status });
     }
@@ -562,9 +569,19 @@ export async function GET(request: Request) {
   const day = todayInTz(tz);
   const genKey = `${email}|${day}|${tz}`;
   const today = await getCachedBriefing(day, tz, email).catch(() => null);
-  if (today) return NextResponse.json({ briefing: today.briefing, cached: true, generatedAt: today.generatedAt });
   const started = briefStarted.get(genKey);
   const held = briefFailure.get(genKey);
+  if (today) {
+    // A refresh or upgrade in flight started AFTER this row was written: the
+    // row is the OLD brief — say so, or a poller takes it as the new one.
+    const regenerating = !!started && today.generatedAt < started;
+    const refreshFailed = !regenerating && held && held.at > today.generatedAt && Date.now() - held.at < 10 * 60_000 ? held.reason : null;
+    return NextResponse.json({
+      briefing: today.briefing, cached: true, generatedAt: today.generatedAt,
+      ...(regenerating ? { regenerating: true, pending: true, startedAt: started } : {}),
+      ...(refreshFailed ? { refreshFailed } : {}),
+    });
+  }
   const latest = await getLatestBriefingFor(email).catch(() => null);
   return NextResponse.json({
     pending: !!started,

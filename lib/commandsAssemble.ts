@@ -94,7 +94,7 @@ let cache: Shared | null = null;
 let inflight: Promise<Shared> | null = null;
 let lastFailure: { at: number; message: string } | null = null;
 
-const isAor = (s: string | null | undefined): s is Aor => !!s && s in AOR_LABELS && s !== "UNKNOWN";
+const isAor = (s: string | null | undefined): s is Aor => !!s && Object.hasOwn(AOR_LABELS, s) && s !== "UNKNOWN";
 const settle = <T,>(p: Promise<T>): Promise<T | null> => p.catch(() => null);
 function within<T>(p: Promise<T>, ms: number): Promise<T | null> {
   return new Promise((resolve) => {

@@ -33,7 +33,7 @@ const TTL = 10 * 60 * 1000;
 let cache: { at: number; body: DemandHorizonBody } | null = null;
 let inflight: Promise<DemandHorizonBody> | null = null;
 
-const isAor = (s: string): s is Aor => s in AOR_LABELS;
+const isAor = (s: string): s is Aor => Object.hasOwn(AOR_LABELS, s);
 
 /** The whole outlook, however long the cold assembly takes. Heartbeat and
  *  exports use this; a REQUEST HANDLER must use the bounded form. */

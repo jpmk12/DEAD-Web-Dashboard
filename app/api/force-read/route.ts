@@ -21,7 +21,7 @@ const cache = new Map<string, { text: string; expires: number }>();
 // `?aor=CENTCOM` scopes the read to the watch entries in that command.
 export async function GET(req: Request) {
   const rawAor = new URL(req.url).searchParams.get("aor");
-  const aor: Aor | null = rawAor && rawAor !== "UNKNOWN" && rawAor in AOR_LABELS ? (rawAor as Aor) : null;
+  const aor: Aor | null = rawAor && rawAor !== "UNKNOWN" && Object.hasOwn(AOR_LABELS, rawAor) ? (rawAor as Aor) : null;
   const session = await auth();
   if (!session?.accessToken) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!process.env.ANTHROPIC_API_KEY) return NextResponse.json({ text: "", disabled: true });

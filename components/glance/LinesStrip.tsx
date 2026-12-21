@@ -51,6 +51,7 @@ export default function LinesStrip({ active = true }: { active?: boolean }) {
   const [open, setOpen] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const pendingTries = useRef(0);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [outcomes, setOutcomes] = useState<Outcomes | null>(null);
   const [scoreOpen, setScoreOpen] = useState(false);
 
@@ -74,8 +75,15 @@ export default function LinesStrip({ active = true }: { active?: boolean }) {
       const j: Body = { today: raw.today ?? "", lastDay: raw.lastDay ?? "", lines: raw.lines ?? null, reads: Array.isArray(raw.reads) ? raw.reads : [], unavailable: Array.isArray(raw.unavailable) ? raw.unavailable : [], atISO: raw.atISO ?? "" };
       // Still assembling (202): keep what is on screen and ask again shortly.
       if (raw.pending) {
-        if (pendingTries.current < 8) { pendingTries.current += 1; setTimeout(() => load(), 5_000); }
-        if (j.reads.length === 0) return;
+        const retrying = pendingTries.current < 8;
+        if (retrying) {
+          pendingTries.current += 1;
+          // One chain: a lines:changed during pending replaces the timer.
+          if (retryTimer.current) clearTimeout(retryTimer.current);
+          retryTimer.current = setTimeout(() => load(), 5_000);
+        }
+        // Out of tries: show the declared lines with no reads, never "loading" forever.
+        if (j.reads.length === 0 && retrying) return;
       } else pendingTries.current = 0;
       setBody(j);
       setStatus(j.lines === null ? "unavailable" : "ok");
@@ -83,6 +91,7 @@ export default function LinesStrip({ active = true }: { active?: boolean }) {
   }, []);
 
   useEffect(() => { load(); loadOutcomes(); }, [load, loadOutcomes]);
+  useEffect(() => () => { if (retryTimer.current) clearTimeout(retryTimer.current); }, []);
   useEffect(() => {
     if (!active) return;
     const onChanged = () => { load(true); loadOutcomes(); };

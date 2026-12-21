@@ -214,7 +214,13 @@ export default function NewsletterSection({ onSummariesLoaded, refreshKey = 0, o
     // carried it would start a new job every time instead of joining one.
     const q = isManualRefresh && !polling ? "?refresh=1" : "";
     fetch(`/api/newsletters${q}`, { signal: controller.signal, headers: { "x-dead-client": "1" } })
-      .then((r) => r.json())
+      .then(async (r) => {
+        // A refused read (401 / 500 with an error body) is NOT an empty queue:
+        // keep what is on screen and say so — never cache [] as fresh.
+        const d = await r.json().catch(() => null);
+        if (!r.ok || !d || !Array.isArray(d.newsletters)) throw new Error((d && typeof d.error === "string" && d.error) || `HTTP ${r.status}`);
+        return d;
+      })
       .then((data) => {
         const items: NewsletterSummary[] = data.newsletters ?? [];
         const pending = data.pending === true && pollsRef.current < MAX_POLLS;
@@ -262,9 +268,12 @@ export default function NewsletterSection({ onSummariesLoaded, refreshKey = 0, o
           if (showSpinner || polling) { setLoading(false); onLoadingChange?.(false); }
         }
       })
-      .catch(() => {
+      .catch((e: unknown) => {
+        if (controller.signal.aborted) return;
         if (showSpinner || polling) { setLoading(false); onLoadingChange?.(false); }
         setPendingCount(0);
+        const reason = e instanceof Error ? e.message : "the read failed";
+        setFailedSources([{ label: "Newsletters", account: "primary", reason: `not read this pass — ${reason}` }]);
       });
     return () => { controller.abort(); if (timer) clearTimeout(timer); };
   // eslint-disable-next-line react-hooks/exhaustive-deps

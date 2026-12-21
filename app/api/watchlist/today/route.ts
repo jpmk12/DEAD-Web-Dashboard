@@ -6,6 +6,7 @@ import { getUserPrefs } from "@/lib/userPrefs";
 import { getDb } from "@/lib/db";
 import { getOwnSourcePool } from "@/lib/warningSensors";
 import { withTimeout } from "@/lib/withTimeout";
+import { isOwner } from "@/lib/allowlist";
 import { termKey, hitsTerm, poolKind, spellingHint, type HitItem } from "@/lib/watchlistToday";
 
 export const dynamic = "force-dynamic";
@@ -60,7 +61,10 @@ export async function GET() {
 
   const [series, pool] = await Promise.all([seriesP, withTimeout(getOwnSourcePool(), 4_000)]);
 
-  const poolItems = pool?.window ?? [];
+  // The pool is the OWNER's own sources; a crew member's watchlist must not
+  // surface the owner's newsletter subjects (personal inbox).
+  const crew = !isOwner(email);
+  const poolItems = (pool?.window ?? []).filter((it) => !(crew && it.source.startsWith("✉")));
   const cutoff = now - DAY;
   const weekCut = now - 7 * DAY;
   const hits: (HitItem & { term: string })[] = [];

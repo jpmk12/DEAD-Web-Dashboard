@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, useMemo } from "react";
+import { useCallback, useEffect, useRef, useState, useMemo } from "react";
 import { openTrackPicker } from "@/lib/trackClient";
 import { toast } from "@/lib/feedback";
 import { relTimeFuture } from "@/lib/relTime";
@@ -306,7 +306,14 @@ function useCacheTick(active: boolean): void {
   useEffect(() => {
     if (!active) return;
     const bump = () => setTick((t) => t + 1);
-    const id = setInterval(() => { if (docVisible()) bump(); }, 4000);
+    // Re-render only when the shared cache changed (review 2026-12-21: a
+    // blind 4-s bump re-rendered the whole page fifteen times a minute).
+    let seen = clientCache.version();
+    const id = setInterval(() => {
+      if (!docVisible()) return;
+      const v = clientCache.version();
+      if (v !== seen) { seen = v; bump(); }
+    }, 4000);
     window.addEventListener("focus", bump);
     return () => {
       clearInterval(id);
@@ -506,6 +513,10 @@ export default function GlanceTab({
   // summary endpoint reads the 10-min-cached assembly, so poll slowly.
   const [sitreps, setSitreps] = useState<GlanceSitrep[]>([]);
   const [sitrepsLoaded, setSitrepsLoaded] = useState(false);
+  // The poll below lives in one effect for the page's life; it reads whether
+  // real LEDs are held through a ref (the captured array was always []).
+  const haveSitrepsRef = useRef(false);
+  useEffect(() => { haveSitrepsRef.current = sitreps.length > 0; }, [sitreps]);
   useEffect(() => {
     if (!active || status !== "authenticated") return;
     let cancelled = false;
@@ -517,7 +528,7 @@ export default function GlanceTab({
           if (cancelled || !Array.isArray(d?.bases)) return;
           // A cold base answers its UNKNOWN stub flagged pending — keep the
           // last real LEDs and re-ask shortly instead of showing the stub.
-          if (d.pending) { if (attempt < 3) retry = setTimeout(() => load(attempt + 1), 10_000); if (sitreps.length) return; }
+          if (d.pending) { if (attempt < 3) retry = setTimeout(() => load(attempt + 1), 10_000); if (haveSitrepsRef.current) return; }
           setSitreps(d.bases);
           if (!d.pending || attempt >= 3) setSitrepsLoaded(true);
         })

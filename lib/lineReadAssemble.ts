@@ -123,7 +123,11 @@ async function assemble(wait: number): Promise<LineReadsBody> {
 
   const sitrepBy = new Map<string, NonNullable<Awaited<ReturnType<typeof assembleSitrep>>> | null>();
   for (const [i, p] of sitreps ?? []) sitrepBy.set(i, p);
-  const sources = { sitrep: sitreps !== null, posture: fp !== null, taf: taf !== null, cap: caps !== null };
+  // One SITREP that did not settle inside the wait is a dead family for this
+  // pass (review 2026-12-21): its field reads UNKNOWN, and recording that as
+  // the day's read would let a timeout outrank the real one in the day-peak store.
+  const sitrepsAll = sitreps !== null && sitreps.every(([, p]) => p != null);
+  const sources = { sitrep: sitrepsAll, posture: fp !== null, taf: taf !== null, cap: caps !== null };
 
   const fieldInput = (icao: string): LineFieldInput => {
     const payload = sitrepBy.get(icao) ?? null;
