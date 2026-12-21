@@ -39,3 +39,4 @@ shot osint-room-prototype.html'#room=country:Germany'   osint-room-proto-phone.p
 shot moon-options.html       moon-options.png       1280,2720 1.5   # lunar illumination options A/B/C
 shot newsletter-review.html newsletter-review.png 1280,2200 2   # interactive; the shot is option A
 shot glance-review.html'#rightnow' glance-review.png 1280,2600 2   # Right Now option A; other pages via #findings #page #plan
+shot glance-v2.html'#page' glance-v2-page.png 1320,4700 2   # start-over redesign; other pages #sections #rightnow #plan
