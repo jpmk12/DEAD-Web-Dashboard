@@ -5730,7 +5730,7 @@ horizon is 4 days, today included.
   horizon × `assembleSitrep` (its 10-min cache) / `getForceProtectionCached`
   / `getTafOutlook(…, 30)` / `airfieldCapabilities`; no new fetch, no
   model call.
-- **Surfaces**: Glance **Lines · next 4 days** strip
+- **Surfaces**: **Lines · next 4 days** strip (on Glance until 2026-12-21; now on the **Calendar** tab, under the agenda)
   (`components/glance/LinesStrip.tsx`, under the status row): one row per
   line — LED · day + JD · airframe · the fields each with its own LED ·
   the lead driver · a Planned/Execution toggle · ✕; a row opens to the
@@ -5933,6 +5933,11 @@ full width, its counts in a 1/2/3-column grid) → OeDeltaCard → Needs You
 Now → DemandHorizonCard → Global Reach → body (one column now the rail is
 gone: posture moves, breaking, …) → **Lines** → **Alerts on this device**
 (both moved to the end — used least). `hero.html` was not re-rendered.
+**Superseded 2026-12-21** (Glance redesign phase 1, below): On your radar,
+OeDeltaCard (What moved), DemandHorizonCard and Lines are off Glance. Order
+now: header → clocks → where you are → brief → Today / Tomorrow → RIGHT NOW
+→ Needs You Now → Global Reach → posture moves → breaking → Alerts on this
+device.
 
 ### Glance walkthrough fixes (2026-10-05, `docs/REVIEW-2026-10.md` G1–G15)
 Built from the operator's first-startup user story. The load-bearing pieces:
@@ -6472,6 +6477,69 @@ each a pure join unless it says otherwise:
   `biller` — so a scan row lands on the pane that owns it.
 - Mockup: `docs/mockups/family-proposed.html` → `docs/family-proposed.png`.
   No new npm dep (esbuild `0`).
+
+### Glance redesign — phase 1: clear the decks (2026-12-21, from the operator's section-by-section review; mockup + plan `docs/mockups/glance-v2.html` → `docs/glance-v2.png`, all six decisions as recommended)
+The goal set for Glance: **the big picture at a glance, and cue where to
+look for more** — every block says in words what it is telling you and
+names its door. Phases: 1 removals + fixes (this note), 2 Right Now as five
+plain questions with word badges (LOOK NOW · WATCH · KNOWN · CLEAR · NO
+DATA; LOOK NOW only inside the declared AO), 3 top of the page (YOU / HOME
+clock tags + an automatic TDY clock tile, Here / Home cards, brief never
+stuck + "since this brief" + area tags in the same model call + focus →
+task, schedule column beside the brief with an open-day design), 4 lower
+half (Needs you pills, posture-move theater strip, breaking why-chips,
+On your radar reframed as "Your watchlist today"), 5 verify.
+- **Off Glance**: On your radar (counts already on the tab badges; its
+  `glance:radar:baseline` localStorage key is now unused), the What moved
+  card (`OeDeltaCard.tsx` deleted), the 7-day demand card
+  (`DemandHorizonCard.tsx` deleted; the Demand tile left StatusRow; demand
+  stays on OSINT › Commands and still feeds the primer and the brief),
+  Lines (`LinesStrip` now on the **Calendar** tab under the agenda; the
+  brief, Ask and the assistant still read lines).
+- **The OE look still moves**: GET `/api/oe-delta` is what records "your
+  last look" for surface `oe`, so Glance keeps a headless request (once per
+  visit, again after 30 min away). Phase 2's Right Now reads it.
+- **Crew counts** (`CrewStateEditor`) are back in Preferences › Mission
+  under the Mission Profile; the USTRANSCOM Crews cell's text says so and
+  the demand / crews cells carry no door (Glance no longer holds them).
+- **Date rollover**: the greeting and date tick on the minute boundary
+  (`msToNextMinute` in `lib/date.ts`, tested) and on returning to the tab
+  — a tab left open read "Thursday, December 17" on Saturday the 19th.
+- **"Went dark" is its own direction** (`lib/oeDelta.ts`): a series that
+  moves TO UNKNOWN (posture `unknown`, SITREP `u`) is `dark` —
+  `OeDelta.dark`, "N went dark" in the line, reason "was amber, now
+  UNKNOWN — the source stopped answering" — never better or worse. Three of
+  the review's six "improved" rows were threat feeds going amber → unknown.
+  A feed coming back is still compared by level. The assistant context and
+  the Ask pack name dark series; the command board's per-row delta leaves
+  them out. Tested in `tests/oeLook.test.ts`.
+- **Posture-move grammar** (`lib/postureMoves.ts`, pinned by the review's
+  verbatim headlines in `tests/postureMoves.test.ts`): `setAsideReason`
+  sets aside awards / citations ("… Receives Presidential Unit Citation for
+  Middle East Deployment"), weekly fleet trackers and commentary (an
+  "Opinion:"-style title or an opinion outlet — War on the Rocks, Lawfare,
+  National Interest, Foreign Affairs, 19FortyFive, Small Wars Journal, MWI,
+  TNSR, Strategy Bridge, RealClearDefense — "Stretched Thin: …" had been a
+  U.S. surge driving INDOPACOM demand to RISE); a homecoming "after a
+  patrol / cruise / underway period" is a return; `USS` / `USNS` name the
+  U.S. as mover and, with MEU / ARG / strike group, pass the force-noun
+  gate; a new kind **`workup`** ("pre-deployment workup": integration
+  training, COMPTUEX, group sail, certification exercise) is read before
+  `deploy` unless a deploy VERB is present — the earliest cue of a
+  deployment weeks out (demand base +6, falsifier "no deployment within 6
+  weeks").
+- **Routine NOTAMs are not access limits** (`routineNotamReason` in
+  `lib/notamSubject.ts`, tested against the four verbatim Global-reach
+  rows): obstacles and obstruction lights, markings / shoulders /
+  windcones, REIL / edge / taxiway / threshold lighting are counted in one
+  note on the force-protection airspace axis ("3 routine NOTAMs … — not an
+  access limit") and never colour it; approach lighting, PAPI / VASI, a
+  closure or an aid outage still do. This changes the posture board's
+  airspace axis everywhere, not only Glance.
+Verified against the build in headless Chromium: the four sections gone,
+Right Now / posture moves / breaking still there, the look request made,
+today's date in the header, Lines on Calendar, the crew editor in
+Preferences › Mission, no page errors. No new npm dep (esbuild `0`).
 
 ### Glance hero = live status row (`components/glance/StatusRow.tsx`)
 The Glance hero is a row of six live tiles — **Posture · Bases · I&W ·
@@ -7966,7 +8034,8 @@ move below leaves a one-line pointer in the drawer where the editor was.
   and `announceTrackingChanged()` so the home card, the map marker and the
   brief follow. The local-news area dropdown (`localFeedKey`) stays in
   Preferences → You.
-- **Crew counts on Glance**: `CrewStateEditor` renders under the Demand
+- **Crew counts on Glance** (superseded 2026-12-21: back in Preferences ›
+  Mission, under the Mission Profile, since the demand card left Glance): `CrewStateEditor` renders under the Demand
   horizon's Crews line ("edit counts ▾" / "declare counts ▾"); every save
   fires `crew:changed` and the card re-reads `/api/team/crew`. The drawer
   no longer mounts the editor.

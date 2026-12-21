@@ -52,7 +52,18 @@ export interface LevelSeries {
   points: LevelPoint[];
 }
 
-export type Direction = "worse" | "better" | "new";
+/** "dark" = the series moved TO UNKNOWN: its feed stopped answering. That is
+ *  neither better nor worse — it is a loss of sight (review 2026-12-19: three
+ *  "improved" rows were threat feeds going from amber to unknown, and
+ *  "KWRI infra: green → unknown" was the same outage counted as worse). */
+export type Direction = "worse" | "better" | "new" | "dark";
+
+/** A level that means "this series' source did not answer". I&W levels have
+ *  no such value (a dead sensor makes an indicator dormant, not the board
+ *  unknown). */
+export function isUnknownLevel(kind: DeltaKind, level: string): boolean {
+  return kind === "posture" ? level === "unknown" : kind === "sitrep" ? level === "u" : false;
+}
 
 export interface Transition {
   kind: DeltaKind;
@@ -143,12 +154,24 @@ export function transitionSince(series: LevelSeries, sinceDay: string): Transiti
   const fromRank = rankFor(series.kind, base.level);
   if (fromRank === null || fromRank === toRank) return null;   // no net change (or unplaceable baseline)
 
-  const direction: Direction = toRank > fromRank ? "worse" : "better";
+  const dark = isUnknownLevel(series.kind, latest.level);
+  const direction: Direction = dark ? "dark" : toRank > fromRank ? "worse" : "better";
   return {
     kind: series.kind, id: series.id, label: series.label, axis: series.axis,
     from: base.level, to: latest.level, direction, day: latest.day, toRank,
-    reason: `${what}: ${levelName(series.kind, base.level)} → ${levelName(series.kind, latest.level)}`,
+    reason: dark
+      ? `${what}: was ${levelName(series.kind, base.level)}, now UNKNOWN — the source stopped answering`
+      : `${what}: ${levelName(series.kind, base.level)} → ${levelName(series.kind, latest.level)}`,
   };
+}
+
+function deltaParts(worse: Transition[], better: Transition[], fresh: Transition[], dark: Transition[]): string[] {
+  const parts: string[] = [];
+  if (worse.length) parts.push(`${worse.length} worse`);
+  if (better.length) parts.push(`${better.length} improved`);
+  if (fresh.length) parts.push(`${fresh.length} new`);
+  if (dark.length) parts.push(`${dark.length} went dark`);
+  return parts;
 }
 
 export interface OeDelta {
@@ -159,6 +182,9 @@ export interface OeDelta {
   worse: Transition[];
   better: Transition[];
   fresh: Transition[];
+  /** Series whose source stopped answering since the anchor (moved to
+   *  UNKNOWN). Never counted as better or worse. */
+  dark: Transition[];
   /** One sentence, or null when nothing moved. */
   line: string | null;
 }
@@ -189,14 +215,12 @@ export function computeDelta(
   const worse = all.filter((t) => t.direction === "worse").sort((a, b) => b.toRank - a.toRank || a.label.localeCompare(b.label)).slice(0, max);
   const better = all.filter((t) => t.direction === "better").sort((a, b) => a.toRank - b.toRank || a.label.localeCompare(b.label)).slice(0, max);
   const fresh = all.filter((t) => t.direction === "new").sort((a, b) => b.toRank - a.toRank || a.label.localeCompare(b.label)).slice(0, max);
+  const dark = all.filter((t) => t.direction === "dark").sort((a, b) => a.label.localeCompare(b.label)).slice(0, max);
 
-  const parts: string[] = [];
-  if (worse.length) parts.push(`${worse.length} worse`);
-  if (better.length) parts.push(`${better.length} improved`);
-  if (fresh.length) parts.push(`${fresh.length} new`);
+  const parts = deltaParts(worse, better, fresh, dark);
   const line = parts.length ? `${parts.join(" · ")} since ${firstLook ? "yesterday" : "your last look"}` : null;
 
-  return { sinceDay, firstLook, worse, better, fresh, line };
+  return { sinceDay, firstLook, worse, better, fresh, dark, line };
 }
 
 // ── Look snapshots (2026-11-25, "the posture / SITREP / I&W change line
@@ -286,19 +310,20 @@ export function deltaAgainstLook(
     }
     const fromRank = rankFor(s.kind, base.level);
     if (fromRank === null || fromRank === toRank) continue;
+    const dark = isUnknownLevel(s.kind, cur.level);
     all.push({ kind: s.kind, id: s.id, label: s.label, axis: s.axis, from: base.level, to: cur.level,
-      direction: toRank > fromRank ? "worse" : "better", day: cur.day, toRank,
-      reason: `${what}: ${levelName(s.kind, base.level)} → ${levelName(s.kind, cur.level)}` });
+      direction: dark ? "dark" : toRank > fromRank ? "worse" : "better", day: cur.day, toRank,
+      reason: dark
+        ? `${what}: was ${levelName(s.kind, base.level)}, now UNKNOWN — the source stopped answering`
+        : `${what}: ${levelName(s.kind, base.level)} → ${levelName(s.kind, cur.level)}` });
   }
   const worse = all.filter((t) => t.direction === "worse").sort((a, b) => b.toRank - a.toRank || a.label.localeCompare(b.label)).slice(0, max);
   const better = all.filter((t) => t.direction === "better").sort((a, b) => a.toRank - b.toRank || a.label.localeCompare(b.label)).slice(0, max);
   const fresh = all.filter((t) => t.direction === "new").sort((a, b) => b.toRank - a.toRank || a.label.localeCompare(b.label)).slice(0, max);
-  const parts: string[] = [];
-  if (worse.length) parts.push(`${worse.length} worse`);
-  if (better.length) parts.push(`${better.length} improved`);
-  if (fresh.length) parts.push(`${fresh.length} new`);
+  const dark = all.filter((t) => t.direction === "dark").sort((a, b) => a.label.localeCompare(b.label)).slice(0, max);
+  const parts = deltaParts(worse, better, fresh, dark);
   return {
-    sinceDay: dayOf(compareWith.at), firstLook: false, worse, better, fresh,
+    sinceDay: dayOf(compareWith.at), firstLook: false, worse, better, fresh, dark,
     line: parts.length ? `${parts.join(" · ")} since your last look` : null,
     sinceMs: compareWith.at,
   };

@@ -313,7 +313,7 @@ export async function buildAskPack(question: string, email: string, opts: { maxW
       if (series) {
         const d = await lookDelta(email, "oe", series, { write: false });
         const name = (t: { label: string; axis?: string | null; from?: string | null; to: string }) => `${t.label}${t.axis ? ` ${t.axis}` : ""} ${t.from ? `${t.from}→${t.to}` : `→${t.to}`}`;
-        out.push({ surface: "Glance › What changed since your last look", text: `${d.line ?? "no net change"}${d.worse.length ? `\nworse: ${d.worse.map(name).join("; ")}` : ""}${d.better.length ? `\nbetter: ${d.better.map(name).join("; ")}` : ""}${d.fresh.length ? `\nnew: ${d.fresh.map(name).join("; ")}` : ""}` });
+        out.push({ surface: "Glance › What changed since your last look", text: `${d.line ?? "no net change"}${d.worse.length ? `\nworse: ${d.worse.map(name).join("; ")}` : ""}${d.better.length ? `\nbetter: ${d.better.map(name).join("; ")}` : ""}${d.fresh.length ? `\nnew: ${d.fresh.map(name).join("; ")}` : ""}${d.dark?.length ? `\nwent dark (source stopped answering — UNKNOWN, not better): ${d.dark.map(name).join("; ")}` : ""}` });
       }
     }
     return out;

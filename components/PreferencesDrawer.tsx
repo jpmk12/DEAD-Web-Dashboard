@@ -22,6 +22,7 @@ import HomeLocationEditor from "@/components/preferences/HomeLocationEditor";
 import AcledCredentialsEditor from "@/components/preferences/AcledCredentialsEditor";
 import SnapshotPanel from "@/components/preferences/SnapshotPanel";
 import TripsEditor from "@/components/preferences/TripsEditor";
+import CrewStateEditor from "@/components/preferences/CrewStateEditor";
 import { LOCAL_FEED_OPTIONS, TIMEZONE_OPTIONS } from "@/components/preferences/prefsOptions";
 
 // The editors live one per file in components/preferences/ (split
@@ -438,7 +439,13 @@ export default function PreferencesDrawer({ open, onClose, onSaved }: Preference
               <div className="px-4 py-4 border-t border-slate-800">
                 <TrackingPanel />
                 <MissionProfileEditor />
-                <p className="mt-4 text-[10px] text-slate-500">Crew counts (team state) are kept on <button type="button" onClick={() => { window.dispatchEvent(new CustomEvent("app:navigate", { detail: "glance" })); onClose(); }} className="text-emerald-400 hover:underline">Glance → Demand horizon → Crews</button>, next to the posture line they feed.</p>
+                {/* Crew counts (team state) live here again since the demand
+                    horizon left Glance (2026-12-21). They feed the crew posture
+                    line on OSINT › Commands (USTRANSCOM › Crews), the primer and
+                    the assistant. */}
+                <div className="mt-5 pt-4 border-t border-slate-800">
+                  <CrewStateEditor />
+                </div>
               </div>
             )}
           </section>

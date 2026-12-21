@@ -154,6 +154,7 @@ export async function getOeSnapshotFor(email: string, maxWaitMs = 2500): Promise
       worse: d.worse.map(name),
       better: d.better.map(name),
       fresh: d.fresh.map(name),
+      dark: (d.dark ?? []).map(name),
     },
   };
 }

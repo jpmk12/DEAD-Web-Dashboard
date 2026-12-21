@@ -5,16 +5,13 @@ import { useCallback, useEffect, useState, useMemo } from "react";
 import { openTrackPicker } from "@/lib/trackClient";
 import { toast } from "@/lib/feedback";
 import { relTimeFuture } from "@/lib/relTime";
-import { julianDayLabel } from "@/lib/date";
+import { julianDayLabel, msToNextMinute } from "@/lib/date";
 import { detectPostureMoves, mergePostureMoves, newsletterBulletsAsItems, MOVE_LABEL, SIDE_LABEL, type PostureMove } from "@/lib/postureMoves";
 import { chatterLine } from "@/lib/chatterLine";
 import type { ChatterCluster } from "@/lib/mobilityChatter";
 import type { ThemeRead } from "@/lib/themes";
 import type { MissionProfile } from "@/lib/missionProfile";
-import OeDeltaCard from "@/components/glance/OeDeltaCard";
-import DemandHorizonCard from "@/components/glance/DemandHorizonCard";
 import StatusRow from "@/components/glance/StatusRow";
-import LinesStrip from "@/components/glance/LinesStrip";
 import { lazyClient } from "@/lib/lazyClient";
 import WorldClocks from "@/components/glance/WorldClocks";
 import WhereYouAre from "@/components/glance/WhereYouAre";
@@ -57,7 +54,6 @@ const PushSetupCard = lazyClient(() => import("@/components/preferences/PushSetu
 const EMAIL_CACHE_KEY = "gmail:emails";        // set by EmailTab → EmailMessage[]
 const BRIEFING_CACHE_KEY = "briefing:result";  // set by briefingPrefetch → Briefing
 const CURATED_CACHE_KEY = "news:curated";      // set by NewsFeed overview → {critical,discover}
-const RADAR_BASELINE_KEY = "glance:radar:baseline"; // last-seen "On your radar" values
 
 // Mirror of the Briefing shape rendered by BriefingModal (not exported there).
 // Local mirror of lib/sitrep's SitrepSummary (same pattern as Briefing below).
@@ -380,15 +376,38 @@ export default function GlanceTab({
   // in the browser's local zone — a mismatch across a greeting-hour or midnight
   // boundary throws React hydration error #418. Compute on the client only:
   // null until mounted, so server and first client render agree on the fallback.
+  // It ticks on the minute boundary and on returning to the tab, so a tab
+  // left open past midnight rolls the date and the greeting (it read
+  // "Thursday, December 17" on Saturday the 19th — review 2026-12-19).
   const [nowLocal, setNowLocal] = useState<Date | null>(null);
-  useEffect(() => { setNowLocal(new Date()); }, []);
+  useEffect(() => {
+    let t: ReturnType<typeof setTimeout> | null = null;
+    const tick = () => {
+      const now = new Date();
+      setNowLocal(now);
+      t = setTimeout(tick, msToNextMinute(now.getTime()));
+    };
+    tick();
+    const onVis = () => { if (document.visibilityState === "visible") { if (t) clearTimeout(t); tick(); } };
+    document.addEventListener("visibilitychange", onVis);
+    return () => { if (t) clearTimeout(t); document.removeEventListener("visibilitychange", onVis); };
+  }, []);
 
-  // Last-seen "On your radar" values, persisted so rises since your last look
-  // can be highlighted. Frozen for this session (read once on mount).
-  const [radarBaseline] = useState<Record<string, number>>(() => {
-    if (typeof window === "undefined") return {};
-    try { return JSON.parse(localStorage.getItem(RADAR_BASELINE_KEY) || "{}") || {}; } catch { return {}; }
-  });
+  // "Your last look" for the OE series (surface "oe"). The What moved card
+  // that used to make this request left Glance (2026-12-21); the request
+  // stays, because GET /api/oe-delta is what moves the look forward, and the
+  // assistant, the attention gaps and the coming Right Now read it. Once per
+  // visit, again on returning after 30 min.
+  useEffect(() => {
+    if (!active || status !== "authenticated") return;
+    let last = 0;
+    const look = () => { last = Date.now(); fetch("/api/oe-delta").catch(() => {}); };
+    look();
+    const onVis = () => { if (document.visibilityState === "visible" && Date.now() - last > 30 * 60_000) look(); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, [active, status]);
+
 
   // Severe-weather threats for the user's locations (+ active tropical systems),
   // from the shared /api/weather/threats endpoint. Surfaced in "Needs you now".
@@ -494,9 +513,6 @@ export default function GlanceTab({
   const emails = clientCache.peek<EmailMessage[]>(EMAIL_CACHE_KEY) ?? [];
   const curated = clientCache.peek<Curated>(CURATED_CACHE_KEY);
 
-  // ── Derived: "since you last looked" ──
-  const newStories = articles.filter((a) => ms(a.pubDate) > previousSeen.news).length;
-  const newEmails = emails.filter((e) => ms(e.date) > previousSeen.email && e.priority !== "Low").length;
 
   // ── Derived: needs-you-now (urgency-ranked merge) ──
   // Date-only comparison (see taskDueState) so "due today" agrees with the
@@ -861,10 +877,6 @@ export default function GlanceTab({
   const postureMoves = useMemo(() => mergePostureMoves(serverMoves ?? [], localMoves).slice(0, 6), [serverMoves, localMoves]);
   const movesLoading = serverMoves === null && articles.length === 0;
 
-  // ── Derived: context strip ──
-  const recentNewsletters = [...newsletters]
-    .sort((a, b) => ms(b.date) - ms(a.date))
-    .slice(0, 2);
 
   const toneText: Record<Urgent["tone"], string> = {
     red: "text-red-400",
@@ -879,69 +891,6 @@ export default function GlanceTab({
 
   const warming = articles.length === 0 && emails.length === 0 && calendarEvents.length === 0;
 
-  // ── On-your-radar metrics + change detection ─────────────────────────────
-  // Baseline = the values the last time you viewed Glance, so we can highlight
-  // what has risen since. Read once (frozen for this session).
-  const radarMetricsRaw: { key: string; label: string; value: number; display: string; tier: RadarTier; onClick: () => void }[] = [
-    {
-      key: "news", label: "New stories",
-      value: newStories, display: `${newStories} new`,
-      tier: newStories > 0 ? "attention" : "quiet",
-      onClick: () => onNavigate("news"),
-    },
-    {
-      key: "email", label: "Priority email",
-      value: newEmails, display: `${newEmails} new`,
-      tier: newEmails > 0 ? "attention" : "quiet",
-      onClick: () => onNavigate("email"),
-    },
-    {
-      key: "osint", label: "OSINT signals",
-      value: osintSignals, display: `${osintSignals} new`,
-      tier: osintSignals > 0 ? "attention" : "quiet",
-      onClick: () => onNavigate("osint"),
-    },
-  ];
-  if (threats && (threats.summary.total > 0 || threats.tropical.length > 0)) {
-    radarMetricsRaw.push({
-      key: "severe", label: "Severe weather",
-      value: threats.summary.total + threats.tropical.length,
-      display:
-        threats.summary.lifeThreatening > 0
-          ? `${threats.summary.lifeThreatening} life-threatening`
-          : threats.tropical.length > 0
-          ? `${threats.tropical.length} tropical system${threats.tropical.length === 1 ? "" : "s"}`
-          : `${threats.summary.total} alert${threats.summary.total === 1 ? "" : "s"}`,
-      tier: threats.summary.lifeThreatening > 0 ? "critical" : "attention",
-      onClick: () => onNavigate("weather"),
-    });
-  }
-  if (threats && threats.summary.disasters > 0) {
-    radarMetricsRaw.push({
-      key: "disasters", label: "Disasters",
-      value: threats.summary.disasters,
-      display: `${threats.summary.disasters} active${threats.summary.disastersRed > 0 ? ` · ${threats.summary.disastersRed} red` : ""}`,
-      tier: threats.summary.disastersRed > 0 ? "critical" : "attention",
-      onClick: () => onNavigate("weather"),
-    });
-  }
-
-  const TIER_RANK: Record<RadarTier, number> = { critical: 0, attention: 1, quiet: 2 };
-  const radarMetrics = radarMetricsRaw
-    .map((m) => {
-      const delta = m.value - (radarBaseline[m.key] ?? 0);
-      const changed = delta > 0;
-      // A rise on an otherwise-quiet metric still deserves an amber nudge.
-      const tier: RadarTier = changed && m.tier === "quiet" ? "attention" : m.tier;
-      return { ...m, delta, changed, tier };
-    })
-    .sort(
-      (a, b) =>
-        TIER_RANK[a.tier] - TIER_RANK[b.tier] ||
-        Number(b.changed) - Number(a.changed) ||
-        b.value - a.value,
-    );
-  const radarNewCount = radarMetrics.filter((m) => m.changed).length;
 
   // Acknowledge the changes after a short dwell (a quick tab-flip won't reset
   // the highlights; an actual look will). Writes the new baseline for next time.
@@ -1017,17 +966,6 @@ export default function GlanceTab({
     return () => window.removeEventListener("oebrief:export", on);
   }, [exportOeBrief]);
 
-  const radarValuesKey = radarMetricsRaw.map((m) => `${m.key}:${m.value}`).join(",");
-  useEffect(() => {
-    if (!active || typeof window === "undefined") return;
-    const snapshot: Record<string, number> = {};
-    for (const m of radarMetricsRaw) snapshot[m.key] = m.value;
-    const t = setTimeout(() => {
-      try { localStorage.setItem(RADAR_BASELINE_KEY, JSON.stringify(snapshot)); } catch { /* ignore */ }
-    }, 4000);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, radarValuesKey]);
 
   return (
     <div className="space-y-6">
@@ -1227,81 +1165,6 @@ export default function GlanceTab({
         onNavigate={onNavigate}
       />
 
-      {/* ── On your radar — directly under RIGHT NOW (by request 2026-11-25):
-          the counts beside the status tiles, read together. Was the body's
-          right rail. */}
-      <Panel
-        title="On your radar"
-        badge={
-          radarNewCount > 0 ? (
-            <span
-              title={`${radarNewCount} signal${radarNewCount === 1 ? "" : "s"} changed since you last looked`}
-              className="text-[9px] font-bold uppercase tracking-wider text-amber-300 bg-amber-500/15 border border-amber-500/30 rounded px-1.5 py-0.5 animate-pulse"
-            >
-              {radarNewCount} new
-            </span>
-          ) : undefined
-        }
-      >
-        <div className="px-3 py-3 space-y-3">
-          {recentNewsletters.length > 0 && (
-            <div>
-              <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-1.5">
-                Latest newsletters
-              </p>
-              <ul className="space-y-1.5">
-                {recentNewsletters.map((nl) => (
-                  <li key={nl.id}>
-                    <button
-                      onClick={() => onNavigate("news")}
-                      className="text-left text-xs text-slate-300 hover:text-emerald-400 transition-colors line-clamp-1 w-full"
-                    >
-                      {nl.subject}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          {/* Live signals, sorted most-urgent first with change highlights. */}
-          <div className="grid gap-x-8 gap-y-1.5 sm:grid-cols-2 xl:grid-cols-3">
-            {radarMetrics.map((m) => (
-              <RadarLine
-                key={m.key}
-                label={m.label}
-                value={m.display}
-                tier={m.tier}
-                changed={m.changed}
-                delta={m.delta}
-                onClick={m.onClick}
-              />
-            ))}
-          </div>
-
-          {watchlist.length > 0 && (
-            <div>
-              <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-1.5">
-                Watch terms
-              </p>
-              <div className="flex flex-wrap gap-1.5">
-                {watchlist.slice(0, 8).map((w) => (
-                  <button
-                    key={w}
-                    onClick={() => onNavigate("news")}
-                    title={`Flagged when "${w}" appears in news`}
-                    className="text-[11px] font-medium text-slate-300 bg-slate-800/60 hover:bg-slate-700 hover:text-emerald-400 border border-slate-700 rounded px-1.5 py-0.5 transition-colors"
-                  >
-                    {w}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      </Panel>
-      {/* ── What moved since you last looked ── */}
-      <OeDeltaCard />
 
       {/* ── Needs you now — your own actions and the red rows, ABOVE the
           demand horizon and Global Reach: what moved → what needs your
@@ -1436,12 +1299,6 @@ export default function GlanceTab({
             )}
           </Panel>
 
-      {/* ── Where demand is going over the next week ──
-          The forecast the north star names; deterministic from the sensors
-          already on the board. */}
-      <div id="glance-demand" className="scroll-mt-24">
-        <DemandHorizonCard />
-      </div>
 
       {/* ── Global Reach Watch: NEO / disasters / weather, de-crowded ── */}
       {reach.length > 0 && (
@@ -1518,7 +1375,7 @@ export default function GlanceTab({
                 {postureMoves.filter((m) => m.corroborated).length} corroborated · {postureMoves.length} total
               </span>
             ) : undefined}
-            onJump={() => { document.getElementById("glance-demand")?.scrollIntoView({ behavior: "smooth", block: "start" }); }}
+            onJump={() => onNavigate("osint")}
           >
             {postureMoves.length === 0 && liftChatter.length === 0 && foreignChatter.length === 0 && themeReads.length === 0 ? (
               movesLoading ? <SkeletonRows n={2} /> : <Empty>No force-posture move read in the last 14 days of your feeds — absence of a report, not evidence of none.</Empty>
@@ -1589,7 +1446,7 @@ export default function GlanceTab({
                     <div className="text-[10px] text-slate-600">Counts and framing, never a mood score — a theme never sets a level.</div>
                   </li>
                 )}
-                <li className="px-3 py-1.5 text-[10px] text-slate-600">Feeds a <button onClick={() => document.getElementById("glance-demand")?.scrollIntoView({ behavior: "smooth", block: "start" })} className="underline decoration-dotted hover:text-slate-400">demand-horizon driver</button> (decayed by age, capped per command). Hover a row for its falsifier.</li>
+                <li className="px-3 py-1.5 text-[10px] text-slate-600">Feeds the 7-day demand read on OSINT › Commands (decayed by age, capped per command). Hover a row for its falsifier.</li>
               </ul>
             )}
           </Panel>
@@ -1651,10 +1508,6 @@ export default function GlanceTab({
       </div>
 
       {/* ── Used less, kept at the end (by request 2026-11-25). ── */}
-      {/* ── Lines — the next four days of declared flying, read against the
-          fields' own LEDs / posture / closures / TAF / runway class. The lens
-          that turns the world picture into a need (docs/PLAN-MISSION-OBJECT). */}
-      <LinesStrip active={active} />
 
       {/* Alerts on this device — push setup lives beside the Alerts tile it
           serves (REVIEW-2026-10 §12), folded; the drawer links here. */}
@@ -1727,43 +1580,3 @@ function Empty({ children }: { children: React.ReactNode }) {
   return <p className="px-3 py-6 text-center text-xs text-slate-500">{children}</p>;
 }
 
-type RadarTier = "quiet" | "attention" | "critical";
-
-function RadarLine({
-  label,
-  value,
-  tier,
-  changed,
-  delta,
-  onClick,
-}: {
-  label: string;
-  value: string;
-  tier: RadarTier;
-  changed: boolean;
-  delta: number;
-  onClick: () => void;
-}) {
-  const valueTone =
-    tier === "critical" ? "text-red-400" : tier === "attention" ? "text-amber-400" : "text-slate-500";
-  const showDot = tier === "critical" || changed;
-  const dotColor = tier === "critical" ? "bg-red-500" : "bg-amber-400";
-  return (
-    <button
-      onClick={onClick}
-      title={changed ? `Up ${delta} since you last looked` : undefined}
-      className="w-full flex items-center justify-between text-left group gap-2"
-    >
-      <span className="flex items-center gap-1.5 min-w-0">
-        {showDot && (
-          <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${dotColor} ${changed ? "animate-pulse" : ""}`} />
-        )}
-        <span className="text-xs text-slate-400 group-hover:text-slate-200 transition-colors truncate">{label}</span>
-      </span>
-      <span className="flex items-center gap-1.5 flex-shrink-0">
-        {changed && delta > 0 && <span className="text-[10px] font-bold text-emerald-400">▲ +{delta}</span>}
-        <span className={`text-xs font-semibold ${valueTone}`}>{value}</span>
-      </span>
-    </button>
-  );
-}

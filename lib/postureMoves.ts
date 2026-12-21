@@ -26,7 +26,7 @@ import { aorFromName, type Aor } from "./aor";
 /** `lift` is produced ONLY by lib/mobilityChatter (tanker / airlift movement
  *  reported by the user's own sources) — this detector's grammar never files
  *  it; it is here so the one row shape carries both. */
-export type MoveKind = "deploy" | "surge" | "mobilize" | "reposition" | "exercise" | "withdraw" | "lift";
+export type MoveKind = "deploy" | "surge" | "mobilize" | "reposition" | "exercise" | "workup" | "withdraw" | "lift";
 export type ActorSide = "us" | "ally" | "adversary" | "other";
 
 export interface PostureMove {
@@ -47,7 +47,7 @@ export interface PostureMove {
 }
 
 export const MOVE_LABEL: Record<MoveKind, string> = {
-  deploy: "deployment", surge: "surge", mobilize: "mobilisation", reposition: "repositioning", exercise: "exercise", withdraw: "withdrawal", lift: "lift reported",
+  deploy: "deployment", surge: "surge", mobilize: "mobilisation", reposition: "repositioning", exercise: "exercise", workup: "pre-deployment workup", withdraw: "withdrawal", lift: "lift reported",
 };
 export const SIDE_LABEL: Record<ActorSide, string> = { us: "U.S.", ally: "ally", adversary: "adversary", other: "other" };
 
@@ -57,6 +57,7 @@ const FALSIFIER: Record<MoveKind, string> = {
   mobilize: "Alert status reported lowered, or no follow-on reporting within 7 days.",
   reposition: "Forces reported in their previous location after the move window.",
   exercise: "The exercise concludes on schedule with forces returning to garrison.",
+  workup: "No deployment of the group reported within 6 weeks of the workup ending.",
   withdraw: "Forces reported still in place after the stated withdrawal window.",
   lift: "ADS-B shows no mobility or tanker lift above the command's own normal within 72 h, or the aircraft are reported returning.",
 };
@@ -96,6 +97,15 @@ const KIND_PATTERNS: Record<MoveKind, RegExp[]> = {
     /\b(?:military|naval|joint|live[- ]fire|large[- ]scale)\s+(?:exercise|drill)s?\b/i, /\bwar\s?games?\b/i,
     /\b(?:exercise|drill)s?\s+(?:near|around|off|in|with)\b/i,
   ],
+  // A pre-deployment workup — integration training, COMPTUEX, a group sail —
+  // is the earliest cue of a deployment weeks out, not a deployment
+  // (review 2026-12-19: "Kearsarge ARG, 26th MEU complete 10-day integration
+  // training" read as a deployment because it named an amphibious ready
+  // group). Read before `deploy` unless a deploy verb is also present.
+  workup: [
+    /\bintegrat(?:ed|ion)\s+(?:phase\s+)?training\b/i, /\bcomposite\s+training\s+unit\s+exercise\b/i, /\bCOMPTUEX\b/,
+    /\bpre-?deployment\s+(?:training|work-?ups?|exercise)\b/i, /\bwork-?ups?\b/i, /\bcertification\s+exercise\b/i, /\bgroup\s+sail\b/i,
+  ],
   withdraw: [
     /\bwithdraw(?:s|al|n|ing)?\b/i, /\bpull(?:s|ed|ing)?\s+(?:out|back)\b/i, /\bdrawdown\b/i,
     /\bredeploy(?:s|ed|ment)?\s+(?:home|out|back)\b/i, /\bstand(?:s)?\s+down\b/i,
@@ -107,13 +117,38 @@ const KIND_PATTERNS: Record<MoveKind, RegExp[]> = {
 // the Gulf" reads as a deployment.
 const KIND_ORDER: MoveKind[] = ["mobilize", "deploy", "surge", "reposition", "exercise", "withdraw"];
 
+// "… returns to Japan after nearly 7-month patrol" (review 2026-12-19) is a
+// homecoming too: a patrol, a cruise or an underway period ends the same way.
 // A ship or unit coming HOME is a return, not a deployment, though the
 // headline says "deployment" ("USS McFaul Returns to Norfolk After 332 Day
 // Deployment" was filed as a CENTCOM deploy, 2026-10-28). Read first and
 // filed as `withdraw`: lift leaving a command, the opening it is.
-const HOMECOMING = /\b(?:return(?:s|ed|ing)?\s+home|homecoming|home\s?port(?:ed)?\s+after|return(?:s|ed|ing)?\s+(?:to\s+[A-Z][\w.-]*(?:\s+[A-Z][\w.-]*)?\s+)?(?:after|from)\s+(?:a\s+|an\s+|its\s+|their\s+)?(?:\d+[- ](?:day|month)[- ]|(?:\w+[- ]){0,2}?month[- ]long\s+|historic\s+|extended\s+)?deployment)\b/i;
+const HOMECOMING = /\b(?:return(?:s|ed|ing)?\s+home|homecoming|home\s?port(?:ed)?\s+after|return(?:s|ed|ing)?\s+(?:to\s+[A-Z][\w.-]*(?:\s+[A-Z][\w.-]*)?\s+)?(?:after|from)\s+(?:a\s+|an\s+|its\s+|their\s+)?(?:nearly\s+|almost\s+|more\s+than\s+|over\s+)?(?:\d+[- ](?:day|week|month)[- ]|(?:\w+[- ]){0,2}?month[- ]long\s+|historic\s+|extended\s+)?(?:deployment|patrol|cruise|underway))\b/i;
 
-const FORCE_NOUN = new RegExp(`\\b(?:${UNITS}|sailors|airmen|wings?|divisions?|fleet|navy|army|air force|military|patriot|thaad|pla|irgc|nato|pentagon|ministry of defen[cs]e|defen[cs]e ministry|reservists)\\b`, "i");
+// ── Headlines that only LOOK like moves (review 2026-12-19) ───────────────
+// An award ("Oiler … Receives Presidential Unit Citation for Middle East
+// Deployment"), a weekly fleet tracker, and commentary ("Stretched Thin: Iran,
+// Readiness, and the First Island Chain", War on the Rocks — read as a U.S.
+// surge, and one of two drivers that pushed INDOPACOM demand to RISE). Each is
+// set aside with its reason; nothing is guessed about the rest.
+const AWARD = /\b(?:receive[sd]?|award(?:s|ed)?|earn(?:s|ed)?|win(?:s)?|won|presented\s+(?:with\s+)?)\s+(?:the\s+|a\s+|an\s+)?(?:[\w'-]+\s+){0,3}?(?:citation|commendation|award|medal|trophy|honou?rs?)\b|\bunit\s+citation\b|\bbattle\s+e(?:fficiency)?\s+award\b/i;
+const TRACKER = /\bfleet\s+(?:and\s+marine\s+)?tracker\b|\bweekly\s+(?:fleet|force|posture)\s+(?:update|tracker)\b/i;
+const OPINION_TITLE = /^\s*(?:opinion|op-?ed|commentary|analysis|perspective|viewpoint|editorial)\b\s*[:|—-]/i;
+const OPINION_SOURCES = /\b(?:war on the rocks|lawfare|national interest|foreign affairs|19fortyfive|small wars journal|modern war institute|texas national security review|strategy bridge|realcleardefense|warontherocks|lawfaremedia|nationalinterest|foreignaffairs|smallwarsjournal|mwi\.westpoint|tnsr\.org|thestrategybridge)\b/i;
+
+/** Why an item is not read as a posture move, or null when it may be one. */
+export function setAsideReason(it: NewsItem): "award" | "tracker" | "opinion" | null {
+  if (AWARD.test(it.title)) return "award";
+  if (TRACKER.test(it.title)) return "tracker";
+  if (OPINION_TITLE.test(it.title) || OPINION_SOURCES.test(it.source ?? "") || OPINION_SOURCES.test(it.link ?? "")) return "opinion";
+  return null;
+}
+
+/** A deploy VERB (not merely a deployable unit named): with one, a workup
+ *  headline is a deployment ("… deploys after completing COMPTUEX"). */
+const DEPLOY_VERB = /\bdeploy(?:s|ed|ing)\b|\bdepart(?:s|ed|ing)?\s+(?:for|on)\s+(?:a\s+|its\s+)?deployment\b/i;
+
+const FORCE_NOUN = new RegExp(`\\b(?:${UNITS}|sailors|airmen|wings?|divisions?|fleet|navy|army|air force|military|patriot|thaad|pla|irgc|nato|pentagon|ministry of defen[cs]e|defen[cs]e ministry|reservists|uss|usns|meu|marine expeditionary (?:unit|force)|amphibious ready group|strike group)\\b`, "i");
 
 interface ActorDef { name: string; side: ActorSide; aliases: RegExp[] }
 const ACTORS: ActorDef[] = [
@@ -121,6 +156,7 @@ const ACTORS: ActorDef[] = [
     // Case-sensitive on purpose: "US" as a capitalised token is the country;
     // the pronoun is "us". The `i` aliases below never include it.
     /\bU\.S\.(?:A\.)?/, /\bUS\b/,
+    /\bUSS\s+[A-Z]/, /\bUSNS\s+[A-Z]/,
     /\bunited states\b/i, /\bamerican\s+(?:forces|troops|warships?|military|carrier|bombers?|fighters?)\b/i, /\bpentagon\b/i, /\busaf\b/i,
     /\bcentcom\b/i, /\bindopacom\b/i, /\beucom\b/i, /\bafricom\b/i, /\bwashington\s+(?:sends|orders|deploys|moves)\b/i,
   ] },
@@ -254,9 +290,14 @@ export function detectPostureMoves(items: NewsItem[], nowMs: number = Date.now()
     if (!Number.isFinite(t) || nowMs - t > MAX_AGE_DAYS * DAY || t - nowMs > DAY) continue;
     const text = hay(it);
     if (!FORCE_NOUN.test(text)) continue;
+    if (setAsideReason(it)) continue;
     let found: { kind: MoveKind; index: number; phrase: string } | null = null;
     const home = HOMECOMING.exec(text);
     if (home) found = { kind: "withdraw", index: home.index, phrase: home[0] };
+    if (!found && !DEPLOY_VERB.test(text)) {
+      const w = firstMatch(text, "workup");
+      if (w) found = { kind: "workup", ...w };
+    }
     for (const kind of found ? [] : KIND_ORDER) {
       const m = firstMatch(text, kind);
       if (m) { found = { kind, ...m }; break; }
@@ -291,7 +332,7 @@ export function detectPostureMoves(items: NewsItem[], nowMs: number = Date.now()
 }
 
 const SIDE_RANK: Record<ActorSide, number> = { adversary: 3, us: 3, ally: 2, other: 1 };
-const KIND_RANK: Record<MoveKind, number> = { mobilize: 5, deploy: 5, surge: 5, reposition: 3, withdraw: 3, lift: 3, exercise: 1 };
+const KIND_RANK: Record<MoveKind, number> = { mobilize: 5, deploy: 5, surge: 5, reposition: 3, withdraw: 3, lift: 3, workup: 2, exercise: 1 };
 
 /** Corroborated first, then consequence, then recency. */
 export function sortMoves(moves: PostureMove[]): PostureMove[] {

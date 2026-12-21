@@ -321,8 +321,8 @@ async function userDelta(email: string, sinceOverride?: number, write = true): P
   const legacySince = sinceOverride ?? ((lastSeen as Record<string, number> | null)?.osint ?? 0);
   if (!series) return { sinceMs: legacySince, delta: null, shared: null };
   const d = await lookDelta(email, "osint", series, { write, max: 40 });
-  return { sinceMs: d.sinceMs ?? legacySince, delta: [...d.worse, ...d.better, ...d.fresh].map((t) => ({
-    kind: t.kind, id: t.id, label: t.label, axis: t.axis, from: t.from, to: t.to, direction: t.direction, aor: null,
+  return { sinceMs: d.sinceMs ?? legacySince, delta: [...d.worse, ...d.better, ...d.fresh] /* "went dark" is not a board delta */.map((t) => ({
+    kind: t.kind, id: t.id, label: t.label, axis: t.axis, from: t.from, to: t.to, direction: t.direction as CbDelta["direction"], aor: null,
   })), shared: null };
 }
 

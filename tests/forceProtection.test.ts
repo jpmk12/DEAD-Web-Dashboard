@@ -147,6 +147,23 @@ describe("assessLocation", () => {
     expect(a.composite).toBe("red");
   });
 
+  it("routine NOTAMs (obstacle, markings, REIL) are counted, not amber; an aid outage still is", () => {
+    const n = (text: string, category: "runway" | "approach" | "obstacle") => ({ icao: "OTBH", category, rank: 3, text });
+    const ctx = {
+      ...emptyCtx, notamsConfigured: true, live: { weather: true, gps: true, notams: true },
+      notams: { OTBH: [
+        n("P7949/26 RWY 04 RWY END IDENTIFIER LIGHTS UNSERVICEABLE", "runway"),
+        n("P8516/26 RUNWAY 09/27 SHOULDER MARKINGS PRESENT", "runway"),
+        n("M1680/26 OBST RWY 24 LOCALIZER OBSTRUCTION LIGHTS OUT OF SERVICE", "obstacle"),
+      ] },
+    };
+    const ax = assessLocation(base(), ctx).categories.find((c) => c.category === "airspace")!;
+    expect(ax.severity).toBe("green");
+    expect(ax.signals).toEqual(["3 routine NOTAMs (obstacles, markings, lighting) — not an access limit"]);
+    const ctx2 = { ...ctx, notams: { OTBH: [...ctx.notams.OTBH, n("ILS RWY 22 U/S", "approach")] } };
+    expect(assessLocation(base(), ctx2).categories.find((c) => c.category === "airspace")!.severity).toBe("amber");
+  });
+
   it("NOTAMs configured but feed down → airspace UNKNOWN", () => {
     const ctx = { ...emptyCtx, notamsConfigured: true, live: { weather: true, gps: true, notams: false } };
     expect(assessLocation(base(), ctx).categories.find((c) => c.category === "airspace")!.severity).toBe("unknown");

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { detectPostureMoves, mergePostureMoves, newsletterBulletsAsItems, eventNameSpans } from "../lib/postureMoves";
+import { detectPostureMoves, mergePostureMoves, newsletterBulletsAsItems, eventNameSpans, setAsideReason, MOVE_LABEL } from "../lib/postureMoves";
 import type { NewsItem } from "../lib/types";
 
 const NOW = Date.parse("2026-10-05T12:00:00Z");
@@ -137,5 +137,42 @@ describe("an actor named only inside an event title is not the mover", () => {
     const t = "Leaders met at the Africa-France Summit; Japan sends destroyers.";
     expect(eventNameSpans(t).map(([s, e]) => t.slice(s, e))).toEqual(["Africa-France Summit"]);
     expect(eventNameSpans("Russia deploys bombers to Venezuela")).toEqual([]);
+  });
+});
+
+describe("headlines that only looked like moves (review 2026-12-19, verbatim)", () => {
+  it("an award citation is set aside", () => {
+    const it0 = item("Oiler USNS Henry J. Kaiser Receives Presidential Unit Citation for Middle East Deployment", { source: "USNI News" });
+    expect(setAsideReason(it0)).toBe("award");
+    expect(detectPostureMoves([it0], NOW)).toEqual([]);
+  });
+  it("a weekly fleet tracker is set aside", () => {
+    const it0 = item("USNI News Fleet and Marine Tracker: Dec. 14, 2026", { source: "USNI News", summary: "Carrier strike group deployed in the Middle East." });
+    expect(setAsideReason(it0)).toBe("tracker");
+    expect(detectPostureMoves([it0], NOW)).toEqual([]);
+  });
+  it("commentary from an opinion outlet is not a surge", () => {
+    const it0 = item("Stretched Thin: Iran, Readiness, and the First Island Chain", { source: "War on the Rocks", link: "https://warontherocks.com/2026/12/stretched-thin/", summary: "The United States must surge additional forces to the Pacific." });
+    expect(setAsideReason(it0)).toBe("opinion");
+    expect(detectPostureMoves([it0], NOW)).toEqual([]);
+    expect(setAsideReason(item("Opinion: Why the Navy needs more destroyers"))).toBe("opinion");
+  });
+  it("a ship back from a patrol is a return, moved by the U.S.", () => {
+    const [m] = detectPostureMoves([item("USS George Washington Returns to Japan After Nearly 7-month Patrol", { source: "USNI News" })], NOW);
+    expect(m.kind).toBe("withdraw");
+    expect(m.actor).toBe("United States");
+  });
+  it("integration training is a pre-deployment workup, not a deployment", () => {
+    const [m] = detectPostureMoves([item("Kearsarge Amphibious Ready Group, 26th MEU Complete 10-day Integration Training", { source: "USNI News" })], NOW);
+    expect(m.kind).toBe("workup");
+    expect(MOVE_LABEL[m.kind]).toBe("pre-deployment workup");
+  });
+  it("a workup headline WITH a deploy verb is a deployment", () => {
+    const [m] = detectPostureMoves([item("Ford Carrier Strike Group deploys after completing COMPTUEX", { source: "USNI News" })], NOW);
+    expect(m.kind).toBe("deploy");
+  });
+  it("real moves still read", () => {
+    const [m] = detectPostureMoves([item("The Pentagon sent thousands of troops to the southern border", { source: "Task & Purpose" })], NOW);
+    expect(m.kind).toBe("deploy");
   });
 });

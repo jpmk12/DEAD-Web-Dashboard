@@ -49,3 +49,25 @@ export function notamSubject(text: string): NotamSubject | null {
 export function isTaxiwayNotam(text: string): boolean {
   return notamSubject(text) === "taxiway";
 }
+
+// ── Routine NOTAMs (review 2026-12-19) ─────────────────────────────────────
+// A NOTAM that limits nothing an aircraft needs: obstacles and their lights,
+// markings, runway-end identifier / edge / taxiway lighting, windcones. The
+// Glance "Airspace" rows were all of this kind ("RWY END IDENTIFIER LIGHTS
+// UNSERVICEABLE", "SHOULDER MARKINGS PRESENT", "NEW OBSTACLE STEEL TOWER",
+// "LOCALIZER OBSTRUCTION LIGHTS OUT OF SERVICE") and coloured the posture
+// airspace axis amber. Approach lighting (ALS), PAPI / VASI, a closure or a
+// navaid outage are NOT routine — they move minimums or access.
+const OBSTACLE_RE = /\bOBST(?:ACLE|RUCTION)?S?\b|\bCRANES?\b|\bTOWER\s+(?:ERECT|CRANE)|\bERECT(?:ED|ION)\b/i;
+const MARKING_RE = /\bMARKINGS?\b|\bMKG\b|\bSHOULDERS?\b|\bWIND\s?(?:CONE|SOCK)S?\b|\bWDI\b/i;
+const ROUTINE_LIGHT_RE = /\b(?:RWY\s+END\s+IDENTIFIER|REIL|EDGE|TWY|TAXIWAY|APRON|STOPWAY|BEACON|CENTRE ?LINE|CENTER ?LINE|THR|THRESHOLD)\s+(?:LGT|LIGHT)[A-Z]*\b|\bREIL\b/i;
+const MATTERS_RE = /\bALS\b|\bAPPROACH\s+(?:LGT|LIGHT)|\bPAPI\b|\bVASI\b|\bCLSD\b|\bCLOSED\b/i;
+
+/** Why a NOTAM is routine (never an access limit), or null when it may be. */
+export function routineNotamReason(text: string): "obstacle" | "markings" | "lighting" | null {
+  if (OBSTACLE_RE.test(text)) return "obstacle";          // obstruction lights included
+  if (MATTERS_RE.test(text)) return null;
+  if (MARKING_RE.test(text)) return "markings";
+  if (ROUTINE_LIGHT_RE.test(text)) return "lighting";
+  return null;
+}

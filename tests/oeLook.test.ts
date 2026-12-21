@@ -58,3 +58,31 @@ describe("OE delta against the levels seen at the last look", () => {
     expect(levelSnapshot([{ kind: "sitrep", id: "X:wx", label: "X", axis: "wx", points: [{ day: "2026-11-25", level: "purple" }] }])).toEqual({});
   });
 });
+
+describe("a feed going dark is its own direction (review 2026-12-19)", () => {
+  it("amber → unknown is not 'better', green → unknown is not 'worse'", () => {
+    const threat = (lvl: string): LevelSeries => ({ kind: "sitrep", id: "ETAD:threat", label: "ETAD", axis: "threat", points: [{ day: "2026-12-19", level: lvl }] });
+    const infra = (lvl: string): LevelSeries => ({ kind: "sitrep", id: "KWRI:infra", label: "KWRI", axis: "infra", points: [{ day: "2026-12-19", level: lvl }] });
+    const seen = levelSnapshot([threat("a"), infra("g")]);
+    const d = deltaAgainstLook([threat("u"), infra("u")], { at: T0, levels: seen }, T0 + 2 * H);
+    expect(d.better).toHaveLength(0);
+    expect(d.worse).toHaveLength(0);
+    expect(d.dark.map((t) => t.label)).toEqual(["ETAD", "KWRI"]);
+    expect(d.dark[0].reason).toBe("ETAD threat: was amber, now UNKNOWN — the source stopped answering");
+    expect(d.line).toBe("2 went dark since your last look");
+  });
+
+  it("a posture row going UNKNOWN is dark; the day-based delta agrees", () => {
+    const seen = levelSnapshot([jordan("red")]);
+    expect(deltaAgainstLook([jordan("unknown")], { at: T0, levels: seen }, T0 + H).dark).toHaveLength(1);
+    const s: LevelSeries = { kind: "posture", id: "c:jordan", label: "Jordan", points: [{ day: "2026-11-24", level: "amber" }, { day: "2026-11-25", level: "unknown" }] };
+    const c = computeDelta([s], Date.parse("2026-11-24T12:00:00Z"), Date.parse("2026-11-25T12:00:00Z"));
+    expect(c.dark.map((t) => t.label)).toEqual(["Jordan"]);
+    expect(c.better).toHaveLength(0);
+  });
+
+  it("a feed coming back is still compared by level", () => {
+    const seen = levelSnapshot([ojaq("u")]);
+    expect(deltaAgainstLook([ojaq("r")], { at: T0, levels: seen }, T0 + H).worse).toHaveLength(1);
+  });
+});

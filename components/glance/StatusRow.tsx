@@ -3,7 +3,6 @@
 import { sharedGet } from "@/lib/sharedGet";
 import { useEffect, useState } from "react";
 import type { ForceAssessment } from "@/lib/forceProtection";
-import { AOR_LABELS } from "@/lib/aor";
 import { SEVERITY_BG } from "@/lib/severity";
 import { isWorse } from "@/lib/severity";
 import { postureTarget } from "@/lib/postureTarget";
@@ -14,14 +13,14 @@ import { postureTarget } from "@/lib/postureTarget";
 // red/amber only when a surface is actually red/amber, slate otherwise — and
 // UNKNOWN is a state of its own, never folded into green.
 //
-// Posture and SITREP come from data Glance already holds; I&W, demand,
+// Posture and SITREP come from data Glance already holds; I&W, spectrum,
 // alerts and family are fetched here (all deterministic, all server-cached,
 // no model call). Family is owner-only: the route answers `empty` for crew
 // and the tile simply does not render.
 //
 // 2026-10-05 walkthrough (docs/REVIEW-2026-10.md G2–G7): the row is labelled;
 // each feed is fetched on its own so one slow route cannot hold the others on
-// "…"; a `pending` demand answer is re-asked; Alerts sits before Tasks and
+// "…"; a `pending` answer is re-asked; Alerts sits before Tasks and
 // Family (what would page you outranks what is yours to do); the Tasks and
 // Family tooltips list the items; and the Posture tile lands on the location
 // that earned its colour, not on the first country in the watch.
@@ -30,7 +29,6 @@ type Nav = (tab: "glance" | "news" | "calendar" | "email" | "docs" | "osint" | "
 
 interface SitrepLite { icao: string; label: string; status: Record<string, string>; driver: string; worse: string[] }
 interface IwLite { problemId: string; label: string; level: string; trajectory: string; learning?: boolean }
-interface DemandLite { aor: string; direction: string; score: number; confidence: string }
 interface AlertLite { id: string; severity: string; title: string }
 interface FamilyItem { id: string; title: string; dueISO?: string | null; daysUntil?: number | null }
 interface FamilyWeek { empty?: boolean; lapsed?: FamilyItem[]; dueSoon?: FamilyItem[]; undated?: number; conflicts?: { title: string }[] }
@@ -60,7 +58,7 @@ const emit = (name: string, detail?: unknown) => window.dispatchEvent(new Custom
 
 interface TaskCounts { due: number; overdue: number; asks: number; items?: string[]; askItems?: string[] }
 
-// Through sharedGet: the demand card below asks for /api/demand-horizon at the
+// Through sharedGet: other readers on the page ask for some of these at the
 // same moment, and one request answers both (2026-11-24).
 const j = async (url: string) => { const r = await sharedGet(url); return r.ok ? r.body : null; };
 
@@ -102,11 +100,6 @@ function useFeed<T>(url: string, accept: (x: unknown) => T | null, opts?: { pend
 
 export default function StatusRow({ forceWatch, sitreps, tasks, onNavigate, active = true }: { forceWatch: ForceAssessment[]; sitreps: SitrepLite[]; tasks?: TaskCounts; onNavigate: Nav; active?: boolean }) {
   const iw = useFeed<IwLite[]>("/api/warning", (x) => Array.isArray((x as { problems?: unknown }).problems) ? (x as { problems: IwLite[] }).problems : null, { active, pendingRetryMs: 10_000 });
-  const demand = useFeed<DemandLite[]>("/api/demand-horizon", (x) => {
-    const b = x as { outlooks?: unknown; pending?: boolean };
-    // A pending stub carries no outlooks: keep "…" rather than show "hold".
-    return Array.isArray(b.outlooks) && !(b.pending && b.outlooks.length === 0) ? (b.outlooks as DemandLite[]) : null;
-  }, { active, pendingRetryMs: 10_000 });
   // A pending empty list is "still computing", not "no alerts" — keep "…".
   const alerts = useFeed<AlertLite[]>("/api/alerts/check", (x) => {
     const b = x as { alerts?: unknown; pending?: boolean };
@@ -203,20 +196,6 @@ export default function StatusRow({ forceWatch, sitreps, tasks, onNavigate, acti
         else if (s && (s.spaceWx.severe.length || s.spaceWx.led === "a")) onNavigate("weather");
         else { onNavigate("osint"); emit("osint:set-pane", "watch"); }
       },
-    });
-  }
-
-  // Demand.
-  {
-    const rising = (demand ?? []).filter((d) => d.direction === "rise");
-    const falling = (demand ?? []).filter((d) => d.direction === "fall").length;
-    const tone: Tone = !demand ? "quiet" : rising.length ? "amber" : falling ? "green" : "quiet";
-    tiles.push({
-      key: "demand", label: "Demand · 7d", tone,
-      value: !demand ? "…" : rising.length ? `${rising.length} rising` : falling ? `${falling} falling` : "hold",
-      sub: !demand ? "assembling" : rising.length ? rising.map((r) => (AOR_LABELS as Record<string, string>)[r.aor] ?? r.aor).join(", ") : `${demand.length} command${demand.length === 1 ? "" : "s"} steady`,
-      title: (demand ?? []).map((d) => `${d.aor}: ${d.direction} (${d.score >= 0 ? "+" : ""}${d.score}, ${d.confidence})`).join("\n") || "7-day demand horizon — assembling from the sensors on the board",
-      onClick: () => { document.getElementById("glance-demand")?.scrollIntoView({ behavior: "smooth", block: "start" }); },
     });
   }
 

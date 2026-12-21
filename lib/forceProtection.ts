@@ -8,6 +8,7 @@
 // the shared context once and maps every location through it. No new external
 // feeds in Phase 1 — every source here is already used by the Crisis map.
 
+import { routineNotamReason } from "./notamSubject";
 import type { ForceLocation, CountryWatch, DisasterEvent, SevereThreat, TropicalSystem, LocationHazard, TravelAdvisory } from "./types";
 import { countryCentroid } from "./countryCentroids";
 import type { ConflictPoint } from "./conflictEvents";
@@ -308,12 +309,17 @@ function assessAirspace(loc: ForceLocation, ctx: ForceContext): CategoryAssessme
   const signals: string[] = [];
   let sev: Severity = "green";
   const count = loc.icao ? (ctx.runwayCounts?.[loc.icao.toUpperCase()] ?? 0) : 0;
-  for (const n of list.filter((x) => AIRSPACE_CATS.has(x.category)).slice(0, 3)) {
+  // Routine NOTAMs (obstacles, markings, REIL / edge lighting) limit nothing
+  // and are counted, never coloured (lib/notamSubject routineNotamReason —
+  // review 2026-12-19: four such NOTAMs made four bases' airspace axis amber).
+  const relevant = list.filter((x) => AIRSPACE_CATS.has(x.category));
+  const routine = relevant.filter((x) => x.category !== "runway" || !x.runwaysClosed?.length).filter((x) => routineNotamReason(x.text));
+  for (const n of relevant.filter((x) => !routine.includes(x)).slice(0, 3)) {
     // A runway CLOSURE is judged against now and the field's runway count
     // (lib/runwayClosure): red only while the sole runway (or one of an
     // unknown count) is closed NOW; a scheduled closure later is amber for a
-    // sole runway, a note otherwise. Other runway/approach/airspace/obstacle
-    // items (markers, lights, windcones, U/S aids) are amber.
+    // sole runway, a note otherwise. Other runway/approach/airspace items
+    // that are not routine (an aid U/S, approach lighting, PAPI) are amber.
     if (n.category === "runway" && n.runwaysClosed?.length) {
       const label = n.runwaysClosed.includes("ALL") ? "RWY" : `RWY ${n.runwaysClosed.join(", ")}`;
       const r = runwayClosureRead(n, ctx.nowMs, count, label);
@@ -327,6 +333,7 @@ function assessAirspace(loc: ForceLocation, ctx: ForceContext): CategoryAssessme
     const base = n.text.replace(/\s+/g, " ").slice(0, 90);
     signals.push(soon ? `${base} — starts in ${soon}` : base);
   }
+  if (routine.length) signals.push(`${routine.length} routine NOTAM${routine.length === 1 ? "" : "s"} (obstacles, markings, lighting) — not an access limit`);
   return { category: "airspace", severity: sev, signals };
 }
 

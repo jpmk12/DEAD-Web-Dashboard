@@ -5,6 +5,7 @@ import { useSession } from "next-auth/react";
 import CalendarPanel from "./CalendarPanel";
 import TasksPanel from "./TasksPanel";
 import KeepInTouchPanel from "./KeepInTouchPanel";
+import LinesStrip from "@/components/glance/LinesStrip";
 import type { CalendarEvent, EmailMessage, GoogleTask } from "@/lib/types";
 import type { Contact, ContactStatus } from "@/lib/contacts";
 import type { FamilyDate } from "@/lib/familyCalendar";
@@ -230,6 +231,13 @@ export default function CalendarTab({ active, onEventsLoaded, tasksRefreshKey, o
           mailDates={mailDates}
           mailHandlers={mailHandlers}
         />
+        {/* Lines — the next four days of declared flying, beside the days
+            they describe. Moved here from Glance (review 2026-12-21: "not
+            really useful" on Glance); the brief, Ask and the assistant still
+            read them. */}
+        <div className="mt-6">
+          <LinesStrip active={active} />
+        </div>
       </div>
       <div className="lg:w-80 xl:w-96 flex-shrink-0 space-y-4">
         <KeepInTouchPanel rows={contacts} loading={contactsLoading} onChanged={fetchContacts} />

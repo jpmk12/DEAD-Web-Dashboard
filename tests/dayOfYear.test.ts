@@ -22,3 +22,17 @@ describe("dayOfYear / julianDayLabel — the schedule's three-digit Julian date"
     expect(dayOfYear(d)).toBe(300);
   });
 });
+
+import { msToNextMinute } from "../lib/date";
+
+describe("msToNextMinute (the Glance header's minute tick)", () => {
+  it("waits until just after the next minute boundary", () => {
+    const t = Date.UTC(2026, 11, 19, 23, 59, 30, 0);
+    expect(msToNextMinute(t)).toBe(30_000 + 50);
+    // The tick lands in the next day: a tab left open rolls the date.
+    expect(new Date(t + msToNextMinute(t)).getUTCDate()).toBe(20);
+  });
+  it("never answers 0 on an exact boundary", () => {
+    expect(msToNextMinute(Date.UTC(2026, 11, 20, 0, 0, 0, 0))).toBe(60_050);
+  });
+});

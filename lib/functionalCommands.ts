@@ -153,7 +153,7 @@ function boardLines(spectrum: FcSpectrum | null, k: "pnt" | "cyber" | "space" | 
 function transcom(i: FcInput): FcRow {
   const cells: FcCell[] = [];
   // Demand 7 d — the worst outlook across commands.
-  if (!i.demand) cells.push({ key: "demand", label: "Demand 7 d", led: "u", text: "UNKNOWN — demand horizon unavailable", live: false, detail: [], door: { kind: "tab", tab: "glance" } });
+  if (!i.demand) cells.push({ key: "demand", label: "Demand 7 d", led: "u", text: "UNKNOWN — demand horizon unavailable", live: false, detail: [] });
   else {
     const rising = i.demand.filter((d) => d.direction === "rise").sort((a, b) => b.score - a.score);
     const falling = i.demand.filter((d) => d.direction === "fall");
@@ -161,11 +161,11 @@ function transcom(i: FcInput): FcRow {
     const text = rising.length
       ? `${rising.map((d) => `${d.aor} likely to RISE (${d.confidence})`).join(" · ")}${falling.length ? ` · ${falling.map((d) => `${d.aor} FALL`).join(" · ")}` : ""}`
       : i.demand.length ? `holding across ${i.demand.length} command${i.demand.length === 1 ? "" : "s"}${falling.length ? ` · ${falling.map((d) => `${d.aor} FALL`).join(" · ")}` : ""}` : "no command watched";
-    cells.push({ key: "demand", label: "Demand 7 d", led, text, live: true, detail: i.demand.map((d) => d.line), door: { kind: "tab", tab: "glance" } });
+    cells.push({ key: "demand", label: "Demand 7 d", led, text, live: true, detail: i.demand.map((d) => d.line) });
   }
   // Crews against demand.
-  if (!i.crew) cells.push({ key: "crews", label: "Crews", led: "u", text: "UNKNOWN — crew state unavailable", live: false, detail: [], door: { kind: "tab", tab: "glance" } });
-  else if (!i.crew.declared) cells.push({ key: "crews", label: "Crews", led: "u", text: "no crew counts declared — do not assume crews are available (Glance › Crews)", live: true, detail: [], door: { kind: "tab", tab: "glance" } });
+  if (!i.crew) cells.push({ key: "crews", label: "Crews", led: "u", text: "UNKNOWN — crew state unavailable", live: false, detail: [] });
+  else if (!i.crew.declared) cells.push({ key: "crews", label: "Crews", led: "u", text: "no crew counts declared — do not assume crews are available (Preferences › Mission › Crews)", live: true, detail: [] });
   else {
     const mismatch = i.crew.lines.filter((l) => l.mismatch);
     const worstPosture = i.crew.lines.reduce<CrewPosture>((w, l) => (POSTURE_RANK[l.posture] > POSTURE_RANK[w] ? l.posture : w), "unknown");
@@ -174,7 +174,7 @@ function transcom(i: FcInput): FcRow {
     const text = mismatch.length
       ? `${mismatch.map((l) => `${l.aor} demand likely to RISE against ${l.posture} crews`).join(" · ")}${i.crew.line ? ` · ${i.crew.line}` : ""}${stale}`
       : `${i.crew.line ?? "declared"}${worstPosture !== "unknown" ? ` (${worstPosture})` : ""}${stale}`;
-    cells.push({ key: "crews", label: "Crews", led, text, live: true, detail: i.crew.lines.map((l) => l.line), door: { kind: "tab", tab: "glance" } });
+    cells.push({ key: "crews", label: "Crews", led, text, live: true, detail: i.crew.lines.map((l) => l.line) });
   }
   // The straits.
   if (!i.straits) cells.push({ key: "straits", label: "Straits", led: "u", text: "UNKNOWN — chokepoint reads unavailable", live: false, detail: [], door: { kind: "tab", tab: "economy" } });

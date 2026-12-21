@@ -58,7 +58,7 @@ export interface OeSnapshot {
   sitrep: OeSitrepRow[] | null;
   boards: OeBoardRow[] | null;
   alerts: OeAlertRow[] | null;
-  delta: { line: string | null; worse: string[]; better: string[]; fresh: string[] } | null;
+  delta: { line: string | null; worse: string[]; better: string[]; fresh: string[]; dark?: string[] } | null;
   decisionsDue: OeDecisionRow[] | null;
   /** 7-day demand outlook per command (lib/demandHorizon). */
   demand?: OeDemandRow[] | null;
@@ -152,7 +152,7 @@ export function renderOeContext(snap: OeSnapshot | null): string {
   if (snap.delta) {
     if (snap.delta.line) {
       lines.push(`Changed since the user's last look (Glance › What changed): ${snap.delta.line}`);
-      const ch = [...snap.delta.worse.map((w) => `↑ ${w}`), ...snap.delta.better.map((b) => `↓ ${b}`), ...snap.delta.fresh.map((f) => `new ${f}`)];
+      const ch = [...snap.delta.worse.map((w) => `↑ ${w}`), ...snap.delta.better.map((b) => `↓ ${b}`), ...snap.delta.fresh.map((f) => `new ${f}`), ...(snap.delta.dark ?? []).map((x) => `went dark (UNKNOWN, not better) ${x}`)];
       if (ch.length) lines.push(`  ${ch.slice(0, 8).join(" · ")}`);
     } else lines.push("Changed since the user's last look: nothing moved.");
   }

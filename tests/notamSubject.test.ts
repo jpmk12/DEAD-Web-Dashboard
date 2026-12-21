@@ -28,3 +28,22 @@ describe("familyLabels — one name per bucket, both directions", () => {
     expect(categoryForLabel("Receipts")).toBeNull();
   });
 });
+
+import { routineNotamReason } from "../lib/notamSubject";
+
+describe("routineNotamReason — housekeeping NOTAMs are not access limits (review 2026-12-19, verbatim)", () => {
+  it("reads the four Global-reach rows as routine", () => {
+    expect(routineNotamReason("P7949/26 RWY 04 RWY END IDENTIFIER LIGHTS UNSERVICEABLE. 29 SEP 17:28 2026 UNTIL 31 DEC 23:59 2026")).toBe("lighting");
+    expect(routineNotamReason("P8516/26 RUNWAY 09/27 SHOULDER MARKINGS PRESENT. 15 OCT 21:02 2026 UNTIL 12 JAN 23:59 2027")).toBe("markings");
+    expect(routineNotamReason("A0372/22 NEW OBSTACLE STEEL TOWER ERECTION ERECTED AS FLW:- COORD : 29 12 17.50N 47 59 49.")).toBe("obstacle");
+    expect(routineNotamReason("M1680/26 OBST RWY 24 LOCALIZER OBSTRUCTION LIGHTS OUT OF SERVICE. 17 NOV 00:59 2026 UNTIL")).toBe("obstacle");
+  });
+  it("keeps what moves minimums or access", () => {
+    expect(routineNotamReason("RWY 05/23 CLSD")).toBeNull();
+    expect(routineNotamReason("ILS RWY 22 U/S")).toBeNull();
+    expect(routineNotamReason("ALS RWY 04 U/S")).toBeNull();
+    expect(routineNotamReason("PAPI RWY 22 U/S")).toBeNull();
+    expect(routineNotamReason("RWY 04 EDGE LIGHTS U/S, RWY CLSD")).toBeNull();
+    expect(routineNotamReason("TACAN U/S")).toBeNull();
+  });
+});

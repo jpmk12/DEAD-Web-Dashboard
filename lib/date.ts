@@ -21,6 +21,15 @@ export function julianDayLabel(d: Date, tz?: string): string {
   return String(dayOfYear(d, tz)).padStart(3, "0");
 }
 
+/** Milliseconds until the next whole minute (never 0 — a tick exactly on the
+ *  boundary waits a full minute), plus a 50-ms margin so the timer lands just
+ *  after the minute turns. Glance's header ticks on this so the date and the
+ *  greeting roll over at midnight in a tab left open. */
+export function msToNextMinute(nowMs: number): number {
+  const rem = 60_000 - (((nowMs % 60_000) + 60_000) % 60_000);
+  return rem + 50;
+}
+
 // Today's date as YYYY-MM-DD in the given IANA timezone. Used as a daily cache
 // key so a value generated at 06:00 still resolves to the same date at 22:00.
 // Shared by the briefing and news-overview caches so they key dates identically.
