@@ -6748,6 +6748,37 @@ the term fix, side-by-side layout, phone without overflow, no page errors);
 the phase-2 and phase-3 checks, lazy-check and the sweep re-run. No new npm
 dep (esbuild `0`).
 
+### Glance redesign — phase 5: whole-page verification (2026-12-21, "Start Phase 5")
+One headless check over the whole page with every phase's fixtures at once
+(Right Now, the top of the page, the lower half), at 1440×900 and 390×844.
+What it found and what changed:
+- **Right Now was below the fold.** Its summary sat at y≈830 and the five
+  blocks started at y≈895 — the badges, the reason the section exists, were
+  off the first screen. Now: the summary sentence sits IN the header row
+  ("RIGHT NOW · 2 need a look now · 2 to watch · 1 known and unchanged · your
+  last look 18 h ago · pager"; the old subtitle is its tooltip); each block's
+  badge sits top-right beside its label instead of on its own line; the badge
+  legend moved UNDER the blocks (`data-rn-legend`, hidden on a phone) and
+  every badge carries its meaning as a tooltip (`BADGE_MEANS`); the brief's
+  meta line is shorter ("written 10:41 · 6 h ago · 40 articles · 12
+  newsletters · 9 OSINT") so the brief's buttons stop wrapping to a second
+  row; the page's section gap is `space-y-5`. Result at 1440×900: summary at
+  y 768, every badge and answer on the first screen (answer bottom 887).
+- **A Leaflet crash** on fast tab changes: Leaflet 1.9 runs
+  `_onZoomTransitionEnd` on a bare 250-ms timeout, and a map removed inside
+  that window threw "reading '_leaflet_pos'". `lib/leafletGuard.ts` wraps
+  `L.Map.prototype.remove` once per page (clear `_animatingZoom`, `stop()`,
+  then remove), imported by both map components (`CrisisMap`,
+  `IncidentMiniMap`). **A new Leaflet map component imports it too.**
+- Verified with no failures: every door on the page lands on its tab or target
+  (the five Right Now blocks, Access opening Global Reach in place, the brief's
+  area tags and rising threads, the schedule strip, Here / Home, a Needs-you
+  row, posture → OSINT, Breaking → News, watchlist → News, the pager), no
+  clipped sentence in Right Now, every clipped line elsewhere carries its full
+  text on hover, no horizontal scroll at 390 px, no page errors (two runs);
+  the phase 2 / 3 / 4 checks, lazy-check, map-check and the sweep clean;
+  2,249 unit tests; esbuild `0`. No new npm dep.
+
 ### Glance hero = live status row (`components/glance/StatusRow.tsx`) — SUPERSEDED 2026-12-21 (Right Now, above)
 The Glance hero is a row of six live tiles — **Posture · Bases · I&W ·
 Demand · 7d · Alerts · Family** — each deep-linking to the surface that owns

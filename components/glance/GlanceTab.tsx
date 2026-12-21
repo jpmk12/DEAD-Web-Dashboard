@@ -893,7 +893,7 @@ export default function GlanceTab({
 
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* ── Header: greeting + since-you-looked ── */}
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-2">
         <div>

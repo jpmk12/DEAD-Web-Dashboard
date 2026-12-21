@@ -4,6 +4,7 @@ import "leaflet/dist/leaflet.css";
 import { useEffect, useMemo } from "react";
 import { MapContainer, TileLayer, Marker, Popup, useMap } from "react-leaflet";
 import L from "leaflet";
+import "@/lib/leafletGuard";
 import { DEFAULT_BASEMAP, DARKEN_CLASS } from "@/lib/basemaps";
 import type { Incident } from "@/lib/groundTruth";
 

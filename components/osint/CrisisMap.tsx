@@ -4,6 +4,7 @@ import "leaflet/dist/leaflet.css";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MapContainer, TileLayer, Circle, CircleMarker, GeoJSON, Marker, Pane, Polyline, Polygon, Popup, Rectangle, Tooltip, useMap, useMapEvents } from "react-leaflet";
 import L from "leaflet";
+import "@/lib/leafletGuard";
 import { CloseIcon, ExternalLinkIcon } from "@/lib/icons";
 import { FLIGHT_CAT_HEX } from "@/lib/levelTokens";
 import { SEVERITY_DOT, asSeverity } from "@/lib/severity";

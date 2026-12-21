@@ -115,7 +115,7 @@ const BLOCK_CLS: Record<Badge, string> = {
 const HEAD_CLS: Record<Badge, string> = { look: "text-white", watch: "text-white", known: "text-red-300", clear: "text-slate-200", nodata: "text-slate-200", loading: "text-slate-500" };
 
 export function BadgePill({ badge, className = "" }: { badge: Badge; className?: string }) {
-  return <span className={`inline-block text-[9.5px] font-extrabold tracking-[0.1em] px-1.5 py-0.5 rounded whitespace-nowrap ${BADGE_CLS[badge]} ${className}`}>{BADGE_WORD[badge]}</span>;
+  return <span title={badge === "loading" ? "a source is still being read" : BADGE_MEANS[badge]} className={`inline-block text-[9.5px] font-extrabold tracking-[0.1em] px-1.5 py-0.5 rounded whitespace-nowrap ${BADGE_CLS[badge]} ${className}`}>{BADGE_WORD[badge]}</span>;
 }
 
 export default function RightNow({
@@ -199,7 +199,8 @@ export default function RightNow({
     <section aria-label="Right now — five questions" className="rounded-2xl border border-slate-700/80 bg-gradient-to-b from-[#0b1324] to-[#080e1c] overflow-hidden" data-rightnow>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3.5 py-2.5 border-b border-slate-800">
         <span className="text-[11px] font-extrabold uppercase tracking-[0.2em] text-slate-100">Right now</span>
-        <span className="text-[11px] text-slate-500">the world you watch, in five questions{result.sinceLabel ? ` · ${result.sinceLabel}` : ""}</span>
+        <span className="text-[13px] font-bold text-white" data-rn-summary title="The world you watch, in five questions">{result.summary}</span>
+        {result.sinceLabel && <span className="text-[11px] text-slate-500">{result.sinceLabel}</span>}
         <div ref={pagerRef} className="relative ml-auto">
           <button
             type="button"
@@ -224,17 +225,13 @@ export default function RightNow({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 px-3.5 py-2 border-b border-slate-800">
-        <span className="text-[13px] font-bold text-white" data-rn-summary>{result.summary}</span>
-        <span className="flex flex-wrap gap-x-3 gap-y-1 ml-auto max-sm:hidden">
-          {(["look", "watch", "known", "nodata"] as const).map((b) => (
-            <span key={b} className="inline-flex items-center gap-1.5 text-[10.5px] text-slate-500 whitespace-nowrap"><BadgePill badge={b} />{BADGE_MEANS[b]}</span>
-          ))}
-        </span>
-      </div>
-
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-2.5 p-3.5">
         {result.blocks.map((b) => <Block key={b.key} b={b} onGo={() => go(b.door)} />)}
+      </div>
+      <div className="flex flex-wrap gap-x-3 gap-y-1 px-3.5 pb-2.5 -mt-1 max-sm:hidden" data-rn-legend>
+        {(["look", "watch", "known", "nodata"] as const).map((b) => (
+          <span key={b} className="inline-flex items-center gap-1.5 text-[10.5px] text-slate-500 whitespace-nowrap"><BadgePill badge={b} />{BADGE_MEANS[b]}</span>
+        ))}
       </div>
 
       {(result.better.length > 0 || result.dark.length > 0) && (
@@ -277,11 +274,13 @@ function Block({ b, onGo }: { b: RnBlock; onGo: () => void }) {
       data-badge={b.badge}
       className={`text-left rounded-xl border p-3 grid gap-1.5 content-start min-w-0 transition-colors ${b.door ? "hover:bg-slate-800/40" : ""} ${BLOCK_CLS[b.badge]}`}
     >
-      <span>
-        <span className="block text-[9.5px] font-extrabold uppercase tracking-[0.16em] text-slate-400">{b.label}</span>
-        <span className="block text-[11px] text-slate-500">{b.question}</span>
+      <span className="flex items-start justify-between gap-2">
+        <span className="min-w-0">
+          <span className="block text-[9.5px] font-extrabold uppercase tracking-[0.16em] text-slate-400">{b.label}</span>
+          <span className="block text-[11px] text-slate-500">{b.question}</span>
+        </span>
+        <BadgePill badge={b.badge} className="flex-shrink-0" />
       </span>
-      <span><BadgePill badge={b.badge} /></span>
       <span className={`text-[15px] font-extrabold leading-snug ${HEAD_CLS[b.badge]}`}>{b.headline}</span>
       {b.why && <span className={`text-[11.5px] leading-relaxed text-slate-300 ${quiet ? "max-sm:hidden" : ""}`}>{b.why}</span>}
       {b.also.length > 0 && <span className={`text-[10.5px] leading-relaxed text-slate-500 border-t border-slate-800 pt-1.5 ${quiet ? "max-sm:hidden" : ""}`}>Also: {b.also.join(" · ")}</span>}

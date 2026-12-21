@@ -91,7 +91,7 @@ export default function BriefCard({ briefing, warming, zone, inputs, taskTitles,
   const failed = !briefing && state.status === "failed";
 
   const meta = briefing?.generatedAtMs
-    ? `written ${hhmm(briefing.generatedAtMs, zone)} (${ago(now - briefing.generatedAtMs)} ago)${briefing.inputs ? ` · ${briefing.inputs.articles} articles · ${briefing.inputs.newsletters} newsletters · ${briefing.inputs.osint} OSINT signals` : ""}`
+    ? `written ${hhmm(briefing.generatedAtMs, zone)} · ${ago(now - briefing.generatedAtMs)} ago${briefing.inputs ? ` · ${briefing.inputs.articles} articles · ${briefing.inputs.newsletters} newsletters · ${briefing.inputs.osint} OSINT` : ""}`
     : state.status === "writing" ? `today's still writing · ${ago(now - state.startedAt)}` : "";
 
   const addTask = async (focus: string) => {
