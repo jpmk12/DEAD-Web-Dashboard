@@ -282,6 +282,35 @@ function strip(text: string, spans: [number, number][]): string {
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
 
+// The words that make a headline LOOK like a move to a reader — broader than
+// the grammar on purpose: this list only names what was set aside.
+const LOOKS_LIKE_MOVE = /\b(?:deploy(?:s|ed|ing|ment|ments)?|surg(?:e|es|ed|ing)|mobili[sz](?:e|es|ed|ing|ation)|redeploy\w*|stretched\s+thin|carriers?\s+(?:to|in)\b)/i;
+
+export interface SetAsideItem { reason: "award" | "tracker" | "opinion"; title: string; source: string; link: string }
+
+/** The headlines that LOOKED like posture moves (a force noun and a move
+ *  phrase) but were set aside — an award citation, a weekly fleet tracker,
+ *  an opinion piece — so the panel can say what it did not count and why.
+ *  Deduped by title; newest first. */
+export function setAsideItems(items: NewsItem[], nowMs: number = Date.now()): SetAsideItem[] {
+  const seen = new Set<string>();
+  const out: { it: SetAsideItem; t: number }[] = [];
+  for (const it of items) {
+    const t = Date.parse(it.pubDate);
+    if (!Number.isFinite(t) || nowMs - t > MAX_AGE_DAYS * DAY || t - nowMs > DAY) continue;
+    const reason = setAsideReason(it);
+    if (!reason) continue;
+    const text = hay(it);
+    if (!FORCE_NOUN.test(text)) continue;
+    if (!LOOKS_LIKE_MOVE.test(text) && !HOMECOMING.test(text) && !KIND_ORDER.some((k) => firstMatch(text, k)) && !firstMatch(text, "workup")) continue;
+    const key = it.title.trim().toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ it: { reason, title: it.title, source: (it.source || "").trim(), link: it.link || "" }, t });
+  }
+  return out.sort((a, b) => b.t - a.t).map((x) => x.it);
+}
+
 /** Read the items for posture moves. Items older than 14 days are ignored. */
 export function detectPostureMoves(items: NewsItem[], nowMs: number = Date.now()): PostureMove[] {
   const clusters = new Map<string, { move: PostureMove; sources: Set<string>; newest: number }>();

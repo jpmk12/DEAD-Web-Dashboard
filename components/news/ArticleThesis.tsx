@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { openAppend, lastAppendTarget } from "@/lib/appendClient";
 import { NewsItem } from "@/lib/types";
 
@@ -10,6 +10,25 @@ type ArticleLike = Pick<NewsItem, "title" | "source" | "summary" | "link">;
 // instant and never re-hits the API. The server caches too; this just avoids the
 // round-trip.
 const sessionCache = new Map<string, { thesis: string; basedOn: "full-text" | "summary" }>();
+
+// Remembered across visits in THIS browser (Glance redesign phase 4: "once
+// a thesis is written it shows, so you don't open it twice"). A convenience
+// only: capped, 21 days, every read and write guarded.
+const STORE_KEY = "news.thesis.v1";
+const STORE_MAX = 80;
+const STORE_DAYS = 21;
+type Stored = Record<string, { thesis: string; basedOn: "full-text" | "summary"; at: number }>;
+function readStore(): Stored {
+  try { const j = JSON.parse(localStorage.getItem(STORE_KEY) || "{}"); return j && typeof j === "object" ? j as Stored : {}; } catch { return {}; }
+}
+function remember(key: string, v: { thesis: string; basedOn: "full-text" | "summary" }) {
+  try {
+    const s = readStore();
+    s[key] = { ...v, at: Date.now() };
+    const fresh = Object.entries(s).filter(([, x]) => Date.now() - (x.at || 0) < STORE_DAYS * 86_400_000).sort((a, b) => b[1].at - a[1].at).slice(0, STORE_MAX);
+    localStorage.setItem(STORE_KEY, JSON.stringify(Object.fromEntries(fresh)));
+  } catch { /* storage refused — the session cache still holds it */ }
+}
 
 // Articles we've already reported interest in this session, so repeated thesis
 // clicks don't spam the feedback signal.
@@ -33,12 +52,22 @@ type State =
   | { phase: "done"; thesis: string; basedOn: "full-text" | "summary" }
   | { phase: "error"; message: string };
 
-export default function ArticleThesis({ article, className = "" }: { article: ArticleLike; className?: string }) {
+export default function ArticleThesis({ article, className = "", doneClassName = "" }: { article: ArticleLike; className?: string; doneClassName?: string }) {
   const key = article.link || article.title;
   const cachedHit = sessionCache.get(key);
   const [state, setState] = useState<State>(
     cachedHit ? { phase: "done", ...cachedHit } : { phase: "idle" },
   );
+  // A thesis written on an earlier visit (after mount — storage is per browser).
+  useEffect(() => {
+    if (sessionCache.has(key)) return;
+    const hit = readStore()[key];
+    if (hit && Date.now() - (hit.at || 0) < STORE_DAYS * 86_400_000 && hit.thesis) {
+      const v = { thesis: hit.thesis, basedOn: hit.basedOn === "full-text" ? "full-text" as const : "summary" as const };
+      sessionCache.set(key, v);
+      setState({ phase: "done", ...v });
+    }
+  }, [key]);
 
   const run = async () => {
     reportInterest(article, key);
@@ -61,6 +90,7 @@ export default function ArticleThesis({ article, className = "" }: { article: Ar
       }
       const result = { thesis: String(data.thesis ?? ""), basedOn: data.basedOn === "full-text" ? "full-text" as const : "summary" as const };
       sessionCache.set(key, result);
+      remember(key, result);
       setState({ phase: "done", ...result });
     } catch {
       setState({ phase: "error", message: "Network error. Try again." });
@@ -69,7 +99,7 @@ export default function ArticleThesis({ article, className = "" }: { article: Ar
 
   if (state.phase === "done") {
     return (
-      <div className={`rounded-md border border-violet-500/25 bg-violet-500/[0.06] px-2.5 py-2 ${className}`}>
+      <div className={`rounded-md border border-violet-500/25 bg-violet-500/[0.06] px-2.5 py-2 ${className} ${doneClassName}`} data-thesis-done>
         <div className="flex items-center gap-1.5 mb-1">
           <span className="text-[9px] font-bold uppercase tracking-widest text-violet-300">✦ Thesis</span>
           <span className="text-[9px] font-mono text-slate-600">

@@ -1,20 +1,23 @@
 "use client";
 
-import { SEVERITY_RANK } from "@/lib/severity";
 import { useCallback, useEffect, useState, useMemo } from "react";
 import { openTrackPicker } from "@/lib/trackClient";
 import { toast } from "@/lib/feedback";
 import { relTimeFuture } from "@/lib/relTime";
 import { julianDayLabel, msToNextMinute } from "@/lib/date";
-import { detectPostureMoves, mergePostureMoves, newsletterBulletsAsItems, MOVE_LABEL, SIDE_LABEL, type PostureMove } from "@/lib/postureMoves";
-import { chatterLine } from "@/lib/chatterLine";
+import { detectPostureMoves, mergePostureMoves, newsletterBulletsAsItems, setAsideItems, type PostureMove, type SetAsideItem } from "@/lib/postureMoves";
+import { mergeSetAside } from "@/lib/postureTheater";
+import type { Aor } from "@/lib/aor";
+import PostureMovesPanel from "./PostureMovesPanel";
 import type { ChatterCluster } from "@/lib/mobilityChatter";
-import type { ThemeRead } from "@/lib/themes";
 import type { MissionProfile } from "@/lib/missionProfile";
 import RightNow from "@/components/glance/RightNow";
 import { lazyClient } from "@/lib/lazyClient";
 import WorldClocks from "@/components/glance/WorldClocks";
 import WhereYouAre, { hereUrl } from "@/components/glance/WhereYouAre";
+import NeedsYou from "./NeedsYou";
+import WatchlistToday from "./WatchlistToday";
+import { breakingWhy, type WhyKind } from "@/lib/breakingWhy";
 import BriefCard from "@/components/glance/BriefCard";
 import { eventsOn, nextEventFrom, weekItems, weekStrip, daysBetween, inDaysLabel, dayLabel } from "@/lib/scheduleWeek";
 import { sharedGet } from "@/lib/sharedGet";
@@ -151,13 +154,6 @@ function greeting(d: Date): string {
   if (h < 12) return "Good morning";
   if (h < 17) return "Good afternoon";
   return "Good evening";
-}
-function senderName(from: string): string {
-  // "Jane Doe <jane@x.com>" → "Jane Doe"; bare address → local part.
-  const m = from.match(/^\s*"?([^"<]+?)"?\s*</);
-  if (m) return m[1].trim();
-  const at = from.indexOf("@");
-  return at > 0 ? from.slice(0, at) : from;
 }
 
 // Google Tasks `due` is a date-only value encoded at UTC midnight. It must be
@@ -405,6 +401,7 @@ export default function GlanceTab({
   // (/api/posture-moves, deterministic, 15-min cache); merged below with the
   // same detector run over the articles + newsletters this client holds.
   const [serverMoves, setServerMoves] = useState<PostureMove[] | null>(null);
+  const [serverSetAside, setServerSetAside] = useState<SetAsideItem[]>([]);
   // Lift chatter — tanker / airlift movement the user's own sources report,
   // clustered per command by the same sweep (lib/mobilityChatter).
   const [liftChatter, setLiftChatter] = useState<ChatterCluster[]>([]);
@@ -412,38 +409,22 @@ export default function GlanceTab({
   const [foreignChatter, setForeignChatter] = useState<ChatterCluster[]>([]);
   // Per command: does chatter toward it come before its ADS-B surges? (lib/seriesReads)
   const [chatterLead, setChatterLead] = useState<Record<string, { label: string }>>({});
-  // Declared themes read against the own sources (lib/themes) — one line
-  // each under the chatter; absent when none are declared or the store is
-  // down (the OSINT › Feeds card says which).
-  const [themeReads, setThemeReads] = useState<ThemeRead[]>([]);
-  useEffect(() => {
-    if (!active) return;
-    let cancelled = false;
-    let retry: ReturnType<typeof setTimeout> | null = null;
-    const load = async (attempt = 0) => {
-      try {
-        const r = await fetch("/api/osint/themes", { cache: "no-store" });
-        const j = r.status === 200 || r.status === 202 ? await r.json() : null;
-        if (cancelled || !j) return;
-        if (Array.isArray(j.reads) && !j.pending) setThemeReads(j.reads);
-        if (j.pending && attempt < 3) retry = setTimeout(() => load(attempt + 1), 8_000);
-      } catch { /* the card on OSINT › Feeds carries the status */ }
-    };
-    load();
-    const id = setInterval(() => { if (docVisible()) load(); }, 5 * 60 * 1000);
-    return () => { cancelled = true; clearInterval(id); if (retry) clearTimeout(retry); };
-  }, [visTick, active]);
   // Rising threads from the News tab's latest stored session (today or
   // yesterday) — the footer of the brief card since 2026-12-21 (REVIEW-2026-10
   // N11). Stored rows, no model call, one cheap GET when Glance is active.
   const [risingThreads, setRisingThreads] = useState<{ date: string; labels: string[] } | null>(null);
+  // Every thread of the latest session with its article ids — Breaking &
+  // critical's "thread: X" chip (lib/breakingWhy).
+  const [threadIds, setThreadIds] = useState<{ label: string; articleIds?: string[] }[]>([]);
   useEffect(() => {
     if (!active) return;
     fetch("/api/thread-history?view=sessions&days=2").then((r) => (r.ok ? r.json() : null)).then((d) => {
       const s = Array.isArray(d?.sessions) ? d.sessions[0] : null;
       if (!s) return;
-      const labels = (s.threads as { label: string; trend: string }[]).filter((t) => t.trend === "rising").map((t) => t.label);
+      const all = s.threads as { label: string; trend: string; articleIds?: string[] }[];
+      const labels = all.filter((t) => t.trend === "rising").map((t) => t.label);
       setRisingThreads({ date: s.date, labels });
+      setThreadIds(all.map((t) => ({ label: t.label, articleIds: t.articleIds })));
     }).catch(() => {});
   }, [active]);
   useEffect(() => {
@@ -456,6 +437,7 @@ export default function GlanceTab({
         const j = r.ok ? await r.json() : null;
         if (cancelled || !j) return;
         if (Array.isArray(j.moves)) setServerMoves(j.moves);
+        if (Array.isArray(j.setAside)) setServerSetAside(j.setAside);
         if (Array.isArray(j.chatter)) setLiftChatter(j.chatter);
         if (Array.isArray(j.foreignChatter)) setForeignChatter(j.foreignChatter);
         if (j.chatterLead && typeof j.chatterLead === "object") setChatterLead(j.chatterLead);
@@ -608,6 +590,8 @@ export default function GlanceTab({
     .filter((x) => x.state === "overdue" || x.state === "today")
     .sort((a, b) => (a.t.due ?? "").localeCompare(b.t.due ?? ""));
   const overdueTaskCount = dueTasks.filter((x) => x.state === "overdue").length;
+  // High mail — the Right Now "Yours" line counts it; Needs you lists it.
+  const emailAsks = emails.filter((e) => e.priority === "High").slice(0, 8).map((e) => ({ id: e.id, label: e.subject || "(no subject)" }));
 
   // Complete a task inline from the pinned "Your actions" group — optimistic
   // (drops it from the list immediately + updates the shared cache the Calendar
@@ -656,123 +640,6 @@ export default function GlanceTab({
       .catch(() => setDue(orig))
       .finally(() => setCompletingTasks((prev) => { const n = new Set(prev); n.delete(id); return n; }));
   };
-
-  type Urgent = {
-    id: string;
-    rank: number; // lower = more urgent (drives sort)
-    tone: "red" | "amber" | "emerald";
-    icon: string;
-    label: string;
-    sub: string;
-    meta: string;
-    onClick: () => void;
-  };
-
-  const urgent: Urgent[] = [];
-
-  // Severe weather outranks everything — only warnings/severe alerts surface
-  // here (minor advisories stay on the Weather tab).
-  for (const w of (threats?.threats ?? []).filter((t) => t.lifeThreatening || t.severity === "Extreme" || t.severity === "Severe").slice(0, 3)) {
-    urgent.push({
-      id: `wx-${w.id}`,
-      rank: w.lifeThreatening ? -1 : 0,
-      tone: "red",
-      icon: "⚠",
-      label: w.event,
-      sub: w.locations.join(", "),
-      meta: "Weather",
-      onClick: () => onNavigate("weather"),
-    });
-  }
-
-  // Red disasters and anything near a base — humanitarian/natural events.
-  for (const d of (threats?.disasters ?? []).filter((d) => d.severity === "red" || d.nearLocations.length > 0).slice(0, 3)) {
-    const near = d.nearLocations.length > 0;
-    urgent.push({
-      id: `disaster-${d.id}`,
-      rank: near ? -1 : 0,
-      tone: "red",
-      icon: "⊕",
-      label: d.title,
-      sub: near ? `Near ${d.nearLocations.join(", ")}` : [d.country || d.type, d.aor !== "UNKNOWN" ? d.aor : null].filter(Boolean).join(" · "),
-      meta: d.aor !== "UNKNOWN" ? d.aor : "Disaster",
-      onClick: () => onNavigate("weather"),
-    });
-  }
-
-  // Force Protection Watch — RED outranks (forces at risk), AMBER below. A
-  // location that JUST escalated (worse than yesterday) is bumped to the top and
-  // flagged, so a newly-deteriorating spot grabs attention.
-  const COCOM_SHORT: Record<string, string> = { NORTHCOM: "NORTHCOM", SOUTHCOM: "SOUTHCOM", EUCOM: "EUCOM", CENTCOM: "CENTCOM", AFRICOM: "AFRICOM", INDOPACOM: "INDOPACOM", UNKNOWN: "" };
-  const SEV_IDX: Record<string, number> = SEVERITY_RANK;
-  const escalated = (f: ForceWatchItem) => !!f.previousComposite && SEV_IDX[f.composite] > SEV_IDX[f.previousComposite];
-  const forceTo = () => { onNavigate("osint"); window.dispatchEvent(new CustomEvent("osint:set-pane", { detail: "crisis" })); };
-  for (const f of forceWatch.filter((x) => x.composite === "red").slice(0, 3)) {
-    const e = escalated(f);
-    urgent.push({
-      id: `force-${f.id}`, rank: e ? -3 : -2, tone: "red", icon: "🛡",
-      label: f.label, sub: (e ? `↑ escalated from ${f.previousComposite!.toUpperCase()} — ` : "") + f.topDriver, meta: COCOM_SHORT[f.cocom] || "Force",
-      onClick: forceTo,
-    });
-  }
-  for (const f of forceWatch.filter((x) => x.composite === "amber").slice(0, 2)) {
-    const e = escalated(f);
-    urgent.push({
-      id: `force-${f.id}`, rank: e ? -1 : 1, tone: "amber", icon: "🛡",
-      label: f.label, sub: (e ? `↑ from ${f.previousComposite!.toUpperCase()} — ` : "") + f.topDriver, meta: COCOM_SHORT[f.cocom] || "Force",
-      onClick: forceTo,
-    });
-  }
-
-  // NOTE: due/overdue tasks are deliberately NOT merged into this world-state
-  // list — they render in their own pinned "Your actions" group at the top of
-  // the panel (see below) so personal action items never get sorted below, or
-  // sliced off behind, a busy news/alert day.
-
-  // High-priority email is YOURS to answer, not world state: it renders in the
-  // violet "Your actions" group under the tasks (REVIEW-2026-10 G8), never
-  // among the red rows — a sender asking for a reply is a different kind of
-  // urgency from a base going RED.
-  const emailAsks = emails
-    .filter((e) => e.priority === "High")
-    .slice(0, 5)
-    .map((e) => ({ id: `email-${e.id}`, unseen: ms(e.date) > previousSeen.email, label: e.subject || "(no subject)", sub: `${senderName(e.from)}${e.summary ? ` — ${e.summary}` : ""}`, meta: relTime(e.date) }))
-    .sort((a, b) => Number(b.unseen) - Number(a.unseen));
-
-  for (const s of osintTop.filter((s) => s.priority === "High").slice(0, 4)) {
-    urgent.push({
-      id: `osint-${s.title}`,
-      rank: 2,
-      tone: "red",
-      icon: "⌖",
-      label: s.title,
-      sub: s.reason || `${s.sources} source${s.sources === 1 ? "" : "s"}`,
-      meta: "OSINT",
-      onClick: () => onNavigate("osint"),
-    });
-  }
-
-  urgent.sort((a, b) => a.rank - b.rank);
-  const urgentTop = urgent.slice(0, 6);
-
-  // "View all →" follows the DOMINANT source of the current rows (it used to
-  // hard-code Email, misrouting a weather- or force-heavy day). Row id prefixes
-  // carry the source; ties break toward the topmost (most urgent) row.
-  const urgentJumpTarget = ((): Parameters<typeof onNavigate>[0] | null => {
-    if (urgentTop.length === 0) return null;
-    const destOf = (id: string): Parameters<typeof onNavigate>[0] =>
-      id.startsWith("email-") ? "email"
-      : id.startsWith("wx-") || id.startsWith("disaster-") ? "weather"
-      : "osint"; // force-* and osint-* both live on the OSINT tab
-    const counts = new Map<string, number>();
-    for (const u of urgentTop) counts.set(destOf(u.id), (counts.get(destOf(u.id)) ?? 0) + 1);
-    let best = destOf(urgentTop[0].id), bestN = 0;
-    for (const u of urgentTop) {
-      const d = destOf(u.id), n = counts.get(d) ?? 0;
-      if (n > bestN) { best = d; bestN = n; }
-    }
-    return best;
-  })();
 
   // ── Global Reach Watch: AMC-relevance fusion of base weather hazards (could
   //    impede airlift) + the AOR disaster watch (could pull HADR/NEO airlift),
@@ -941,27 +808,23 @@ export default function GlanceTab({
       ? curated.critical
       : [...articles].sort((a, b) => ms(b.pubDate) - ms(a.pubDate));
   const breaking = criticalSource.slice(0, 5);
+  const breakingCurated = !!(curated && curated.critical.length > 0);
+  const mineTerms = mineNames.map((n) => n.trim()).filter((n) => n.length >= 3);
 
   // ── Derived: force-posture moves — the server sweep merged with this
   //    client's own reading of its articles + newsletter bullets (pure
   //    detector, same grammar both sides). ──
   // Memoised: the 4-s cache tick re-renders Glance, and this is a phrase-regex
   // scan over every article and bullet (code review 2026-10-07).
-  const localMoves = useMemo(() => detectPostureMoves([...articles, ...newsletterBulletsAsItems(newsletters)]), [articles, newsletters]);
-  const postureMoves = useMemo(() => mergePostureMoves(serverMoves ?? [], localMoves).slice(0, 6), [serverMoves, localMoves]);
+  const localItems = useMemo(() => [...articles, ...newsletterBulletsAsItems(newsletters)], [articles, newsletters]);
+  const localMoves = useMemo(() => detectPostureMoves(localItems), [localItems]);
+  const postureMoves = useMemo(() => mergePostureMoves(serverMoves ?? [], localMoves), [serverMoves, localMoves]);
+  const setAside = useMemo(() => mergeSetAside(serverSetAside, setAsideItems(localItems)).slice(0, 8), [serverSetAside, localItems]);
+  // Commands you watch (posture rows) — a cell on the theater strip even
+  // when quiet, so "quiet" is said rather than the command missing.
+  const watchedAors = useMemo(() => Array.from(new Set((forceAll ?? []).map((f) => f.cocom as Aor))).filter((a) => a && a !== "UNKNOWN"), [forceAll]);
   const movesLoading = serverMoves === null && articles.length === 0;
 
-
-  const toneText: Record<Urgent["tone"], string> = {
-    red: "text-red-400",
-    amber: "text-amber-400",
-    emerald: "text-emerald-400",
-  };
-  const toneBorder: Record<Urgent["tone"], string> = {
-    red: "border-l-red-500/70",
-    amber: "border-l-amber-500/70",
-    emerald: "border-l-emerald-500/70",
-  };
 
   const warming = articles.length === 0 && emails.length === 0 && calendarEvents.length === 0;
 
@@ -1181,135 +1044,17 @@ export default function GlanceTab({
       {/* ── Needs you now — your own actions and the red rows, ABOVE the
           demand horizon and Global Reach: what moved → what needs your
           hand → where demand is going → the wider picture. ── */}
-          <Panel
-            title="Needs you now"
-            accent
-            badge={
-              dueTasks.length > 0 ? (
-                <span
-                  title={`${overdueTaskCount} overdue · ${dueTasks.length - overdueTaskCount} due today`}
-                  className={`text-[9px] font-bold uppercase tracking-wider rounded px-1.5 py-0.5 border ${
-                    overdueTaskCount > 0
-                      ? "text-red-300 bg-red-500/15 border-red-500/30"
-                      : "text-violet-300 bg-violet-500/15 border-violet-500/30"
-                  }`}
-                >
-                  {dueTasks.length} task{dueTasks.length === 1 ? "" : "s"}
-                </span>
-              ) : undefined
-            }
-            onJump={urgentJumpTarget ? () => onNavigate(urgentJumpTarget) : undefined}
-          >
-            {dueTasks.length === 0 && emailAsks.length === 0 && urgentTop.length === 0 ? (
-              warming ? <SkeletonRows n={3} /> : <Empty>Nothing demanding action right now.</Empty>
-            ) : (
-              <>
-                {/* Your actions — personal to-dos, pinned above world-state so they
-                    never sort below or get sliced off behind a busy alert day.
-                    Distinct violet "ownership" accent + an inline complete box. */}
-                {(dueTasks.length > 0 || emailAsks.length > 0) && (
-                  <div className="bg-violet-500/[0.06] border-b border-violet-500/20">
-                    <div className="flex items-center gap-2 px-3 pt-2 pb-1">
-                      <span className="text-[10px] font-bold uppercase tracking-widest text-violet-300">Your actions</span>
-                      <span className="text-[10px] text-slate-600 truncate">tasks and mail with your name on them</span>
-                      <button
-                        onClick={() => onNavigate("calendar")}
-                        className="ml-auto text-[10px] font-semibold uppercase tracking-wider text-slate-500 hover:text-violet-300 transition-colors flex-shrink-0"
-                      >
-                        Tasks →
-                      </button>
-                    </div>
-                    <ul>
-                      {dueTasks.map(({ t, state }) => {
-                        const overdue = state === "overdue";
-                        const busy = completingTasks.has(t.id);
-                        return (
-                          <li key={`task-${t.id}`}>
-                            <div className="group flex items-center gap-3 px-3 py-2.5 border-l-2 border-l-violet-500/70 hover:bg-violet-500/[0.08] transition-colors">
-                              <button
-                                onClick={() => completeTask(t.id)}
-                                disabled={busy}
-                                title="Mark complete"
-                                aria-label={`Mark "${t.title}" complete`}
-                                className="flex-shrink-0 w-4 h-4 rounded border border-violet-400/60 hover:border-violet-300 hover:bg-violet-500/20 flex items-center justify-center text-violet-200 disabled:opacity-40"
-                              >
-                                {busy ? (
-                                  <span className="text-[9px] leading-none animate-pulse">•</span>
-                                ) : (
-                                  <span className="opacity-60 hover:opacity-100 text-[10px] leading-none transition-opacity">✓</span>
-                                )}
-                              </button>
-                              <button onClick={() => onNavigate("calendar")} className="min-w-0 flex-1 text-left">
-                                <span className="block text-sm font-medium text-slate-200 truncate group-hover:text-slate-100">
-                                  {t.title}
-                                </span>
-                                <span className="block text-xs text-slate-500 truncate">{overdue ? "Overdue" : "Due today"}</span>
-                              </button>
-                              <button
-                                onClick={() => deferTask(t.id)}
-                                disabled={busy}
-                                title="Defer to tomorrow"
-                                aria-label={`Defer "${t.title}" to tomorrow`}
-                                className="opacity-60 hover:opacity-100 text-[10px] font-semibold uppercase tracking-wider text-slate-500 hover:text-violet-300 border border-slate-700 hover:border-violet-400/50 rounded px-1.5 py-0.5 flex-shrink-0 transition-all disabled:opacity-30"
-                              >
-                                ⏭ tmrw
-                              </button>
-                              <span className={`text-[10px] font-semibold uppercase tracking-wider flex-shrink-0 ${overdue ? "text-red-400" : "text-violet-300"}`}>
-                                {overdue ? "Overdue" : "Today"}
-                              </span>
-                            </div>
-                          </li>
-                        );
-                      })}
-                      {emailAsks.map((e) => (
-                        <li key={e.id}>
-                          <button
-                            onClick={() => onNavigate("email")}
-                            className="group w-full text-left flex items-start gap-3 px-3 py-2.5 border-l-2 border-l-violet-500/70 hover:bg-violet-500/[0.08] transition-colors"
-                          >
-                            <span className="mt-0.5 text-sm flex-shrink-0 text-violet-300">◎</span>
-                            <span className="min-w-0 flex-1">
-                              <span className="block text-sm font-medium text-slate-200 truncate group-hover:text-slate-100">{e.label}</span>
-                              <span className="block text-xs text-slate-500 truncate">{e.sub}</span>
-                            </span>
-                            <span className="text-[10px] font-semibold uppercase tracking-wider flex-shrink-0 text-violet-300">
-                              {e.unseen ? "New mail" : "Mail"}{e.meta ? ` · ${e.meta}` : ""}
-                            </span>
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
-                {/* World-state alerts (weather / disasters / force protection /
-                    OSINT) — tasks and email intentionally excluded above. */}
-                {urgentTop.length > 0 && (
-                  <ul className="divide-y divide-slate-800/60">
-                    {urgentTop.map((u) => (
-                      <li key={u.id}>
-                        <button
-                          onClick={u.onClick}
-                          className={`group w-full text-left flex items-start gap-3 px-3 py-2.5 border-l-2 ${toneBorder[u.tone]} hover:bg-slate-800/40 transition-colors`}
-                        >
-                          <span className={`mt-0.5 text-sm flex-shrink-0 ${toneText[u.tone]}`}>{u.icon}</span>
-                          <span className="min-w-0 flex-1">
-                            <span className="block text-sm font-medium text-slate-200 truncate group-hover:text-slate-100">
-                              {u.label}
-                            </span>
-                            <span className="block text-xs text-slate-500 truncate">{u.sub}</span>
-                          </span>
-                          <span className={`text-[10px] font-semibold uppercase tracking-wider flex-shrink-0 ${toneText[u.tone]}`}>
-                            {u.meta}
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </>
-            )}
-          </Panel>
+          <NeedsYou
+            active={active}
+            tasks={dueTasks.map(({ t, state }) => ({ id: t.id, title: t.title, due: t.due, state: state as "overdue" | "today" }))}
+            completing={completingTasks}
+            onComplete={completeTask}
+            onDefer={deferTask}
+            emails={emails}
+            emailSeenMs={previousSeen.email}
+            warming={warming}
+            onNavigate={onNavigate}
+          />
 
 
 
@@ -1321,127 +1066,50 @@ export default function GlanceTab({
               mobility squadron a posture move IS the demand signal. Pure
               phrase grammar (lib/postureMoves); corroborated rows first;
               a single source is a lead and says so. */}
-          <Panel
-            title="Posture moves"
-            badge={postureMoves.length > 0 ? (
-              <span className="text-[9px] font-bold uppercase tracking-wider rounded px-1.5 py-0.5 border text-amber-300 bg-amber-500/15 border-amber-500/30">
-                {postureMoves.filter((m) => m.corroborated).length} corroborated · {postureMoves.length} total
-              </span>
-            ) : undefined}
-            onJump={() => onNavigate("osint")}
-          >
-            {postureMoves.length === 0 && liftChatter.length === 0 && foreignChatter.length === 0 && themeReads.length === 0 ? (
-              movesLoading ? <SkeletonRows n={2} /> : <Empty>No force-posture move read in the last 14 days of your feeds — absence of a report, not evidence of none.</Empty>
-            ) : (
-              <ul className="divide-y divide-slate-800/60">
-                {postureMoves.map((m) => {
-                  const sideCls = m.side === "adversary" ? "text-red-300 border-red-500/40 bg-red-500/10" : m.side === "us" ? "text-sky-300 border-sky-500/40 bg-sky-500/10" : "text-slate-300 border-slate-600 bg-slate-800/40";
-                  const inner = (
-                    <>
-                      <span className={`text-[8px] font-mono uppercase tracking-wider border rounded px-1 py-0.5 flex-shrink-0 mt-0.5 ${sideCls}`} title={`${SIDE_LABEL[m.side]} · ${m.actor}`}>{m.actor}</span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-sm text-slate-200 truncate group-hover:text-emerald-400 transition-colors">{m.headline}</span>
-                        <span className="block text-[11px] text-slate-500 truncate" title={`Falsifier: ${m.falsifier}`}>
-                          {MOVE_LABEL[m.kind]} · {m.aor !== "UNKNOWN" ? m.aor : "AOR unresolved"} · {relTime(m.pubDate)} · {m.corroborated ? `${m.sources} sources` : `single source — ${m.source}`}
-                        </span>
-                      </span>
-                      <span className={`text-[8px] font-mono uppercase tracking-wider rounded px-1 py-0.5 flex-shrink-0 mt-0.5 border ${m.corroborated ? "text-amber-300 border-amber-500/40" : "text-slate-500 border-slate-700"}`}>{m.corroborated ? "corroborated" : "lead"}</span>
-                    </>
-                  );
-                  const cls = `group w-full text-left flex items-start gap-3 px-3 py-2 border-l-2 ${m.corroborated ? "border-l-amber-500/70" : "border-l-slate-600"} hover:bg-slate-800/40 transition-colors`;
-                  return (
-                    <li key={m.id}>
-                      {m.link
-                        ? <a href={m.link} target="_blank" rel="noopener noreferrer" className={cls}>{inner}</a>
-                        : <button onClick={() => onNavigate("news")} className={cls}>{inner}</button>}
-                    </li>
-                  );
-                })}
-                {liftChatter.length > 0 && (
-                  <li className="px-3 py-1.5">
-                    <div className="text-[9px] font-bold uppercase tracking-wider text-slate-500 mb-0.5">✈ U.S. lift chatter — tankers &amp; airlift · your sources</div>
-                    {liftChatter.slice(0, 3).map((c) => (
-                      <div key={c.id} className="text-[11px] text-slate-400 truncate" title={`${c.lead.source}: ${c.lead.text}`}>
-                        {c.lead.link ? <a href={c.lead.link} target="_blank" rel="noopener noreferrer" className="hover:text-emerald-400">{chatterLine(c, relTime)}</a> : chatterLine(c, relTime)}
-                        {c.mine && <span className="ml-1 text-[8px] font-mono uppercase text-violet-300" title={`names a field you track${c.icaos.length ? ` (${c.icaos.join(", ")})` : ""}`}>mine</span>}
-                        {c.corroborated ? <span className="ml-1 text-[8px] font-mono uppercase text-amber-300">corroborated</span> : <span className="ml-1 text-[8px] font-mono uppercase text-slate-600">lead</span>}
-                      </div>
-                    ))}
-                    {Array.from(new Set(liftChatter.slice(0, 3).map((c) => c.aor))).filter((a) => chatterLead[a]).map((a) => (
-                      <div key={`lead-${a}`} className="text-[10px] text-slate-500 font-mono truncate" title="From the app's own record: the days your sources reported lift toward this command, against the days its observed ADS-B lift surged above its own normal. A tally until three surges are on record.">
-                        {a}: {chatterLead[a].label}
-                      </div>
-                    ))}
-                    <div className="text-[10px] text-slate-600">Reported, not observed — the I&amp;W mobility sensor reads it beside ADS-B and caps chatter-only at watching.</div>
-                  </li>
-                )}
-                {foreignChatter.length > 0 && (
-                  <li className="px-3 py-1.5">
-                    <div className="text-[9px] font-bold uppercase tracking-wider text-slate-500 mb-0.5">✈ Watched-country mobility — your sources</div>
-                    {foreignChatter.slice(0, 3).map((c) => (
-                      <div key={c.id} className="text-[11px] text-slate-400 truncate" title={`${c.lead.source}: ${c.lead.text}`}>
-                        <span className={`mr-1 text-[8px] font-mono uppercase ${c.side === "adversary" ? "text-red-300" : "text-slate-400"}`}>{c.actor}</span>
-                        {c.lead.link ? <a href={c.lead.link} target="_blank" rel="noopener noreferrer" className="hover:text-emerald-400">{chatterLine(c, relTime)}</a> : chatterLine(c, relTime)}
-                        {c.corroborated ? <span className="ml-1 text-[8px] font-mono uppercase text-amber-300">corroborated</span> : <span className="ml-1 text-[8px] font-mono uppercase text-slate-600">lead</span>}
-                      </div>
-                    ))}
-                    <div className="text-[10px] text-slate-600">Their moves, not U.S. lift — reported, not observed; never counted in demand or the I&amp;W lift read.</div>
-                  </li>
-                )}
-                {themeReads.length > 0 && (
-                  <li className="px-3 py-1.5">
-                    <div className="text-[9px] font-bold uppercase tracking-wider text-slate-500 mb-0.5">◈ Your themes — your sources</div>
-                    {themeReads.slice(0, 3).map((r) => (
-                      <div key={r.id} className="text-[11px] text-slate-400 truncate" title={r.lead ? `${r.lead.source}: ${r.lead.title}` : r.volume.why}>
-                        <button type="button" onClick={() => { onNavigate("osint"); window.setTimeout(() => window.dispatchEvent(new CustomEvent("osint:set-pane", { detail: "feeds" })), 120); }} className="hover:text-violet-300 text-left truncate max-w-full">{r.line}</button>
-                      </div>
-                    ))}
-                    <div className="text-[10px] text-slate-600">Counts and framing, never a mood score — a theme never sets a level.</div>
-                  </li>
-                )}
-                <li className="px-3 py-1.5 text-[10px] text-slate-600">Feeds the 7-day demand read on OSINT › Commands (decayed by age, capped per command). Hover a row for its falsifier.</li>
-              </ul>
-            )}
-          </Panel>
+          <PostureMovesPanel
+            moves={postureMoves}
+            setAside={setAside}
+            chatter={liftChatter}
+            foreignChatter={foreignChatter}
+            chatterLead={chatterLead}
+            watched={watchedAors}
+            loading={movesLoading}
+            onOpenOsint={() => onNavigate("osint")}
+          />
 
-          {/* Breaking & critical */}
-          <Panel title="Breaking & critical" onJump={() => onNavigate("news")}>
+          {/* Breaking & critical beside Your watchlist today — the news lane
+              reads together. Each headline says why it is here (lib/breakingWhy). */}
+          <div className="grid gap-4 lg:grid-cols-2 items-start">
+          <Panel title="Breaking & critical" onJump={() => onNavigate("news")} badge={<span className="text-[10.5px] text-slate-500 normal-case tracking-normal font-normal">why each is here is on the chip</span>}>
             {breaking.length === 0 ? (
               warming ? <SkeletonRows n={4} /> : <Empty>No critical stories surfaced.</Empty>
             ) : (
-              <ul className="divide-y divide-slate-800/60">
+              <ul className="divide-y divide-slate-800/60" data-breaking>
                 {breaking.map((n) => {
                   const fresh = Date.now() - ms(n.pubDate) < 45 * 60 * 1000;
                   const unseen = ms(n.pubDate) > previousSeen.news;
+                  const why = breakingWhy(n, { threads: threadIds, watch: watchlist, mine: mineTerms, curated: breakingCurated });
                   return (
-                    <li key={n.id}>
-                      <a
-                        href={n.link}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="group block px-3 py-2.5 hover:bg-slate-800/40 transition-colors"
-                      >
-                        <div className="flex items-start gap-2">
-                          {unseen && <span title="New since your last visit" className="mt-1.5 w-1.5 h-1.5 rounded-full bg-emerald-400 flex-shrink-0" />}
-                          <div className="min-w-0 flex-1">
-                            <p className="text-sm font-medium text-slate-200 leading-snug group-hover:text-emerald-400 line-clamp-2">
-                              {n.title}
-                            </p>
-                            <div className="flex items-center gap-2 mt-1 text-[11px] text-slate-500">
-                              <span className="truncate">{n.source}</span>
-                              <span className="text-slate-700">·</span>
-                              <span className="flex-shrink-0">{relTime(n.pubDate)}</span>
-                              {fresh && (
-                                <span title="Published in the last 45 minutes" className="flex-shrink-0 text-[9px] font-bold uppercase tracking-wider text-red-400 border border-red-500/40 rounded px-1 py-px">
-                                  Live
-                                </span>
-                              )}
-                            </div>
+                    <li key={n.id} className="px-3 py-2.5">
+                      <div className="flex items-start gap-2">
+                        {unseen && <span title="New since your last visit" className="mt-1.5 w-1.5 h-1.5 rounded-full bg-emerald-400 flex-shrink-0" />}
+                        <div className="min-w-0 flex-1">
+                          <a href={n.link} target="_blank" rel="noopener noreferrer" className="block text-sm font-medium text-slate-200 leading-snug hover:text-emerald-400 line-clamp-2">
+                            {n.title}
+                          </a>
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1 text-[11px] text-slate-500">
+                            <span title={why.title} data-why={why.kind} className={`flex-shrink-0 text-[9.5px] font-semibold rounded px-1.5 py-px border ${WHY_CLS[why.kind]}`}>{why.label}</span>
+                            <span className="truncate">{n.source}</span>
+                            <span className="text-slate-700">·</span>
+                            <span className="flex-shrink-0">{relTime(n.pubDate)}</span>
+                            {fresh && (
+                              <span title="Published in the last 45 minutes" className="flex-shrink-0 text-[9px] font-bold uppercase tracking-wider text-red-400 border border-red-500/40 rounded px-1 py-px">
+                                Live
+                              </span>
+                            )}
+                            <ArticleThesis article={n} doneClassName="basis-full mt-1" />
                           </div>
                         </div>
-                      </a>
-                      <div className="px-3 pb-2.5 -mt-1">
-                        <ArticleThesis article={n} />
                       </div>
                     </li>
                   );
@@ -1449,6 +1117,13 @@ export default function GlanceTab({
               </ul>
             )}
           </Panel>
+          <WatchlistToday
+            active={active}
+            articles={articles}
+            onOpenNews={() => onNavigate("news")}
+            onOpenPrefs={() => window.dispatchEvent(new CustomEvent("prefs:open", { detail: "you" }))}
+          />
+          </div>
         </div>
 
       </div>
@@ -1466,6 +1141,14 @@ export default function GlanceTab({
 }
 
 // ───────────────────────── small presentational pieces ─────────────────────────
+
+const WHY_CLS: Record<WhyKind, string> = {
+  mine: "text-violet-200 border-violet-500/50 bg-violet-500/10",
+  watch: "text-amber-200 border-amber-500/40 bg-amber-500/10",
+  thread: "text-sky-200 border-sky-500/40 bg-sky-500/10",
+  critical: "text-rose-200 border-rose-500/40 bg-rose-500/10",
+  latest: "text-slate-400 border-slate-700",
+};
 
 function Panel({
   title,

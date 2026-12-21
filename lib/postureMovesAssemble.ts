@@ -23,7 +23,7 @@
 import { fetchFeed } from "./rss";
 import { BASE_NEWS_SOURCES } from "./newsSources";
 import { gdeltSearch } from "./localNews";
-import { detectPostureMoves, mergePostureMoves, POSTURE_GDELT_QUERY, type PostureMove } from "./postureMoves";
+import { detectPostureMoves, mergePostureMoves, setAsideItems, POSTURE_GDELT_QUERY, type PostureMove, type SetAsideItem } from "./postureMoves";
 import { readChatter, clusterChatter, FOREIGN_SIDES, chatterToMoves, chatterSurge, chatterForIcao, explainChatter, type ChatterCluster, type ChatterExplain, type FieldChatter } from "./mobilityChatter";
 import { getOwnPlaces } from "./ownPlaces";
 import { getXItemsWindow } from "./xStore";
@@ -40,6 +40,9 @@ import { withTimeout } from "@/lib/withTimeout";
 export interface PostureMovesBody {
   generatedAt: string;
   moves: PostureMove[];
+  /** Headlines that only looked like moves (an award, a fleet tracker, an
+   *  opinion piece) — set aside, named so the panel can say so. ≤8. */
+  setAside?: SetAsideItem[];
   /** Lift chatter clusters from the user's own sources (newest-first inside
    *  each; corroborated first). Empty when nothing was read. */
   chatter: ChatterCluster[];
@@ -135,6 +138,7 @@ async function sweep(): Promise<PostureMovesBody> {
   // sources). The chatter grammar reads ONLY the own sources — the wires
   // do not write "6x KC-135 out of Mildenhall heading east".
   const moves = detectPostureMoves([...items, ...own], now);
+  const setAside = setAsideItems([...items, ...own], now).slice(0, 8);
   const posts = readChatter(own, now, { ownPlaces });
   const chatter = clusterChatter(posts);
   const foreignChatter = clusterChatter(readChatter(own, now, { ownPlaces, sides: FOREIGN_SIDES }));
@@ -161,6 +165,7 @@ async function sweep(): Promise<PostureMovesBody> {
   return {
     generatedAt: new Date(now).toISOString(),
     moves: mergePostureMoves(moves, liftMoves),
+    setAside,
     chatter,
     foreignChatter,
     fieldChatter,

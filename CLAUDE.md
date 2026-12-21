@@ -6670,6 +6670,84 @@ lazy-check and the sweep clean. Not verified: the live Opus reply's
 `keyAreas` field and the first-seen store against a real database. No new
 npm dep (esbuild `0`).
 
+### Glance redesign — phase 4: the lower half (2026-12-21, "Proceed"; `docs/mockups/glance-v2.html` page 2, blocks 6–9)
+Order below Right Now: **Needs you** → **Posture moves** → **Breaking &
+critical | Your watchlist today** (side by side on `lg`) → Alerts on this
+device. Global Reach still opens in place from Right Now's Access block.
+- **Needs you** (`components/glance/NeedsYou.tsx`, rules PURE in
+  `lib/needsYou.ts`, tested): ONLY your items — tasks overdue / due today
+  ("was due 2026-12-16 · 5 d late"), mail the triage called High (the same
+  sender + subject merged into one row "×2", the triage's `why` on the sub
+  line, age chip "4 D" or NEW since your last visit), family deadlines past
+  due / due this week from `/api/family/week` (owner only; trip conflicts
+  named). The weather / disaster / posture / OSINT rows the old list mixed
+  in are gone — they are Right Now's. **Pills** All · Overdue · Tasks · Mail
+  · Family with counts and a red dot where something is overdue; the pick is
+  remembered per browser (`localStorage glance.needsYou.pill`) and falls back
+  to All when it holds nothing. All / Overdue group by kind with a header
+  ("Tasks · 2 overdue · 1 today", "Mail · 3 asking for you", "Family · 1 past
+  due · 1 this week"). Actions: ✓ / ⏭ tmrw on a task, **✓ read** on a mail
+  row (`/api/gmail/mark-read` with EVERY merged id; a kept mail says "⚑ kept"
+  and has no button — the route refuses kept ids anyway), open on family.
+- **Posture moves** (`PostureMovesPanel.tsx`, rules PURE in
+  `lib/postureTheater.ts`, tested): a **theater strip** — ALL, every command
+  with a move or a watched posture row (fixed order; a watched command with
+  nothing reads "quiet"), UNPLACED when a move has no command — each cell
+  "➜ N" into / "⬅ N" out, a precursor (workup, exercise) counted apart
+  ("1 workup"); a tap filters the list. **Type tags** ➜ DEPLOY · ➜ SURGE · ➜
+  MOBILIZE · ⇄ REPOSITION · ◇ EXERCISE · ⟲ WORKUP (with "a deployment usually
+  follows in weeks") · ⬅ RETURN · ✈ LIFT; corroboration in words, **"N
+  SOURCES"** or **"LEAD · 1"**; falsifier on hover. **U.S. lift chatter is in
+  the same list** (`postureRows`: the moves' own `lift` rows dropped, the
+  chatter clusters used — "3× KC-46 returning from Yokota · reported, not
+  observed"). The footer: the chatter lead tallies, watched-country mobility
+  folded, and **"Not counted: N headlines that only looked like moves (an
+  award citation, an opinion piece)"** with the titles folded — from
+  `setAsideItems` in `lib/postureMoves.ts` (an item with a force noun and a
+  move-looking word that `setAsideReason` set aside), returned by
+  `/api/posture-moves` as `setAside` (≤8) and merged with the client's own
+  read of its articles + newsletter bullets by title. **Themes left Glance**
+  (they live on OSINT › Feeds; the `/api/osint/themes` fetch is gone).
+- **Breaking & critical**: each headline carries a **why chip**
+  (`lib/breakingWhy.ts`, PURE, tested) — the first that holds: your field
+  (hub / spokes / TDY name; a 4-letter ICAO only in capitals) › a watch term
+  › today's news thread holding the article id (`/api/thread-history`
+  sessions now keep `articleIds`) › the curation's critical call with its
+  category › "latest" when there is no curation. ✦ Thesis is the small
+  inline button in the meta row; a written thesis shows under the headline
+  and is **remembered per browser** (`ArticleThesis`: `localStorage
+  news.thesis.v1`, 80 entries, 21 days, restored after mount) — on every
+  surface that uses ArticleThesis.
+- **Your watchlist today** (`WatchlistToday.tsx`, rules PURE in
+  `lib/watchlistToday.ts`, tested; `GET /api/watchlist/today`, 2-min per-user
+  cache, no model call, no new fetch): per watch term, today's count from the
+  trend store's `watch` series (`signal_daily_counts`, the news + OSINT
+  recorder) against **its own 14-day mean** — today is a partial UTC day, so
+  it is judged against the normal scaled to the part of the day gone (never
+  below a quarter): **×N RISING** at ≥2× that and ≥3, **NEW** with no
+  history, **LEARNING** under 3 days seen, else **STEADY** — never "fading".
+  Where the last 24 h of hits came from ("news 6 · OSINT 3 · X 2") is read
+  from the items: the news articles this page holds plus the route's hits in
+  the own-source pool (`getOwnSourcePool().window`, bounded 4 s, kinds by
+  source prefix). The newest hit is quoted. A term with nothing in 30 days
+  reads **QUIET 30 D**, or **0 · SPELLING?** when a word one or two edits
+  away caught ≥2 in the same reading (`spellingHint`: "Tawain" → "Taiwan")
+  with **watch "Taiwan" instead** (owner: `/api/osint/watchlist-suggestions`
+  add then remove; crew are told to use Preferences). Steady / learning /
+  quiet terms fold into one line ("2 steady or quiet · china 24 · Cuba 0").
+  A dead series or pool is said ("counts against normal are UNKNOWN" / "only
+  news is counted"), never "no hits". Term matching here is word-bounded
+  (`hitsTerm`: "Iran" is not "Tirana"); the RECORDER still counts by
+  substring (`watchTermsIn`), so a short term's series can run high — not
+  changed here.
+Verified in headless Chromium against the build with routed fixtures (37
+checks: pills, groups, merged mail ✓ read posting both ids, the pill kept
+over a reload, no world rows, the theater strip and its filter, lift row,
+set-aside line, themes gone, the four why chips, RISING / SPELLING / fold,
+the term fix, side-by-side layout, phone without overflow, no page errors);
+the phase-2 and phase-3 checks, lazy-check and the sweep re-run. No new npm
+dep (esbuild `0`).
+
 ### Glance hero = live status row (`components/glance/StatusRow.tsx`) — SUPERSEDED 2026-12-21 (Right Now, above)
 The Glance hero is a row of six live tiles — **Posture · Bases · I&W ·
 Demand · 7d · Alerts · Family** — each deep-linking to the surface that owns
