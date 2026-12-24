@@ -4902,6 +4902,99 @@ and up to 12 phrases; the read is what the app can state honestly:
     read · M not proposed — why ▾". Renders nothing when there is nothing
     to say. Verified in headless Chromium with routed fixtures.
 
+### Cue detectors — phase 1: the engine (2026-12-24, "themes have really underperformed … detect when a global tanker bridge is being set or where people see bomber movements … those first OSINT cues"; plan + mockup `docs/mockups/themes-v2.html` → `docs/themes-v2-*.png`, all six decisions as recommended, "Let's go!")
+Why themes missed: a theme is an OR of words counted against its own
+normal (surge at ≥ 3/day and 2× the mean, 7 days learning), so the first
+spotter post ("4x KC-46 departed Pease, filed for Lajes") reads single
+source / grey, and the theme goes amber only when aggregators repost it.
+No geography, no sensors, framing graded statements not movement. Themes
+keep working unchanged (they become "keyword watches" in phase 3); cue
+detectors sit beside them. Phases: 1 engine (this), 2 sensor legs (ADS-B
+type counts per region, hub series, NOTAMs, routine-rotation matching, a
+`cue:` series), 3 UI (cue board on OSINT › Feeds, detector pages, editor),
+4 wiring (I&W indicators capped at watching without a sensor, Right Now
+driver, push per decision 3, brief / Ask, a map layer), 5 sources + scoring
+(author tiers editable, blind spots, suggested handles, hit rates) and the
+rest of the pack (ISR orbit, airspace / NOTAM, carrier, drawdown).
+- **`lib/cueGrammar.ts` (PURE, tested in `tests/cueGrammar.test.ts`)**: a
+  post is WHAT (asset) + DOING (a movement phrase within 150 characters of
+  it) + WHERE (destination-first command placement) − NOT, with ROUTINE
+  filed apart. The vocabulary is **imported from `lib/mobilityChatter.ts`,
+  never copied** (it now exports `AIRFRAMES`, `MOVEMENT`, the aviation /
+  maritime / vessel context gates, `EXERCISE`, `COMBAT_TYPE`, `AWAY`,
+  `DEST_CUE`, `ORIGIN_CUE`, `REGION_AOR`, `PlaceDef`, `makePlace`,
+  `escapeRx`; `statedCount` takes `Pick<AirframeDef, "rx" | "generic">` —
+  exports only, lift chatter unchanged). Added here: `BOMBER_ASSETS`
+  (B-52 / B-1B / B-2 / B-21, Tu-95 / Tu-160 / Tu-22M, H-6; "BONE" / "BUFF"
+  only in capitals; "Bear" only as "Bear bomber" / "Bear-H"; generic
+  "bombers" gated on aviation context and refused beside suicide / car
+  bomber; a generic that names Russia / China reads as theirs),
+  `FIGHTER_ASSETS` (the generic is "fighter jets", never "fighters" —
+  "Hezbollah fighters"), callsign families (`callsignRx`: "GOLD" reads GOLD
+  51 / GOLD51 / GOLD 51-54, capitals only), `COMMON_NOT` (history, airshow /
+  flyover, contract / budget, crash / mishap, retirement — refused with the
+  label), routine (exercise + named exercises; announced Bomber Task Force /
+  BTF / scheduled rotation; fighter delivery / FMS), bomber moves the shared
+  list lacked (redeploy, relocate, disperse, rebase), extra places (bomber
+  forward locations and home bases, Lajes, Shannon, Gander, Ørland, Luleå,
+  Russian bomber fields, "DG" for Diego Garcia).
+  `buildCueSpec(template, config, id, name)` → the four templates:
+  **tanker_bridge** (U.S. + ally tankers, groups by chain; "air bridge /
+  tanker drag / Coronet" counts with no verb), **bomber** (U.S. /
+  adversary / ally, groups by side + destination), **fighter_drag** (needs
+  a tanker or a drag word — oceanic, Coronet, trans-Atlantic, ferry),
+  **airlift** (U.S. only, like lift chatter). `readItemForCue`: an X post is
+  read in the author's OWN words first; only if those do not match is the
+  quote read too (`fromQuote`). Each hit carries tokens (asset / move /
+  place / count spans for the UI) and `specificity` 0–7. `CueConfig`
+  (`sanitizeCueConfig`: callsigns 3–8 capitals, phrases 2–60 chars, ≤ 20
+  each) is what a register row adds. `authorTiers` (suggested): spotter ≥ 3
+  posts and ≥ 40 % naming a specific aircraft; aggregator ≥ 30 posts and
+  < 10 %; else general. `explainCue` / `explainLines` = the tuning read.
+- **`lib/cueLadder.ts` (PURE, tested in `tests/cueLadder.test.ts`)**: inside
+  `CUE_WINDOW_HOURS` 72 h. **Copies fold** (`foldCopies`): own words ≥ 0.7
+  similar to an earlier post by another author, a retweet, or a match only
+  through a QUOTE of a post the pool holds — a relay of a post the pool does
+  NOT hold stays an original (it is the only evidence). `groupState`:
+  routine (every original routine) › unplaced caps at **lead** › sensor
+  agrees → **confirmed** › ≥ 2 authors with ≥ 1 non-aggregator →
+  **corroborated** › **lead**; a pool that did not answer → **unknown**
+  for every detector, never quiet. **Tanker bridge** (`CUE_CHAINS`, data:
+  Atlantic → the Gulf / CENTCOM, Pacific → western Pacific / INDOPACOM,
+  Indian Ocean → Diego Garcia, Europe → eastern flank): tankers at **≥ 2
+  waypoints of one chain** in 72 h; one waypoint is a sighting ("not a
+  bridge", quiet); direction from origin → destination pairs, then the
+  first-seen times, `AWAY` posts vote home; a westbound wave is
+  `returning` and never lights the board; corroborated needs ≥ 2 waypoints
+  AND two authors; a bridge's command is the chain's END (the purpose,
+  said in the label "→ the Gulf"). Bridge talk naming no waypoint is a lead
+  per command, never more. `precursorBoard` = one row per command, one
+  cell per template (best non-routine, non-returning state), `kinds` =
+  distinct templates at lead or above — breadth, not loudness. `cueLines`
+  for prompts later. Sensors arrive in phase 2 as `CueSensorLeg` keyed by
+  group key or `bridge:<chainId>`; a sensor can raise, never lower.
+- **Store** `osint_cues` (id · template · name · config JSON · enabled ·
+  by_email · updated_at) via `lib/cueStore.ts`; `cueRegister` (pure): the
+  four built-ins run with NO row; a stored row (edited or `enabled = 0`)
+  replaces its built-in; detectors of your own are `cue-<uuid>`.
+  **`lib/cuesAssemble.ts`**: own 14-day pool (`getOwnSourcePool().window`)
+  + `getOwnPlaces` + the register, 5-min cache, write generation,
+  stale-while-revalidate, bounded; no model call, no series yet. A dead
+  register still runs the built-ins (`register: null` + note).
+  **Route** `/api/osint/cues`: GET (202 pending cold; `?refresh=1`),
+  `?diag=1` (owner) → pasteable lines: pool + tiers, per detector fires /
+  routine / unplaced / from-a-quote, refusals by reason with NOT labels,
+  near misses, unknown places in unplaced fires, top spotters; POST {id?,
+  template, name?, config?, enabled?} (any allowlisted member, attributed);
+  DELETE switches a built-in off, removes your own.
+- Verified: 45 new tests (2,303 total), the build, the route against the
+  built server with no database (every detector UNKNOWN, save 503, bad
+  input 422), 2,000 posts × 4 detectors in ~120 ms. **Not verified:** the
+  real pool — run `/api/osint/cues?diag=1` from production after deploy;
+  it names the misreads and unknown places to fix before phase 2. Expect
+  few fires until spotter lists are in the capture targets.
+No new npm dep (esbuild `0`).
+
 ### Glance date carries the Julian date (2026-10-27, "Tuesday, October 27 (JD)")
 `lib/date.ts` `dayOfYear(d, tz?)` / `julianDayLabel` (PURE, tested in
 `tests/dayOfYear.test.ts`): the ordinal day of the year on the LOCAL

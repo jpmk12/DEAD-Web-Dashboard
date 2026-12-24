@@ -211,6 +211,21 @@ const SCHEMA_STATEMENTS = [
     PRIMARY KEY (id)
   ) ENGINE=InnoDB`,
 
+  // Cue detectors (lib/cueStore, lib/cueGrammar): a template plus the
+  // crew's additions (callsign families, extra phrases, exclusions). The four
+  // built-in detectors run without a row; a row with enabled = 0 turns one
+  // off. Shared and crew-maintained, attributed — the osint_themes model.
+  `CREATE TABLE IF NOT EXISTS osint_cues (
+    id          VARCHAR(40)  NOT NULL,
+    template    VARCHAR(24)  NOT NULL,
+    name        VARCHAR(60)  NOT NULL,
+    config      JSON         NULL,
+    enabled     TINYINT(1)   NOT NULL DEFAULT 1,
+    by_email    VARCHAR(255) NULL,
+    updated_at  DATETIME(3)  NOT NULL,
+    PRIMARY KEY (id)
+  ) ENGINE=InnoDB`,
+
   // The crew's ✓ / ✕ on a theme's matched items (lib/themeStore,
   // lib/themeTuning): a phrase's precision, and the items a suggestion must
   // not learn from. One mark per theme per item; the phrase that matched it.

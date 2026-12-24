@@ -103,9 +103,9 @@ export const CHATTER_WINDOW_DAYS = 14;
 /** The I&W sensor reads only the last three days of chatter. */
 export const CHATTER_SENSOR_HOURS = 72;
 
-interface AirframeDef { id: string; cls: AirframeClass; side: ActorSide; actor: string; rx: RegExp; generic?: boolean }
+export interface AirframeDef { id: string; cls: AirframeClass; side: ActorSide; actor: string; rx: RegExp; generic?: boolean }
 const US = { side: "us" as ActorSide, actor: "United States" };
-const AIRFRAMES: AirframeDef[] = [
+export const AIRFRAMES: AirframeDef[] = [
   { id: "KC-135", cls: "tanker", ...US, rx: /\bKC-?135[RT]?s?\b|\bstratotankers?\b/i },
   { id: "KC-46", cls: "tanker", ...US, rx: /\bKC-?46[A]?s?\b|\bpegasus tankers?\b/i },
   { id: "KC-10", cls: "tanker", ...US, rx: /\bKC-?10[A]?s?\b/i },
@@ -129,18 +129,18 @@ const AIRFRAMES: AirframeDef[] = [
   { id: "airlifter", cls: "airlift", ...US, generic: true, rx: /\bairlifters?\b|\bairlift (?:wave|surge|flow|bridge)\b|\bair bridge\b/i },
 ];
 // The generic "tanker" counts only beside an aviation word and never beside a maritime one.
-const AVIATION_CONTEXT = /\b(?:aircraft|airborne|aerial|refuel\w*|KC-?\d+|sortie|sorties|callsign|callsigns|ADS-?B|flew|flying|flight|flights|took off|take-?off|landed|landing|airfield|air base|AB\b|AFB|RAF|USAF|AMC|squadron|wing|track|drag|bridge|cell|package|orbit|orbiting|transit\w*|en ?route|inbound|outbound|wheels up|boom)\b/i;
+export const AVIATION_CONTEXT = /\b(?:aircraft|airborne|aerial|refuel\w*|KC-?\d+|sortie|sorties|callsign|callsigns|ADS-?B|flew|flying|flight|flights|took off|take-?off|landed|landing|airfield|air base|AB\b|AFB|RAF|USAF|AMC|squadron|wing|track|drag|bridge|cell|package|orbit|orbiting|transit\w*|en ?route|inbound|outbound|wheels up|boom)\b/i;
 /** An unmistakable aviation phrase outranks a maritime PLACE word: "US Air
  *  Force tanker activity over the Strait of Hormuz … aerial refueling
  *  aircraft" (the 2026-11-04 diag's @visionergeo post) was refused because
  *  "strait" is in the maritime list. A vessel word still refuses whatever
  *  else the post says — only a phrase no ship story uses gets this pass. */
-const STRONG_AVIATION = /\b(?:air force|USAF)\b[^.]{0,24}\btankers?\b|\brefuel(?:l)?ing (?:aircraft|tankers?|jets|planes)\b|\baerial refuel|\bair[- ]to[- ]air refuel|\btanker aircraft\b|\bKC-?(?:10|46|135)\b/i;
-const VESSEL_CONTEXT = /\b(?:oil tanker|crude tanker|product tanker|chemical tanker|LNG tanker|LPG|vessel|vessels|ship|ships|hull|MMSI|dwt|IMO\s?\d|cargo ship|merchant|bulk carrier|ghost fleet)\b/i;
-const MARITIME_CONTEXT = /\b(?:oil tanker|crude tanker|product tanker|chemical tanker|LNG tanker|vessel|vessels|ship|ships|seized|boarded|hijack\w*|MMSI|dwt|IMO\s?\d|anchorage|strait|port of|aground|cargo ship|merchant)\b/i;
+export const STRONG_AVIATION = /\b(?:air force|USAF)\b[^.]{0,24}\btankers?\b|\brefuel(?:l)?ing (?:aircraft|tankers?|jets|planes)\b|\baerial refuel|\bair[- ]to[- ]air refuel|\btanker aircraft\b|\bKC-?(?:10|46|135)\b/i;
+export const VESSEL_CONTEXT = /\b(?:oil tanker|crude tanker|product tanker|chemical tanker|LNG tanker|LPG|vessel|vessels|ship|ships|hull|MMSI|dwt|IMO\s?\d|cargo ship|merchant|bulk carrier|ghost fleet)\b/i;
+export const MARITIME_CONTEXT = /\b(?:oil tanker|crude tanker|product tanker|chemical tanker|LNG tanker|vessel|vessels|ship|ships|seized|boarded|hijack\w*|MMSI|dwt|IMO\s?\d|anchorage|strait|port of|aground|cargo ship|merchant)\b/i;
 
 // Movement phrases — one must be present for a post to be chatter at all.
-const MOVEMENT = [
+export const MOVEMENT: RegExp[] = [
   /\bheading (?:east|west|north|south|to|for|toward|towards|out|over|home)\b/i, /\ben ?route\b/i, /\binbound\b/i, /\boutbound\b/i,
   /\blanded\b/i, /\blanding\b/i, /\bdeparted\b/i, /\bdeparting\b/i, /\btook off\b/i, /\btaking off\b/i, /\bwheels up\b/i,
   /\barriv(?:ed|ing|al)\b/i, /\btransit(?:ing|ed|s)?\b/i, /\bcrossing the\b/i, /\bover the (?:atlantic|pacific|med|mediterranean|north sea|gulf)\b/i,
@@ -163,24 +163,29 @@ export const MOVEMENT_NEAR_CHARS = 150;
 /** An exercise sortie is not lift toward a command — tankers dragging a
  *  B-52 through GLOBAL THUNDER are support to a training event. Read, said in
  *  the diag, never counted. */
-const EXERCISE = /\bexercis(?:e|es|ing)\b/i;
+export const EXERCISE = /\bexercis(?:e|es|ing)\b/i;
 /** A combat type named BEFORE the only lift token, when that token is the
  *  generic "tanker" / "airlifter": "F-16 FIGHTER JETS HAVE RETURNED TO SHEMYA
  *  … tankers airborne" is a fighter move with tanker support, not lift (the
  *  2026-11-04 diag — the post still matched after the proximity rule because
  *  "tankers" and "airborne" sat together at its tail). A designated tanker
  *  (KC-46) named anywhere still counts: that is a spotter tracking the jets. */
-const COMBAT_TYPE = /\b(?:F-?(?:15|16|18|22|35)|B-?(?:1|2|21|52)|EA-?18|A-?10|E-?3|E-?7|RC-?135|Su-?\d{2}|MiG-?\d{2}|J-?\d{2})[A-Z]{0,2}s?\b|\bfighters?\b|\bbombers?\b/i;
-const AWAY = /\b(?:return(?:ing|ed|s)?\s+(?:home|stateside|to\s+(?:conus|the\s+(?:us|states)|base|home))|RTB|heading\s+(?:home|back)|homebound|back\s+(?:to|towards?)\s+(?:conus|the\s+(?:us|states)|home|base|europe)|rotating\s+home|redeploy(?:ing|ed)?\s+(?:home|back))\b/i;
-const ORIGIN_CUE = /\b(?:from|out of|departed|departing|leaving|left|launched from|took off from|ex)\s+(?:the\s+)?$/i;
+export const COMBAT_TYPE = /\b(?:F-?(?:15|16|18|22|35)|B-?(?:1|2|21|52)|EA-?18|A-?10|E-?3|E-?7|RC-?135|Su-?\d{2}|MiG-?\d{2}|J-?\d{2})[A-Z]{0,2}s?\b|\bfighters?\b|\bbombers?\b/i;
+export const AWAY = /\b(?:return(?:ing|ed|s)?\s+(?:home|stateside|to\s+(?:conus|the\s+(?:us|states)|base|home))|RTB|heading\s+(?:home|back)|homebound|back\s+(?:to|towards?)\s+(?:conus|the\s+(?:us|states)|home|base|europe)|rotating\s+home|redeploy(?:ing|ed)?\s+(?:home|back))\b/i;
+export const ORIGIN_CUE = /\b(?:from|out of|departed|departing|leaving|left|launched from|took off from|ex)\s+(?:the\s+)?$/i;
 // An origin clause: the cue, a capitalised place, an optional base word and
 // an optional ", Country" / "in Country" qualifier. Case-sensitive on the
 // place so "from there" or "out of fuel" never strip anything.
 const ORIGIN_CLAUSE = /\b(?:[Ff]rom|[Oo]ut of|[Dd]eparted|[Dd]eparting|[Ll]eaving|[Ll]aunched from|[Tt]ook off from)\s+(?:the\s+)?(?:RAF\s+)?[A-Z][\w'’.-]*(?:\s+[A-Z][\w'’.-]*){0,2}(?:\s+(?:Air Force Base|Air Base|Base|AFB|AB|NAS|Air Station|Airport))?(?:\s*,\s*[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?|\s+in\s+(?:the\s+)?[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)?/g;
-const DEST_CUE = /\b(?:to|into|for|toward|towards|at|in|bound for|arriv(?:ed|ing|al)\s+(?:at|in)|landed\s+(?:at|in)|landing\s+(?:at|in)|inbound\s+(?:to|for)?|on the ground at|on the ramp at|staging (?:at|in|out of)|heading (?:to|for|toward|towards))\s+(?:the\s+)?$/i;
+export const DEST_CUE = /\b(?:to|into|for|toward|towards|at|in|bound for|arriv(?:ed|ing|al)\s+(?:at|in)|landed\s+(?:at|in)|landing\s+(?:at|in)|inbound\s+(?:to|for)?|on the ground at|on the ramp at|staging (?:at|in|out of)|heading (?:to|for|toward|towards))\s+(?:the\s+)?$/i;
 
-interface PlaceDef { name: string; aor: Aor; rx: RegExp; icao?: string; mine?: boolean }
-const escapeRx = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+export interface PlaceDef { name: string; aor: Aor; rx: RegExp; icao?: string; mine?: boolean }
+export const escapeRx = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** A place for a cue grammar's own list (lib/cueGrammar): the same shape and
+ *  matching rule as the catalogue's entries; the ICAO is the first 4-capital form. */
+export function makePlace(name: string, aor: Aor, forms: string[], icao?: string): PlaceDef {
+  return { name, aor, icao: icao ?? forms.find((f) => /^[A-Z]{4}$/.test(f)), rx: new RegExp(`\\b(?:${forms.map(escapeRx).join("|")})\\b`, "i") };
+}
 /** The short name a spotter uses for a field: "Al Udeid AB, Qatar" → "Al Udeid". */
 function shortName(label: string): string {
   return label.replace(/\s*,.*$/, "").replace(/\b(?:AFB|AB|JB|NAS|NS|RAF|Field|Intl|International|Airport|Air Base|Airbase)\b/g, "").replace(/\(.*?\)/g, "").replace(/\s+/g, " ").trim();
@@ -255,7 +260,7 @@ export function placesWithOwn(own: OwnPlace[] | undefined): PlaceDef[] {
   return defs;
 }
 
-const REGION_AOR: [RegExp, Aor][] = [
+export const REGION_AOR: [RegExp, Aor][] = [
   [/\b(?:middle east|persian gulf|the gulf|arabian gulf|red sea|hormuz|arabian sea|gulf of oman|levant|gulf region|centcom|the sandbox|the desert|qeshm|bandar abbas)\b/i, "CENTCOM"],
   [/\b(?:indo-pacific|western pacific|pacific|south china sea|taiwan strait|korean peninsula|east china sea|first island chain|indopacom|pacom)\b/i, "INDOPACOM"],
   [/\b(?:europe|baltic|black sea|eastern flank|mediterranean|the med|arctic|nordic|eucom|usafe)\b/i, "EUCOM"],
@@ -291,13 +296,13 @@ export function airframesIn(text: string): AirframeDef[] {
 }
 
 /** The number stated just before an airframe token ("6x KC-135", "six tankers", "a dozen C-17s"), else null. */
-export function statedCount(text: string, airframes: AirframeDef[]): number | null {
+export function statedCount(text: string, airframes: Pick<AirframeDef, "rx" | "generic">[]): number | null {
   // Per TYPE the largest count stated before any of its mentions; across
   // designated types the counts ADD — "five KC-46A … and one KC-135R" is six
   // tankers (the 2026-11-04 diag read five). The generic "tanker" is an alias
   // of whatever type the post names, so it counts only when no designated
   // type carries a number.
-  const perType = (a: AirframeDef): number | null => {
+  const perType = (a: Pick<AirframeDef, "rx" | "generic">): number | null => {
     let best: number | null = null;
     // Every mention of the type, not the first: "Big C-17 wave … a dozen
     // Globemasters" states the count before the second alias.
