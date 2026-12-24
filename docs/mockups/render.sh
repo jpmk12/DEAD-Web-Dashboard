@@ -40,3 +40,8 @@ shot moon-options.html       moon-options.png       1280,2720 1.5   # lunar illu
 shot newsletter-review.html newsletter-review.png 1280,2200 2   # interactive; the shot is option A
 shot glance-review.html'#rightnow' glance-review.png 1280,2600 2   # Right Now option A; other pages via #findings #page #plan
 shot glance-v2.html'#page' glance-v2-page.png 1320,4700 2   # start-over redesign; other pages #sections #rightnow #plan
+shot themes-v2.html'#why'    themes-v2-why.png    1280,1420 1   # themes → cue detectors: diagnosis
+shot themes-v2.html'#board'  themes-v2-board.png  1280,1620 1   # the cue board (OSINT › Feeds)
+shot themes-v2.html'#bridge' themes-v2-bridge.png 1280,1700 1   # tanker-bridge detector page
+shot themes-v2.html'#bomber' themes-v2-bomber.png 1280,1310 1   # bomber-movement detector page
+shot themes-v2.html'#edit'   themes-v2-edit.png   1280,1590 1   # templates + editor

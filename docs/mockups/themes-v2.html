@@ -1,0 +1,834 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cue detectors</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #050914; --panel: #0d1424; --line: #1e293b; --line2: #273449;
+    --fg: #e2e8f0; --mute: #94a3b8; --dim: #64748b; --faint: #475569;
+    --sky: #7dd3fc; --amber: #fbbf24; --red: #f87171; --emerald: #34d399; --violet: #c4b5fd; --orange: #fb923c;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 13px/1.5 Inter, system-ui, sans-serif; padding-block: 28px 72px; padding-inline: 16px; }
+  .wrap { max-width: 1240px; margin: 0 auto; display: grid; gap: 22px; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: -.01em; text-wrap: balance; }
+  h2 { font-size: 17px; margin: 0; text-wrap: balance; }
+  h3 { font-size: 13.5px; margin: 0; }
+  p { margin: 0; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  .mono { font-family: "JetBrains Mono", ui-monospace, monospace; }
+  .mute { color: var(--mute); } .dim { color: var(--dim); } .faint { color: var(--faint); }
+  .lede { color: var(--mute); max-width: 92ch; margin-top: 6px; }
+  .lede b { color: var(--fg); }
+  .k { font-size: 10px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; color: var(--dim); }
+  .card { background: rgba(15,23,42,.55); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; min-width: 0; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 14px; }
+  @media (max-width: 960px) { .grid3 { grid-template-columns: 1fr 1fr; } }
+  @media (max-width: 760px) { .grid2, .grid3 { grid-template-columns: 1fr; } }
+  .split-phone { grid-template-columns: auto minmax(0,1fr); align-items: start; }
+  .split-phone > * { min-width: 0; }
+  .split-a { grid-template-columns: minmax(0,1.35fr) minmax(0,1fr); }
+  .split-b { grid-template-columns: minmax(0,1.2fr) minmax(0,1fr); }
+  @media (max-width: 860px) { .split-phone, .split-a, .split-b { grid-template-columns: minmax(0,1fr); } }
+  ul.tight { margin: 4px 0 0; padding-left: 18px; color: var(--mute); }
+  ul.tight li { margin: 4px 0; }
+  ul.tight b { color: var(--fg); font-weight: 600; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 12px; }
+  th { text-align: left; font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); font-weight: 800; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  td { padding: 7px 8px; border-bottom: 1px solid #141d2e; vertical-align: top; color: #cbd5e1; }
+  td b { color: var(--fg); }
+
+  .tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+  .tab { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 9px 14px; text-align: left; min-width: 0; }
+  .tab b { display: block; font-size: 13px; }
+  .tab span { display: block; font-size: 11px; color: var(--dim); }
+  .tab[aria-selected="true"] { border-color: var(--emerald); background: rgba(52,211,153,.08); }
+  .pane { display: grid; gap: 16px; }
+  .wrap > *, .pane > * { min-width: 0; }
+
+  /* app replica */
+  .app { background: #050914; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+  .appbar { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: #070c18; flex-wrap: wrap; }
+  .logo { width: 22px; height: 22px; border-radius: 6px; border: 1px solid #134e4a; background: #04211d; display: grid; place-items: center; color: var(--emerald); font-size: 9px; }
+  .appname { font-weight: 800; letter-spacing: .14em; font-size: 12px; }
+  .navrow { display: flex; gap: 18px; padding: 8px 16px 0; border-bottom: 1px solid var(--line); font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--dim); overflow-x: auto; }
+  .navrow span { padding-bottom: 8px; white-space: nowrap; }
+  .navrow .on { color: var(--emerald); border-bottom: 2px solid var(--emerald); }
+  .subnav { display: flex; gap: 6px; padding: 10px 16px 0; flex-wrap: wrap; }
+  .pill { font-size: 11px; border: 1px solid var(--line2); border-radius: 999px; padding: 3px 11px; color: var(--mute); background: #0a1120; white-space: nowrap; }
+  .pill.on { color: #e0f2fe; border-color: #0369a1; background: rgba(14,165,233,.12); }
+  .appbody { padding: 16px; display: grid; gap: 14px; }
+  .sbtn { border: 1px solid var(--line2); border-radius: 7px; padding: 3px 9px; font-size: 11px; color: #e2e8f0; background: #0a1120; white-space: nowrap; }
+  .sbtn.go { background: #0e7490; border-color: #0e7490; color: #ecfeff; }
+  .door { font-size: 11px; font-weight: 700; color: var(--sky); white-space: nowrap; }
+
+  /* the ladder badges */
+  .b { display: inline-block; font-size: 9.5px; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; padding: 2px 7px; border-radius: 5px; white-space: nowrap; line-height: 1.5; }
+  .b-conf { color: #fecaca; background: rgba(248,113,113,.16); border: 1px solid rgba(248,113,113,.55); }
+  .b-corr { color: #fde68a; background: rgba(251,191,36,.14); border: 1px solid rgba(251,191,36,.5); }
+  .b-lead { color: #bae6fd; background: rgba(56,189,248,.1); border: 1px solid rgba(56,189,248,.4); }
+  .b-quiet { color: #94a3b8; background: rgba(100,116,139,.1); border: 1px solid rgba(100,116,139,.35); }
+  .b-unk { color: #cbd5e1; background: transparent; border: 1px dashed #64748b; }
+  .b-rout { color: #c4b5fd; background: rgba(167,139,250,.1); border: 1px solid rgba(167,139,250,.35); }
+  .tag { display: inline-block; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line2); color: var(--mute); white-space: nowrap; }
+  .tier-s { color: #a7f3d0; border-color: rgba(52,211,153,.4); }
+  .tier-a { color: #bae6fd; border-color: rgba(56,189,248,.35); }
+  .tier-g { color: #94a3b8; }
+  .tier-w { color: #ddd6fe; border-color: rgba(167,139,250,.4); }
+
+  /* highlighted tokens inside posts */
+  mark { background: none; padding: 0 1px; border-radius: 3px; }
+  .t-asset { color: #fde68a; box-shadow: inset 0 -2px 0 rgba(251,191,36,.6); }
+  .t-move { color: #a5f3fc; box-shadow: inset 0 -2px 0 rgba(34,211,238,.55); }
+  .t-place { color: #c4b5fd; box-shadow: inset 0 -2px 0 rgba(167,139,250,.6); }
+  .t-count { color: #fecaca; box-shadow: inset 0 -2px 0 rgba(248,113,113,.5); }
+  .t-not { color: #94a3b8; text-decoration: line-through; text-decoration-color: #f87171; }
+
+  /* precursor board */
+  .pboard { display: grid; grid-template-columns: 150px repeat(7, minmax(0,1fr)); gap: 0; font-size: 11px; min-width: 760px; }
+  .pboard > div { padding: 7px 6px; border-bottom: 1px solid #141d2e; display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .pboard .h { font-size: 9.5px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--dim); justify-content: center; text-align: center; }
+  .pboard .cmd { font-weight: 700; }
+  .cell { justify-content: center; }
+  .dot { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; font-size: 9px; font-weight: 800; }
+  .d-conf { background: rgba(248,113,113,.22); border: 1px solid #f87171; color: #fecaca; }
+  .d-corr { background: rgba(251,191,36,.18); border: 1px solid #fbbf24; color: #fde68a; }
+  .d-lead { background: rgba(56,189,248,.12); border: 1px solid #38bdf8; color: #bae6fd; }
+  .d-q { background: #0b1222; border: 1px solid #1e293b; color: #334155; }
+  .d-unk { background: transparent; border: 1px dashed #475569; color: #64748b; }
+
+  /* cue rows */
+  .cue { display: grid; grid-template-columns: 118px minmax(0,1fr) 210px; gap: 14px; padding: 12px 4px; border-bottom: 1px solid #141d2e; align-items: start; }
+  @media (max-width: 860px) { .cue { grid-template-columns: 1fr; gap: 6px; } }
+  .cue h3 { font-size: 13.5px; }
+  .cue .why { color: #cbd5e1; margin-top: 3px; }
+  .cue .meta { font-size: 11px; color: var(--dim); margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px 10px; }
+  .legs { display: grid; gap: 4px; font-size: 11px; }
+  .leg { display: flex; gap: 6px; align-items: center; }
+  .leg i { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; font-style: normal; }
+  .ok { background: #34d399; } .warn { background: #fbbf24; } .bad { background: #f87171; } .none { border: 1px dashed #64748b; }
+
+  /* post cards */
+  .post { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: #0a1120; display: grid; gap: 5px; min-width: 0; }
+  .post .who { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 11px; color: var(--dim); }
+  .post .who b { color: #e2e8f0; font-size: 12px; }
+  .post .txt { color: #e2e8f0; overflow-wrap: anywhere; }
+  .post .read { font-size: 11px; color: var(--mute); font-family: "JetBrains Mono", monospace; overflow-wrap: anywhere; }
+  .post.dup { opacity: .6; border-style: dashed; }
+  .post.off { opacity: .5; }
+
+  .timeline { display: grid; gap: 10px; position: relative; padding-left: 18px; }
+  .timeline::before { content: ""; position: absolute; left: 5px; top: 4px; bottom: 4px; width: 2px; background: #1e293b; }
+  .tl { position: relative; }
+  .tl::before { content: ""; position: absolute; left: -17px; top: 12px; width: 10px; height: 10px; border-radius: 50%; background: #0b1222; border: 2px solid #38bdf8; }
+  .tl.s::before { border-color: #34d399; } .tl.a::before { border-color: #fbbf24; } .tl.x::before { border-color: #475569; }
+  .tl .when { font-size: 10.5px; color: var(--dim); font-family: "JetBrains Mono", monospace; margin-bottom: 3px; }
+
+  .slot { border: 1px solid var(--line2); border-radius: 12px; padding: 12px; background: #0a1120; display: grid; gap: 8px; min-width: 0; }
+  .slot .chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  .chip { font-size: 11px; border-radius: 6px; padding: 2px 8px; border: 1px solid var(--line2); background: #0d1526; white-space: nowrap; }
+  .chip.a { border-color: rgba(251,191,36,.5); color: #fde68a; }
+  .chip.m { border-color: rgba(34,211,238,.45); color: #a5f3fc; }
+  .chip.p { border-color: rgba(167,139,250,.5); color: #ddd6fe; }
+  .chip.n { border-color: rgba(248,113,113,.4); color: #fca5a5; }
+  .chip.c { border-color: rgba(52,211,153,.4); color: #a7f3d0; }
+  .chip.add { border-style: dashed; color: var(--dim); }
+  .eq { font-family: "JetBrains Mono", monospace; font-size: 11.5px; color: var(--mute); background: #070c18; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; overflow-wrap: anywhere; }
+
+  .bar { height: 6px; border-radius: 3px; background: #1e293b; overflow: hidden; }
+  .bar > i { display: block; height: 100%; }
+  .stat { display: grid; gap: 2px; }
+  .stat b { font-size: 22px; font-variant-numeric: tabular-nums; }
+
+  .phone { width: 390px; max-width: 100%; border: 1px solid var(--line2); border-radius: 30px; padding: 14px 12px 18px; background: #050914; display: grid; gap: 10px; }
+  .phonebar { display: flex; justify-content: space-between; font-size: 11px; color: var(--mute); padding: 0 8px; }
+  .callout { border-left: 3px solid var(--amber); padding: 8px 12px; background: rgba(251,191,36,.06); border-radius: 0 10px 10px 0; color: #e2e8f0; }
+  .callout.sky { border-color: var(--sky); background: rgba(56,189,248,.06); }
+  .callout.red { border-color: var(--red); background: rgba(248,113,113,.06); }
+  .num { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--amber); color: #1c1300; font-size: 10px; font-weight: 800; margin-right: 6px; vertical-align: 1px; flex-shrink: 0; }
+  .phase { display: grid; grid-template-columns: 34px minmax(0,1fr); gap: 12px; padding: 12px 0; border-bottom: 1px solid #141d2e; }
+  .phase .n { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; font-weight: 800; background: rgba(52,211,153,.12); border: 1px solid rgba(52,211,153,.4); color: #6ee7b7; }
+  .dec { display: grid; grid-template-columns: 28px minmax(0,1fr); gap: 10px; padding: 12px 0; border-bottom: 1px solid #141d2e; }
+  .rec { color: #6ee7b7; font-weight: 700; }
+  svg text { font-family: Inter, system-ui, sans-serif; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header style="display:grid;gap:8px">
+  <div class="k">OSINT › Feeds · Themes v2 · plan and mockup · 2026-12-24 · sample data throughout</div>
+  <h1>From word lists to cue detectors: catching the first OSINT signs that something big is coming</h1>
+  <p class="lede">A theme today is a list of words, counted against its own normal. That finds <b>topics</b>. What you asked for is different: the <b>first specific sightings</b>, such as tankers stepping across the Atlantic or bombers landing at Fairford, from the spotters who post them on X, checked against the app's own ADS-B and NOTAM sensors. This page shows why the current design cannot find them, the replacement, and how to build it in five phases. All posts, handles and numbers on this page are invented samples.</p>
+</header>
+
+<nav class="tabs" role="tablist" aria-label="Sections">
+  <button class="tab" role="tab" data-t="why"><b>1 · Why themes miss</b><span>diagnosis from the code</span></button>
+  <button class="tab" role="tab" data-t="board"><b>2 · Cue board</b><span>OSINT › Feeds, desktop</span></button>
+  <button class="tab" role="tab" data-t="bridge"><b>3 · Tanker bridge</b><span>detector page</span></button>
+  <button class="tab" role="tab" data-t="bomber"><b>4 · Bomber movement</b><span>detector page</span></button>
+  <button class="tab" role="tab" data-t="edit"><b>5 · Build a detector</b><span>templates + editor</span></button>
+  <button class="tab" role="tab" data-t="src"><b>6 · Sources</b><span>who feeds the cues</span></button>
+  <button class="tab" role="tab" data-t="phone"><b>7 · Phone + Glance</b><span>where cues surface</span></button>
+  <button class="tab" role="tab" data-t="plan"><b>8 · Build plan</b><span>five phases</span></button>
+  <button class="tab" role="tab" data-t="dec"><b>9 · Decisions</b><span>six for you</span></button>
+</nav>
+
+<!-- ========================================================= 1 WHY -->
+<section class="pane" data-p="why">
+  <div class="card" style="display:grid;gap:12px">
+    <h2>The short answer: a theme counts words, and a first cue is one specific sentence</h2>
+    <p class="mute" style="max-width:92ch">The first sign of a tanker bridge is not a spike in the word "tanker". It is one spotter writing <span class="mono" style="color:#e2e8f0">"4x KC-46 out of Pease, heading east, ETA Lajes"</span>. The current design rates that post <b>single source</b>, learning, and below the surge floor, so the card stays grey. A week later, when every aggregator is reposting it, the word count finally rises and the theme goes amber. By then the cue is news.</p>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <div class="k">What the code does today</div>
+      <ul class="tight">
+        <li><b>A theme is an OR of up to 12 phrases</b> (<span class="mono">lib/themes.ts</span> <span class="mono">themeRegex</span>). Any post with any phrase counts the same. Nothing links an aircraft to a movement or a place.</li>
+        <li><b>It surges only at ≥ 3 posts in a day and ≥ 2× its own normal</b> (<span class="mono">THEME_SURGE_FLOOR</span>, <span class="mono">THEME_SURGE_FACTOR</span>), and a new theme reads "learning" for 7 observed days. One spotter post can never light it.</li>
+        <li><b>Framing grades statements</b> (act, threat, analysis, reversal). "Landed at Fairford" is neither a threat nor an act in that sense, so movement cues land in the wrong bucket.</li>
+        <li><b>It has no geography.</b> The card cannot say "toward CENTCOM", and a tanker bridge is only a bridge because of its waypoints and direction.</li>
+        <li><b>It never asks the sensors.</b> The app already reads military ADS-B (types, a tanker filter), tanker and airlift counts per hub (<span class="mono">tanker:</span>, <span class="mono">mob:</span>), NOTAMs, conflict-zone airspace and GPSJam. Themes use none of them, so a theme cannot be confirmed.</li>
+        <li><b>The "sources" count does count authors</b> (<span class="mono">𝕏 @handle</span>), but ten aggregators reposting one spotter count as ten sources. Corroboration is inflated exactly when it matters.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <div class="k">What the app already knows how to do, but not in themes</div>
+      <ul class="tight">
+        <li><b>The lift-chatter grammar</b> (<span class="mono">lib/mobilityChatter.ts</span>) reads posts as <b>airframe + movement phrase within 150 characters + destination</b>, rejects oil tankers, exercises and fighter moves with tanker support, and places the post in a command by where it is going. It is the right engine, but it is fixed to U.S. lift and tankers, and it explicitly <b>skips bombers</b> (<span class="mono">COMBAT_TYPE</span>).</li>
+        <li><b>The I&amp;W ladder</b> (dormant → watching → active → confirmed, own-source caps at watching) is the right state model. Themes use a volume model instead.</li>
+        <li><b>Military ADS-B</b> already carries type codes. B52, B1, B2, K35R and KC46 are all readable today; the hub series count tankers near your hubs.</li>
+      </ul>
+      <div class="callout sky" style="margin-top:12px">The fix is mostly <b>assembly</b>: generalise the chatter grammar into detectors anyone can define, swap volume for a ladder that starts at one specific post, and attach the sensors you already run.</div>
+    </div>
+  </div>
+
+  <div class="card" style="display:grid;gap:10px">
+    <div class="k">The same morning, read both ways · sample</div>
+    <div class="scroll">
+    <table>
+      <thead><tr><th>Post (author)</th><th>Theme "Tanker activity" today</th><th>Tanker-bridge detector</th></tr></thead>
+      <tbody>
+        <tr><td><b>@rampwatch_ne</b> · "<mark class="t-count">4x</mark> <mark class="t-asset">KC-46</mark> <mark class="t-move">departed</mark> Pease, <mark class="t-move">heading east</mark>, filed for <mark class="t-place">Lajes</mark>"</td><td>1 match · single source · learning · grey</td><td><span class="b b-lead">Lead</span> Atlantic chain, waypoint 1 → 2 · 4 tankers · spotter tier</td></tr>
+        <tr><td><b>@MaritimeDaily</b> · "Oil <mark class="t-not">tanker</mark> seized near Hormuz"</td><td>counted, same weight as the post above</td><td>refused: vessel context</td></tr>
+        <tr><td><b>@USAFHeritage</b> · "On this day the first <mark class="t-not">KC-135</mark> flew"</td><td>counted</td><td>refused: history phrase, no movement</td></tr>
+        <tr><td><b>@azores_spotter</b> · "<mark class="t-asset">KC-46</mark>s on the ramp at <mark class="t-place">Lajes</mark>, <mark class="t-count">3</mark> more inbound"</td><td>2 matches · 2 sources · still below the surge floor</td><td><span class="b b-corr">Corroborated</span> two spotters, consecutive waypoints, 6 h apart</td></tr>
+        <tr><td>ADS-B: K35R / KC46 near Lajes, 5 in the last 6 h vs normal 0.8</td><td>not read</td><td><span class="b b-conf">Confirmed</span> sensor agrees with the chatter</td></tr>
+        <tr><td>Eleven aggregators repost the Lajes photo by 1600Z</td><td>finally SURGE ×3, two days late</td><td>shown as 11 copies of one sighting, adds nothing</td></tr>
+      </tbody>
+    </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="k">And the pool itself</div>
+    <p class="mute" style="max-width:92ch;margin-top:6px">The last chatter check read <b>1,946 items</b> and found <b>3</b> real lift posts. Your X lists are mostly news aggregators, and aggregators are late by definition. No detector design fixes a pool with no spotters in it, so this plan adds a <b>Sources</b> view (tab 6) that shows which detectors are blind and recommends handles from the people who are already posting designators and callsigns in your feeds.</p>
+  </div>
+</section>
+
+<!-- ========================================================= 2 BOARD -->
+<section class="pane" data-p="board" hidden>
+  <div class="app">
+    <div class="appbar"><div class="logo">DE</div><div class="appname">DEAD</div><span class="dim" style="font-size:11px">· OSINT</span></div>
+    <div class="navrow"><span>Glance</span><span>News</span><span class="on">OSINT</span><span>Economy</span><span>Weather</span><span>Calendar</span><span>Email</span><span>Docs</span><span>Tools</span></div>
+    <div class="subnav"><span class="pill">Commands</span><span class="pill on">Feeds</span><span class="pill">Sources</span></div>
+    <div class="appbody">
+
+      <div style="display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 14px">
+        <h2 style="font-size:16px">Early cues <span class="dim" style="font-weight:500;font-size:12px">· what spotters and your sensors are seeing before it is news</span></h2>
+        <span class="dim" style="font-size:11px;margin-left:auto">pool 1,946 items · 9 spotter handles · ADS-B live · read 0612Z</span>
+        <button class="sbtn">＋ Detector</button>
+      </div>
+
+      <div class="card" style="padding:12px 14px;display:grid;gap:8px">
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:baseline">
+          <div class="k">Precursor board · last 72 h</div>
+          <span class="dim" style="font-size:11px">a command lights when several <b style="color:#e2e8f0">different kinds</b> of cue appear there; one loud cue is not a pattern</span>
+        </div>
+        <div class="scroll">
+        <div class="pboard">
+          <div class="h" style="justify-content:flex-start">Command</div>
+          <div class="h">Tanker bridge</div><div class="h">Bombers</div><div class="h">Fighter drag</div><div class="h">Airlift flow</div><div class="h">ISR orbit</div><div class="h">Airspace / NOTAM</div><div class="h">Drawdown</div>
+
+          <div class="cmd"><span class="b b-corr">3 of 7</span> CENTCOM</div>
+          <div class="cell"><span class="dot d-conf" title="Confirmed">C</span></div>
+          <div class="cell"><span class="dot d-corr" title="Corroborated">2</span></div>
+          <div class="cell"><span class="dot d-lead" title="Lead">1</span></div>
+          <div class="cell"><span class="dot d-q"></span></div>
+          <div class="cell"><span class="dot d-q"></span></div>
+          <div class="cell"><span class="dot d-q"></span></div>
+          <div class="cell"><span class="dot d-q"></span></div>
+
+          <div class="cmd"><span class="b b-lead">1 of 7</span> EUCOM</div>
+          <div class="cell"><span class="dot d-q"></span></div>
+          <div class="cell"><span class="dot d-lead" title="Routine BTF rotation">R</span></div>
+          <div class="cell"><span class="dot d-q"></span></div>
+          <div class="cell"><span class="dot d-q"></span></div>
+          <div class="cell"><span class="dot d-lead">1</span></div>
+          <div class="cell"><span class="dot d-q"></span></div>
+          <div class="cell"><span class="dot d-q"></span></div>
+
+          <div class="cmd"><span class="b b-quiet">0 of 7</span> INDOPACOM</div>
+          <div class="cell"><span class="dot d-q"></span></div>
+          <div class="cell"><span class="dot d-q"></span></div>
+          <div class="cell"><span class="dot d-q"></span></div>
+          <div class="cell"><span class="dot d-q"></span></div>
+          <div class="cell"><span class="dot d-unk" title="No spotter covers the Pacific">?</span></div>
+          <div class="cell"><span class="dot d-q"></span></div>
+          <div class="cell"><span class="dot d-q"></span></div>
+
+          <div class="cmd"><span class="b b-unk">No data</span> AFRICOM</div>
+          <div class="cell"><span class="dot d-unk">?</span></div><div class="cell"><span class="dot d-unk">?</span></div><div class="cell"><span class="dot d-unk">?</span></div><div class="cell"><span class="dot d-unk">?</span></div><div class="cell"><span class="dot d-unk">?</span></div><div class="cell"><span class="dot d-q"></span></div><div class="cell"><span class="dot d-q"></span></div>
+        </div>
+        </div>
+        <div class="dim" style="font-size:11px;display:flex;flex-wrap:wrap;gap:4px 14px">
+          <span><span class="dot d-conf" style="display:inline-grid;width:14px;height:14px;vertical-align:-3px"></span> confirmed by a sensor</span>
+          <span><span class="dot d-corr" style="display:inline-grid;width:14px;height:14px;vertical-align:-3px"></span> ≥ 2 independent authors</span>
+          <span><span class="dot d-lead" style="display:inline-grid;width:14px;height:14px;vertical-align:-3px"></span> one specific sighting</span>
+          <span><span class="dot d-unk" style="display:inline-grid;width:14px;height:14px;vertical-align:-3px"></span> blind: no source covers it, never "quiet"</span>
+          <span>R = routine (announced rotation), shown but not counted</span>
+        </div>
+      </div>
+
+      <div class="card" style="padding:4px 14px">
+        <div class="cue">
+          <div><span class="b b-conf">Confirmed</span><div class="dim" style="font-size:10.5px;margin-top:6px">since 0410Z · 26 h ago first lead</div></div>
+          <div>
+            <h3>Tanker bridge · Atlantic chain → CENTCOM</h3>
+            <p class="why">Tankers reported at <b>3 consecutive waypoints</b> in 26 h (Pease → Lajes → Souda), moving east; ADS-B shows <b>5 tankers near Lajes</b> against a normal of 0.8. Two fighter drags ride the same chain.</p>
+            <div class="meta"><span>4 spotters · 1 analyst · 14 reposts folded</span><span>≈ 9 KC-46 / KC-135 stated</span><span class="door">open detector →</span></div>
+          </div>
+          <div class="legs">
+            <div class="leg"><i class="ok"></i>Chatter: 3 of 5 waypoints</div>
+            <div class="leg"><i class="bad"></i>ADS-B tankers: ×6 normal at Lajes</div>
+            <div class="leg"><i class="warn"></i>Hub series: Souda tanker 4 (normal 1)</div>
+            <div class="leg"><i class="none"></i>NOTAM / altitude reservation: not read</div>
+          </div>
+        </div>
+
+        <div class="cue">
+          <div><span class="b b-corr">Corroborated</span><div class="dim" style="font-size:10.5px;margin-top:6px">since 0230Z</div></div>
+          <div>
+            <h3>Bomber movement · U.S. · toward CENTCOM</h3>
+            <p class="why"><b>B-1B ×4</b> reported landing at <b>Diego Garcia</b> by two spotters 3 h apart. No announced Bomber Task Force for Diego Garcia this month, so this is <b>not</b> filed as routine.</p>
+            <div class="meta"><span>2 spotters · 3 reposts folded</span><span>ADS-B: no B1 seen (bombers often fly dark; absence is not evidence)</span><span class="door">open detector →</span></div>
+          </div>
+          <div class="legs">
+            <div class="leg"><i class="ok"></i>Chatter: 2 authors, same field</div>
+            <div class="leg"><i class="none"></i>ADS-B bombers: none seen</div>
+            <div class="leg"><i class="warn"></i>Tanker bridge in same command: confirmed</div>
+            <div class="leg"><i class="ok"></i>No announced rotation found</div>
+          </div>
+        </div>
+
+        <div class="cue">
+          <div><span class="b b-lead">Lead</span><div class="dim" style="font-size:10.5px;margin-top:6px">0548Z · 25 min ago</div></div>
+          <div>
+            <h3>Fighter drag · F-15E · toward CENTCOM</h3>
+            <p class="why">One spotter: <span class="mono" style="font-size:11.5px">"COBRA 41 flight, 6x F-15E with 2 KC-46, oceanic past Gander, eastbound"</span>. One author so far.</p>
+            <div class="meta"><span>1 spotter · tier S</span><span class="door">open detector →</span></div>
+          </div>
+          <div class="legs">
+            <div class="leg"><i class="warn"></i>Chatter: 1 author</div>
+            <div class="leg"><i class="none"></i>ADS-B: F15 not in the mil feed</div>
+            <div class="leg"><i class="ok"></i>Rides a confirmed tanker bridge</div>
+          </div>
+        </div>
+
+        <div class="cue">
+          <div><span class="b b-rout">Routine</span><div class="dim" style="font-size:10.5px;margin-top:6px">since 18 Dec</div></div>
+          <div>
+            <h3>Bomber movement · U.S. · EUCOM</h3>
+            <p class="why">B-52H ×4 at Fairford, <b>matched to an announced Bomber Task Force</b> rotation (USAFE public release 16 Dec). Shown, never counted toward the precursor board.</p>
+            <div class="meta"><span>6 authors · 1 official</span><span class="door">open detector →</span></div>
+          </div>
+          <div class="legs">
+            <div class="leg"><i class="ok"></i>ADS-B: B52 ×2 seen</div>
+            <div class="leg"><i class="ok"></i>Announced: BTF 25-1</div>
+          </div>
+        </div>
+
+        <div class="cue" style="border-bottom:none">
+          <div><span class="b b-unk">Blind</span></div>
+          <div>
+            <h3>ISR orbit · INDOPACOM</h3>
+            <p class="why">None of your sources posts Pacific ISR sightings, and the mil ADS-B feed holds no RC-135 or P-8 there today. <b>This is not quiet.</b></p>
+            <div class="meta"><span class="door">find sources for this →</span></div>
+          </div>
+          <div class="legs"><div class="leg"><i class="none"></i>0 sources cover it</div></div>
+        </div>
+      </div>
+
+      <details class="card" style="padding:10px 14px">
+        <summary class="mute" style="cursor:pointer;font-size:12px">Keyword watches (your 6 old themes, kept as simple watches) ▾</summary>
+      </details>
+    </div>
+  </div>
+
+  <div class="grid3">
+    <div class="card"><div class="k">The state is a ladder, not a volume</div><p class="mute" style="margin-top:6px"><b style="color:#e2e8f0">Lead</b> on the first specific post (asset + movement + place). <b style="color:#e2e8f0">Corroborated</b> on a second independent author. <b style="color:#e2e8f0">Confirmed</b> only when a sensor agrees. A cue never needs a week of learning to appear; the normal only says <i>how unusual</i> it is.</p></div>
+    <div class="card"><div class="k">Copies are folded</div><p class="mute" style="margin-top:6px">A repost, a quote of the same post, or near-identical text is shown as "14 reposts folded" and adds nothing. Only distinct people who say they saw it count, and a spotter counts more than an aggregator.</p></div>
+    <div class="card"><div class="k">Routine is said, not hidden</div><p class="mute" style="margin-top:6px">Announced bomber rotations and named exercises are filed as <b style="color:#e2e8f0">Routine</b>: still listed, never counted. An unannounced move to the same field is what stands out.</p></div>
+  </div>
+</section>
+
+<!-- ========================================================= 3 BRIDGE -->
+<section class="pane" data-p="bridge" hidden>
+  <div class="app">
+    <div class="appbar"><div class="logo">DE</div><div class="appname">DEAD</div><span class="dim" style="font-size:11px">· OSINT › Feeds › Early cues › Tanker bridge</span></div>
+    <div class="appbody">
+      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+        <span class="b b-conf" style="font-size:11px">Confirmed</span>
+        <h2>Tanker bridge · Atlantic chain → CENTCOM</h2>
+        <span class="dim" style="font-size:11px;margin-left:auto">first lead 23 Dec 0412Z · confirmed 24 Dec 0410Z · read 0612Z</span>
+      </div>
+      <p style="color:#cbd5e1;max-width:100ch">Tankers have been reported at <b>three consecutive waypoints</b> of the Atlantic chain in 26 hours, all moving east, by <b>four independent spotters</b>. Military ADS-B shows <b>5 tankers near Lajes</b> in the last 6 hours against a normal of 0.8 for this weekday. A bridge like this usually precedes fighter and airlift flow into the command within 24–72 hours.</p>
+
+      <div class="card" style="display:grid;gap:10px">
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:baseline"><div class="k">The chain · schematic, not to scale</div><span class="dim" style="font-size:11px">filled = reported by chatter · ring = ADS-B above normal · arrows = stated direction</span></div>
+        <div class="scroll">
+        <svg viewBox="0 0 1120 210" width="100%" style="min-width:760px;display:block" role="img" aria-label="Atlantic tanker bridge waypoints">
+          <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#fbbf24"/></marker></defs>
+          <line x1="90" y1="96" x2="1030" y2="96" stroke="#1e293b" stroke-width="6" stroke-linecap="round"/>
+          <line x1="90" y1="96" x2="610" y2="96" stroke="#fbbf24" stroke-width="3" marker-end="url(#ar)"/>
+          <line x1="610" y1="96" x2="1030" y2="96" stroke="#fbbf24" stroke-width="2" stroke-dasharray="5 6" opacity=".55"/>
+          <!-- waypoints -->
+          <g><circle cx="90" cy="96" r="15" fill="#fbbf24" fill-opacity=".25" stroke="#fbbf24" stroke-width="2"/><text x="90" y="62" fill="#e2e8f0" font-size="13" font-weight="700" text-anchor="middle">CONUS east</text><text x="90" y="138" fill="#94a3b8" font-size="11" text-anchor="middle">Pease · McGuire · Bangor</text><text x="90" y="156" fill="#fde68a" font-size="11" text-anchor="middle">23 Dec 0412Z · 4 KC-46</text></g>
+          <g><circle cx="350" cy="96" r="15" fill="#fbbf24" fill-opacity=".25" stroke="#fbbf24" stroke-width="2"/><circle cx="350" cy="96" r="24" fill="none" stroke="#f87171" stroke-width="2"/><text x="350" y="62" fill="#e2e8f0" font-size="13" font-weight="700" text-anchor="middle">Mid-Atlantic</text><text x="350" y="138" fill="#94a3b8" font-size="11" text-anchor="middle">Lajes · Shannon · Prestwick</text><text x="350" y="156" fill="#fde68a" font-size="11" text-anchor="middle">23 Dec 1030Z · 2 spotters</text><text x="350" y="174" fill="#fca5a5" font-size="11" text-anchor="middle">ADS-B 5 vs 0.8</text></g>
+          <g><circle cx="610" cy="96" r="15" fill="#fbbf24" fill-opacity=".25" stroke="#fbbf24" stroke-width="2"/><text x="610" y="62" fill="#e2e8f0" font-size="13" font-weight="700" text-anchor="middle">Mediterranean</text><text x="610" y="138" fill="#94a3b8" font-size="11" text-anchor="middle">Souda · Sigonella · Morón · Rota</text><text x="610" y="156" fill="#fde68a" font-size="11" text-anchor="middle">24 Dec 0350Z · 1 spotter</text><text x="610" y="174" fill="#fcd34d" font-size="11" text-anchor="middle">hub series 4 vs 1</text></g>
+          <g><circle cx="820" cy="96" r="13" fill="#0b1222" stroke="#475569" stroke-width="2" stroke-dasharray="3 3"/><text x="820" y="62" fill="#94a3b8" font-size="13" font-weight="700" text-anchor="middle">East Med</text><text x="820" y="138" fill="#64748b" font-size="11" text-anchor="middle">Akrotiri · Incirlik</text><text x="820" y="156" fill="#64748b" font-size="11" text-anchor="middle">nothing reported yet</text></g>
+          <g><circle cx="1030" cy="96" r="13" fill="#0b1222" stroke="#475569" stroke-width="2" stroke-dasharray="3 3"/><text x="1030" y="62" fill="#94a3b8" font-size="13" font-weight="700" text-anchor="middle">Gulf</text><text x="1030" y="138" fill="#64748b" font-size="11" text-anchor="middle">Al Udeid · PSAB · Al Dhafra · OJMS</text><text x="1030" y="156" fill="#64748b" font-size="11" text-anchor="middle">end of chain</text></g>
+        </svg>
+        </div>
+        <p class="dim" style="font-size:11px">Chains are data, editable: Atlantic (above), Pacific (Travis / Fairchild → Hickam → Guam / Wake → Kadena / Yokota), Indian Ocean (→ Diego Garcia), and a Europe-internal chain. A bridge is called when tankers are reported or seen at <b>≥ 2 consecutive waypoints within 72 h</b>, moving toward the same end.</p>
+      </div>
+
+      <div class="grid2 split-a">
+        <div class="card" style="display:grid;gap:10px">
+          <div style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap"><div class="k">Evidence, oldest first</div><span class="dim" style="font-size:11px">yellow = aircraft · cyan = movement · violet = place · red = stated count</span></div>
+          <div class="timeline">
+            <div class="tl s"><div class="when">23 Dec 0412Z · waypoint 1</div>
+              <div class="post"><div class="who"><b>@rampwatch_ne</b><span class="tag tier-s">spotter</span><span>original · 88% of their posts carry a designator</span></div>
+                <div class="txt">"<mark class="t-count">4x</mark> <mark class="t-asset">KC-46</mark> <mark class="t-move">departed</mark> <mark class="t-place">Pease</mark> this morning, <mark class="t-move">heading east</mark>, filed for <mark class="t-place">Lajes</mark>. Callsigns <mark class="t-asset">GOLD 51–54</mark>."</div>
+                <div class="read">read: KC-46 ×4 · origin Pease (KPSM) · destination Lajes (LPLA) → waypoint 1→2 · toward</div></div></div>
+            <div class="tl s"><div class="when">23 Dec 1030Z · waypoint 2</div>
+              <div class="post"><div class="who"><b>@azores_spotter</b><span class="tag tier-s">spotter</span><span>original · photo</span></div>
+                <div class="txt">"Busy ramp at <mark class="t-place">Lajes</mark>: <mark class="t-asset">KC-46</mark>s <mark class="t-move">on the ramp</mark>, <mark class="t-count">3</mark> more <mark class="t-move">inbound</mark>."</div>
+                <div class="read">read: KC-46 · at Lajes (LPLA) · waypoint 2 · stated 3 more</div></div></div>
+            <div class="tl s"><div class="when">23 Dec 1112Z · waypoint 2</div>
+              <div class="post"><div class="who"><b>@milradar_eu</b><span class="tag tier-s">spotter</span><span>ADS-B tracker account</span></div>
+                <div class="txt">"<mark class="t-asset">GOLD 52</mark> and <mark class="t-asset">GOLD 53</mark> now <mark class="t-move">on the ground at</mark> <mark class="t-place">LPLA</mark>, a <mark class="t-asset">KC-135R</mark> <mark class="t-asset">QUID 11</mark> <mark class="t-move">en route</mark>."</div>
+                <div class="read">read: callsigns GOLD 52/53 (match post 1) + KC-135R · Lajes · same tanker flow</div></div></div>
+            <div class="tl x"><div class="when">23 Dec 1140Z – 1610Z</div>
+              <div class="post dup"><div class="who"><b>14 reposts folded</b><span class="tag tier-g">aggregators</span><span>@WarMonitorX, @IntelFlash, @BreakingDefense_ and 11 more</span></div>
+                <div class="txt dim">Copies or quotes of the Lajes photo. Shown for context, add nothing to the count.</div></div></div>
+            <div class="tl s"><div class="when">24 Dec 0350Z · waypoint 3</div>
+              <div class="post"><div class="who"><b>@cretespotter</b><span class="tag tier-s">spotter</span><span>original</span></div>
+                <div class="txt">"Tankers <mark class="t-move">landing</mark> at <mark class="t-place">Souda</mark> all night, counted <mark class="t-count">5</mark> <mark class="t-asset">KC-46</mark>/<mark class="t-asset">KC-135</mark> so far."</div>
+                <div class="read">read: KC-46/KC-135 ×5 · Souda (LGSA) · waypoint 3</div></div></div>
+            <div class="tl a"><div class="when">24 Dec 0410Z · sensor</div>
+              <div class="post"><div class="who"><b>Military ADS-B</b><span class="tag tier-w">sensor</span><span>airplanes.live / adsb.lol, tanker types</span></div>
+                <div class="txt">K35R ×2, KC46 ×3 within 250 km of Lajes in the last 6 h. Normal for a Wednesday: 0.8 (from 8 observed Wednesdays).</div>
+                <div class="read">→ Confirmed</div></div></div>
+          </div>
+        </div>
+
+        <div style="display:grid;gap:14px;align-content:start">
+          <div class="card">
+            <div class="k">Sensor legs</div>
+            <div class="legs" style="margin-top:8px;font-size:12px;gap:7px">
+              <div class="leg"><i class="bad"></i><span><b>ADS-B tankers</b> · Lajes 5 vs 0.8 · Souda 3 vs 0.6</span></div>
+              <div class="leg"><i class="warn"></i><span><b>Hub series</b> <span class="mono">tanker:LGSA</span> 4 vs 1 (your spoke)</span></div>
+              <div class="leg"><i class="ok"></i><span><b>Lift chatter</b> · CENTCOM 3 handles (existing grammar)</span></div>
+              <div class="leg"><i class="none"></i><span><b>Altitude reservations / NOTAMs</b> · no open source; said, not assumed</span></div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="k">What would change the call</div>
+            <ul class="tight">
+              <li><b>Dismiss</b>: the tankers are named in a published exercise, or reported returning west within 48 h, or ADS-B at Lajes back under 2 for 24 h.</li>
+              <li><b>Strengthen</b>: tankers at the East Med or Gulf waypoints; fighter drags or C-17 flow on the same chain; a NOTAM or airspace change at the end of the chain.</li>
+            </ul>
+          </div>
+          <div class="card">
+            <div class="k">Feeds</div>
+            <ul class="tight">
+              <li>I&amp;W <b>CENTCOM · Iran</b>, indicator "Tanker bridge into the command": <b>active</b> (a sensor agreed; chatter alone stays at watching).</li>
+              <li>Alert sent 0410Z to your devices ("Tanker bridge confirmed → CENTCOM").</li>
+              <li>Glance › Right Now › "Is a crisis building?" names it as the lead driver.</li>
+            </ul>
+          </div>
+          <div class="card" style="display:flex;flex-wrap:wrap;gap:6px">
+            <button class="sbtn">✓ / ✕ on each post</button><button class="sbtn">＋ callsign family "GOLD"</button><button class="sbtn">Ask the board about this</button><button class="sbtn">⧉ Append to log</button><button class="sbtn">Mute 24 h</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ========================================================= 4 BOMBER -->
+<section class="pane" data-p="bomber" hidden>
+  <div class="app">
+    <div class="appbar"><div class="logo">DE</div><div class="appname">DEAD</div><span class="dim" style="font-size:11px">· OSINT › Feeds › Early cues › Bomber movement</span></div>
+    <div class="appbody">
+      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+        <h2>Bomber movement</h2><span class="dim" style="font-size:12px">U.S. · Russia · China, one row per side and destination</span>
+        <span class="dim" style="font-size:11px;margin-left:auto">read 0612Z</span>
+      </div>
+
+      <div class="card" style="padding:4px 14px">
+        <div class="scroll">
+        <table style="min-width:820px">
+          <thead><tr><th>State</th><th>Side · aircraft</th><th>Where (forward location)</th><th>Command</th><th>Authors</th><th>Sensor</th><th>Why this state</th></tr></thead>
+          <tbody>
+            <tr><td><span class="b b-corr">Corroborated</span></td><td><b>U.S. · B-1B ×4</b></td><td>Diego Garcia (FJDG)</td><td>CENTCOM / INDOPACOM</td><td>2 spotters</td><td><span class="dim">ADS-B: none (dark)</span></td><td>No announced rotation for FJDG; arrives while a tanker bridge into CENTCOM is confirmed</td></tr>
+            <tr><td><span class="b b-rout">Routine</span></td><td><b>U.S. · B-52H ×4</b></td><td>Fairford (EGVA)</td><td>EUCOM</td><td>6 · 1 official</td><td>B52 ×2 seen</td><td>Matched to announced BTF 25-1 (USAFE release 16 Dec)</td></tr>
+            <tr><td><span class="b b-lead">Lead</span></td><td><b>Russia · Tu-95MS ×2</b></td><td>Olenya</td><td>EUCOM</td><td>1 analyst</td><td><span class="dim">not in the feed</span></td><td>Dispersal to the forward airfield; one author so far</td></tr>
+            <tr><td><span class="b b-quiet">Quiet</span></td><td><b>China · H-6</b></td><td>—</td><td>INDOPACOM</td><td>0</td><td><span class="dim">—</span></td><td>2 Pacific spotters read, nothing reported</td></tr>
+          </tbody>
+        </table>
+        </div>
+      </div>
+
+      <div class="grid2">
+        <div class="card" style="display:grid;gap:10px">
+          <div class="k">Diego Garcia · evidence</div>
+          <div class="post"><div class="who"><b>@indianocean_av</b><span class="tag tier-s">spotter</span><span>24 Dec 0228Z · original</span></div>
+            <div class="txt">"<mark class="t-count">Four</mark> <mark class="t-asset">B-1B</mark>s <mark class="t-move">landed</mark> at <mark class="t-place">Diego Garcia</mark> overnight, callsigns <mark class="t-asset">DARK 21–24</mark>."</div>
+            <div class="read">read: B-1B ×4 · Diego Garcia (FJDG) · arrival · bomber forward location</div></div>
+          <div class="post"><div class="who"><b>@lancer_watch</b><span class="tag tier-s">spotter</span><span>24 Dec 0531Z · original</span></div>
+            <div class="txt">"Confirming <mark class="t-asset">BONE</mark>s <mark class="t-move">on the ground at</mark> <mark class="t-place">DG</mark> per a source on the island."</div>
+            <div class="read">read: B-1B (slang "BONE") · Diego Garcia ("DG" alias) · second independent author</div></div>
+          <div class="post off"><div class="who"><b>@USAFHeritage</b><span class="tag tier-g">other</span><span>refused</span></div>
+            <div class="txt">"The <mark class="t-not">B-1B</mark> made its first flight on this day in 1984."</div>
+            <div class="read">refused: history phrase, no movement verb</div></div>
+          <div class="post off"><div class="who"><b>@DefenseContracts</b><span class="tag tier-g">other</span><span>refused</span></div>
+            <div class="txt">"Boeing awarded $210M for <mark class="t-not">B-52</mark> radar modernization."</div>
+            <div class="read">refused: contract / budget phrase</div></div>
+        </div>
+
+        <div style="display:grid;gap:14px;align-content:start">
+          <div class="card">
+            <div class="k">How bombers are read</div>
+            <ul class="tight">
+              <li><b>Aircraft</b>: B-52 / BUFF, B-1B / BONE, B-2 / Spirit, B-21; Tu-95 / Bear, Tu-160 / Blackjack, Tu-22M3; H-6. Callsign families you add.</li>
+              <li><b>Movement</b>: landed, arrived, deployed to, forward-deployed, on the ground at, departed, BTF.</li>
+              <li><b>Where</b>: the forward locations list (Fairford, Morón, Ørland, Luleå, Diego Garcia, Andersen, Misawa, Al Udeid, Olenya, Engels…), placed in a command by the field's country.</li>
+              <li><b>Not</b>: exercise names, flyover, airshow, museum, anniversary, contract, budget, upgrade, crash / mishap.</li>
+            </ul>
+          </div>
+          <div class="card">
+            <div class="k">Routine vs unusual</div>
+            <p class="mute" style="margin-top:6px">Bombers rotate to Europe and Guam on a published schedule, so a bomber at Fairford is usually not a cue. The detector files a sighting as <b style="color:#e2e8f0">Routine</b> when it matches an announced Bomber Task Force or exercise (from official releases in the pool, or a rotation you enter). What stands out is a field with <b style="color:#e2e8f0">no announced rotation</b>, a <b style="color:#e2e8f0">type change</b> (B-2s where B-52s usually go), or bombers arriving <b style="color:#e2e8f0">while another cue is lit in the same command</b>.</p>
+          </div>
+          <div class="card">
+            <div class="k">Why ADS-B absence is not quiet</div>
+            <p class="mute" style="margin-top:6px">Bombers often fly with transponders off. A B52 on ADS-B confirms; no B52 on ADS-B confirms nothing. The sensor leg for bombers can raise a cue to confirmed, never lower it.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ========================================================= 5 EDIT -->
+<section class="pane" data-p="edit" hidden>
+  <div class="card" style="display:grid;gap:10px">
+    <div class="k">Start from a template · the "strike precursors" pack</div>
+    <div class="grid3">
+      <div class="slot"><b>✈ Tanker bridge</b><span class="mute" style="font-size:12px">KC-135 / KC-46 / KC-10 / MRTT at consecutive waypoints of a chain within 72 h, or "air bridge", "tanker drag", "Coronet".</span><span class="dim" style="font-size:11px">sensors: ADS-B tanker types at waypoints · hub tanker series</span></div>
+      <div class="slot"><b>◆ Bomber movement</b><span class="mute" style="font-size:12px">U.S., Russian, Chinese bombers arriving at a forward location; routine rotations filed apart.</span><span class="dim" style="font-size:11px">sensors: ADS-B B52 / B1 / B2 / TU95 (confirm only)</span></div>
+      <div class="slot"><b>➶ Fighter drag</b><span class="mute" style="font-size:12px">Fighter cells crossing an ocean with tankers: "drag", "Coronet", 6x F-15E + 2x KC-46, oceanic, eastbound.</span><span class="dim" style="font-size:11px">sensors: rides a tanker bridge</span></div>
+      <div class="slot"><b>▣ Airlift flow</b><span class="mute" style="font-size:12px">C-17 / C-5 / REACH stream into a region; the existing lift-chatter grammar, now one detector among many.</span><span class="dim" style="font-size:11px">sensors: ADS-B mobility types · hub mob series</span></div>
+      <div class="slot"><b>◎ ISR orbit</b><span class="mute" style="font-size:12px">RC-135, E-3, E-7, P-8, RQ-4, MQ-9 orbiting near a country, especially new or repeated orbits.</span><span class="dim" style="font-size:11px">sensors: ADS-B ISR types (new series)</span></div>
+      <div class="slot"><b>⛔ Airspace / NOTAM</b><span class="mute" style="font-size:12px">Airspace closed, airlines rerouting, FAA/EASA zone changes, GPS jamming new in the area.</span><span class="dim" style="font-size:11px">sensors: DAIP NOTAMs · conflict zones · GPSJam</span></div>
+      <div class="slot"><b>⚓ Carrier / ARG move</b><span class="mute" style="font-size:12px">CVN, ARG, MEU "transited Suez / Gibraltar / Malacca", "departed Norfolk early".</span><span class="dim" style="font-size:11px">sensors: none open; chatter + wires</span></div>
+      <div class="slot"><b>⚑ Drawdown</b><span class="mute" style="font-size:12px">Ordered departure, non-essential staff told to leave, embassies closing, carriers suspending flights.</span><span class="dim" style="font-size:11px">sensors: State Dept advisories</span></div>
+      <div class="slot" style="border-style:dashed"><b>＋ Blank detector</b><span class="mute" style="font-size:12px">Three slots and a test against your pool.</span></div>
+    </div>
+  </div>
+
+  <div class="app">
+    <div class="appbar"><div class="logo">DE</div><div class="appname">DEAD</div><span class="dim" style="font-size:11px">· Edit detector · Bomber movement</span></div>
+    <div class="appbody">
+      <div class="grid2 split-b">
+        <div style="display:grid;gap:12px">
+          <div class="slot">
+            <div class="k" style="color:#fde68a">1 · What (the asset)</div>
+            <div class="chips"><span class="chip a">B-52 · BUFF</span><span class="chip a">B-1B · BONE · Lancer</span><span class="chip a">B-2 · Spirit</span><span class="chip a">B-21</span><span class="chip a">Tu-95 · Bear</span><span class="chip a">Tu-160</span><span class="chip a">H-6</span><span class="chip a">callsigns: DOOM, DARK, MYTEE</span><span class="chip add">＋ add</span></div>
+            <span class="dim" style="font-size:11px">Designators accept spelling variants (B52, B-52H). A callsign family you add counts as the aircraft.</span>
+          </div>
+          <div class="slot">
+            <div class="k" style="color:#a5f3fc">2 · Doing (within 150 characters of the asset)</div>
+            <div class="chips"><span class="chip m">landed · arrived</span><span class="chip m">deployed to · forward-deployed</span><span class="chip m">on the ground at · on the ramp</span><span class="chip m">departed · wheels up</span><span class="chip m">Bomber Task Force · BTF</span><span class="chip add">＋ add</span></div>
+          </div>
+          <div class="slot">
+            <div class="k" style="color:#ddd6fe">3 · Where (decides the command)</div>
+            <div class="chips"><span class="chip p">Bomber forward locations (14)</span><span class="chip p">your hub and spokes</span><span class="chip p">any field in CENTCOM</span><span class="chip add">＋ add place</span></div>
+            <span class="dim" style="font-size:11px">A post with no place is kept as "unplaced" and can never pass Lead.</span>
+          </div>
+          <div class="slot">
+            <div class="k" style="color:#fca5a5">Not</div>
+            <div class="chips"><span class="chip n">exercise names (list)</span><span class="chip n">flyover · airshow</span><span class="chip n">museum · anniversary · "on this day"</span><span class="chip n">contract · budget · upgrade</span><span class="chip n">crash · mishap</span><span class="chip add">＋ add</span></div>
+          </div>
+          <div class="slot">
+            <div class="k" style="color:#a7f3d0">Confirm with</div>
+            <div class="chips"><span class="chip c">ADS-B types B52 B1 B2 TU95 (confirm only)</span><span class="chip c">another cue in the same command</span><span class="chip add">＋ add</span></div>
+            <div class="chips"><span class="chip">Routine when it matches: announced BTF / exercise</span></div>
+          </div>
+          <div class="eq">fires when  ASSET  ∧  DOING (≤150 chars)  ∧  WHERE  ∧  ¬NOT<br>lead → 1 author · corroborated → ≥ 2 independent authors · confirmed → + sensor</div>
+        </div>
+
+        <div style="display:grid;gap:12px;align-content:start">
+          <div class="card">
+            <div style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap"><div class="k">Test against your last 14 days</div><span class="dim" style="font-size:11px">live as you edit</span></div>
+            <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px">
+              <div class="stat"><b>7</b><span class="dim" style="font-size:11px">would fire</span></div>
+              <div class="stat"><b style="color:#94a3b8">31</b><span class="dim" style="font-size:11px">named a bomber, refused</span></div>
+              <div class="stat"><b style="color:#fde68a">4</b><span class="dim" style="font-size:11px">near misses</span></div>
+            </div>
+            <div style="margin-top:12px;display:grid;gap:6px;font-size:12px">
+              <div class="dim" style="font-size:10.5px;font-weight:800;letter-spacing:.1em">WHY 31 WERE REFUSED</div>
+              <div style="display:grid;grid-template-columns:150px 1fr 26px;gap:8px;align-items:center"><span>contract / budget</span><div class="bar"><i style="width:45%;background:#475569"></i></div><span class="mono">14</span></div>
+              <div style="display:grid;grid-template-columns:150px 1fr 26px;gap:8px;align-items:center"><span>no movement phrase</span><div class="bar"><i style="width:29%;background:#475569"></i></div><span class="mono">9</span></div>
+              <div style="display:grid;grid-template-columns:150px 1fr 26px;gap:8px;align-items:center"><span>exercise name</span><div class="bar"><i style="width:16%;background:#475569"></i></div><span class="mono">5</span></div>
+              <div style="display:grid;grid-template-columns:150px 1fr 26px;gap:8px;align-items:center"><span>history / museum</span><div class="bar"><i style="width:10%;background:#475569"></i></div><span class="mono">3</span></div>
+            </div>
+          </div>
+          <div class="card" style="display:grid;gap:8px">
+            <div class="k">Near misses (look at these)</div>
+            <div class="post"><div class="txt" style="font-size:12px">"<mark class="t-asset">B-52</mark>s <mark class="t-move">heading</mark> to the <mark class="t-place">Middle East</mark> again tonight"</div><div class="read">no field named → unplaced · <span style="color:#7dd3fc">＋ accept "Middle East" as CENTCOM</span></div></div>
+            <div class="post"><div class="txt" style="font-size:12px">"<mark class="t-asset">MYTEE 31</mark> <mark class="t-move">over the Med</mark>, tanker support"</div><div class="read">callsign family not added yet · <span style="color:#7dd3fc">＋ add MYTEE as B-52</span></div></div>
+          </div>
+          <div class="card">
+            <div class="k">Coverage for this detector</div>
+            <p class="mute" style="margin-top:6px">3 of your handles post bomber sightings with designators (all Europe). <b style="color:#fde68a">No Pacific or Indian Ocean spotter</b>: INDOPACOM bombers will read Blind. <span class="door">see suggested handles →</span></p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ========================================================= 6 SOURCES -->
+<section class="pane" data-p="src" hidden>
+  <div class="app">
+    <div class="appbar"><div class="logo">DE</div><div class="appname">DEAD</div><span class="dim" style="font-size:11px">· OSINT › Sources › Who feeds your cues</span></div>
+    <div class="appbody">
+      <div class="grid3">
+        <div class="card stat"><span class="k">Spotters</span><b style="color:#6ee7b7">9</b><span class="dim" style="font-size:11px">post designators, callsigns or fields in ≥ 40% of posts · first with the news</span></div>
+        <div class="card stat"><span class="k">Analysts</span><b style="color:#7dd3fc">6</b><span class="dim" style="font-size:11px">interpret sightings; useful corroboration, rarely first</span></div>
+        <div class="card stat"><span class="k">Aggregators</span><b style="color:#94a3b8">31</b><span class="dim" style="font-size:11px">repost others; folded, never corroborate</span></div>
+      </div>
+
+      <div class="card" style="padding:6px 14px">
+        <div class="scroll">
+        <table style="min-width:760px">
+          <thead><tr><th>Handle</th><th>Tier</th><th>Posts / 14 d</th><th>Specific</th><th>First on a cue</th><th>Feeds</th><th>Covers</th></tr></thead>
+          <tbody>
+            <tr><td><b>@rampwatch_ne</b></td><td><span class="tag tier-s">spotter</span></td><td>42</td><td>88%</td><td>5 times</td><td>tanker bridge · airlift</td><td>CONUS east, Atlantic</td></tr>
+            <tr><td><b>@azores_spotter</b></td><td><span class="tag tier-s">spotter</span></td><td>19</td><td>95%</td><td>3 times</td><td>tanker bridge · drag</td><td>Lajes</td></tr>
+            <tr><td><b>@milradar_eu</b></td><td><span class="tag tier-s">spotter</span></td><td>140</td><td>71%</td><td>4 times</td><td>all air cues</td><td>Europe, Med</td></tr>
+            <tr><td><b>@GulfSpotter</b></td><td><span class="tag tier-s">spotter</span></td><td>33</td><td>64%</td><td>2 times</td><td>tanker · ISR</td><td>Gulf</td></tr>
+            <tr><td><b>@OSINTanalyst</b></td><td><span class="tag tier-a">analyst</span></td><td>58</td><td>22%</td><td>0</td><td>corroboration</td><td>CENTCOM</td></tr>
+            <tr><td><b>@WarMonitorX</b></td><td><span class="tag tier-g">aggregator</span></td><td>610</td><td>4%</td><td>0</td><td>folded</td><td>everything</td></tr>
+          </tbody>
+        </table>
+        </div>
+        <p class="dim" style="font-size:11px;padding:8px 0">Tier is suggested from each handle's own history (share of posts with a designator, callsign, ICAO or count; how often it was first), and you can override it. "First on a cue" is measured: who posted the lead before anyone corroborated it.</p>
+      </div>
+
+      <div class="grid2">
+        <div class="card">
+          <div class="k">Blind spots</div>
+          <ul class="tight">
+            <li><b>INDOPACOM</b>: no spotter. Tanker bridge (Pacific chain), bombers at Andersen and ISR all read Blind.</li>
+            <li><b>AFRICOM</b>: no spotter, no mil ADS-B coverage near Djibouti most days.</li>
+            <li><b>Carrier moves</b>: no naval spotter on your lists.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <div class="k">Suggested handles · from people your feeds already quote</div>
+          <ul class="tight">
+            <li><b>@pacific_ramp</b> · quoted 6× by your sources · 81% specific · Guam, Kadena · <span class="door">add to an X list</span></li>
+            <li><b>@hornafrica_av</b> · quoted 3× · 70% specific · Djibouti · <span class="door">add</span></li>
+            <li><b>@navalwatch</b> · quoted 9× · ship movements · <span class="door">add</span></li>
+          </ul>
+          <p class="dim" style="font-size:11px;margin-top:8px">The app cannot follow anyone for you. "Add" copies the handle and opens the X list in your browser; the capture extension picks the list up on its next sweep.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ========================================================= 7 PHONE -->
+<section class="pane" data-p="phone" hidden>
+  <div class="grid2 split-phone">
+    <div class="phone">
+      <div class="phonebar"><span>06:14</span><span>OSINT › Feeds</span><span>●●●</span></div>
+      <div style="display:flex;align-items:baseline;gap:8px;padding:0 4px"><h2 style="font-size:15px">Early cues</h2><span class="dim" style="font-size:10.5px;margin-left:auto">0612Z</span></div>
+      <div class="card" style="padding:10px 12px;display:grid;gap:6px">
+        <div class="k">Precursors · 72 h</div>
+        <div style="display:flex;justify-content:space-between;font-size:12px"><b>CENTCOM</b><span><span class="b b-corr">3 kinds</span></span></div>
+        <div style="display:flex;gap:4px"><span class="dot d-conf" style="width:18px;height:18px">C</span><span class="dot d-corr" style="width:18px;height:18px">2</span><span class="dot d-lead" style="width:18px;height:18px">1</span><span class="dot d-q" style="width:18px;height:18px"></span><span class="dot d-q" style="width:18px;height:18px"></span><span class="dot d-q" style="width:18px;height:18px"></span><span class="dot d-q" style="width:18px;height:18px"></span></div>
+        <div style="display:flex;justify-content:space-between;font-size:12px"><b>EUCOM</b><span class="b b-lead">1 kind</span></div>
+        <div style="display:flex;justify-content:space-between;font-size:12px"><b>INDOPACOM</b><span class="b b-unk">partly blind</span></div>
+      </div>
+      <div class="card" style="padding:10px 12px;display:grid;gap:4px">
+        <div style="display:flex;gap:6px;align-items:center"><span class="b b-conf">Confirmed</span><span class="dim" style="font-size:10.5px">2 h ago</span></div>
+        <b style="font-size:13px">Tanker bridge → CENTCOM</b>
+        <span class="mute" style="font-size:12px">3 waypoints in 26 h · 4 spotters · ADS-B ×6 at Lajes</span>
+      </div>
+      <div class="card" style="padding:10px 12px;display:grid;gap:4px">
+        <div style="display:flex;gap:6px;align-items:center"><span class="b b-corr">Corroborated</span><span class="dim" style="font-size:10.5px">4 h ago</span></div>
+        <b style="font-size:13px">B-1B ×4 at Diego Garcia</b>
+        <span class="mute" style="font-size:12px">2 spotters · no announced rotation</span>
+      </div>
+      <div class="card" style="padding:10px 12px;display:grid;gap:4px">
+        <div style="display:flex;gap:6px;align-items:center"><span class="b b-lead">Lead</span><span class="dim" style="font-size:10.5px">25 min</span></div>
+        <b style="font-size:13px">6x F-15E drag, eastbound</b>
+        <span class="mute" style="font-size:12px">1 spotter · rides the bridge</span>
+      </div>
+      <div class="dim" style="font-size:11px;padding:0 4px">Routine 1 · Quiet 3 · Blind 2 ▾</div>
+    </div>
+
+    <div style="display:grid;gap:14px">
+      <div class="card">
+        <div class="k">Where a cue shows up beyond this page</div>
+        <ul class="tight">
+          <li><b>Glance › Right Now</b>: the "Is a crisis building?" block names a <b>corroborated or confirmed</b> cue in your declared AO as a driver ("Tanker bridge confirmed into CENTCOM · B-1B at Diego Garcia"). A lone lead never reaches Glance.</li>
+          <li><b>I&amp;W boards</b>: each template in the board's command is an indicator. Chatter alone caps at <b>watching</b>; a sensor leg makes it <b>active</b>. Several kinds lit at once add up, like convergence.</li>
+          <li><b>Alerts / push</b>: a new <b>confirmed</b> cue anywhere, or a <b>corroborated</b> one in your AO. One push per cue, re-sent only if it climbs.</li>
+          <li><b>The morning brief and Ask the board</b>: the cue lines, labelled "reported by spotters, confirmed / not confirmed by ADS-B".</li>
+          <li><b>Crisis map</b>: an "Early cues" layer draws the chains and the sightings.</li>
+        </ul>
+      </div>
+      <div class="app">
+        <div class="appbody">
+          <div class="k">Glance › Right Now · the crisis block with a cue driver · sample</div>
+          <div class="card" style="display:grid;gap:6px;border-color:rgba(248,113,113,.45)">
+            <div style="display:flex;align-items:center;gap:8px"><span class="dim" style="font-size:10.5px;font-weight:800;letter-spacing:.12em">WARNING BOARDS</span><span class="b b-conf" style="margin-left:auto">Look now</span></div>
+            <b style="font-size:14px">CENTCOM · Iran rose to WARNING</b>
+            <span style="color:#cbd5e1;font-size:12px">Since your look 0130Z: <b>tanker bridge confirmed</b> into the command (3 waypoints, ADS-B ×6 at Lajes) and <b>B-1B ×4 at Diego Garcia</b> (2 spotters).</span>
+            <span class="door">open the board → · open early cues →</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ========================================================= 8 PLAN -->
+<section class="pane" data-p="plan" hidden>
+  <div class="card">
+    <h2>Build plan · five phases, each usable on its own</h2>
+    <p class="mute" style="margin-top:4px;max-width:92ch">No model call anywhere in the detection path: the grammar is deterministic, like lift chatter, so it is cheap, testable and the same every time. No new npm dependency. Every phase is checked against real posts from your pool before the next one starts.</p>
+
+    <div class="phase"><div class="n">1</div><div>
+      <h3>The cue engine (pure, tested)</h3>
+      <ul class="tight">
+        <li><b><span class="mono">lib/cueGrammar.ts</span></b>: generalise <span class="mono">mobilityChatter</span> into asset / doing / where / not slots. Aircraft vocabulary (designators, slang, callsign families), movement and presence phrases with the 150-character rule, the place list (bases, forward locations, region phrases) and the command placement already written. Lift chatter becomes the "Airlift flow" detector on the same engine, with its existing tests kept.</li>
+        <li><b><span class="mono">lib/cueLadder.ts</span></b>: per detector per command: quiet → lead → corroborated → confirmed, plus routine and blind. Copies folded (repost, quote, near-identical text); authors counted once.</li>
+        <li><b>Tanker-bridge chains</b> as data (Atlantic, Pacific, Indian Ocean, Europe-internal): consecutive waypoints in 72 h, one direction.</li>
+        <li><b>Templates</b>: tanker bridge, bomber movement, fighter drag, airlift flow. Store: <span class="mono">osint_cues</span> beside <span class="mono">osint_themes</span>; the old themes keep working as "keyword watches".</li>
+        <li>Check: a diag route (owner-only) runs every detector over the 14-day pool and prints fires, refusals by reason, near misses and unknown places, like the chatter diag.</li>
+      </ul>
+    </div></div>
+
+    <div class="phase"><div class="n">2</div><div>
+      <h3>Sensor legs</h3>
+      <ul class="tight">
+        <li>Military ADS-B counts per detector region and type class (tanker, bomber, ISR, fighter), recorded as <span class="mono">cue:&lt;detector&gt;:&lt;region&gt;</span> day-peak series with a same-weekday normal. Reuses the global mil picture already fetched once a minute.</li>
+        <li>Hub series (<span class="mono">tanker:</span>, <span class="mono">mob:</span>), DAIP NOTAMs, conflict zones and GPSJam attached as legs where they apply. A dead sensor reads UNKNOWN on its leg; bomber ADS-B can confirm but never lower.</li>
+        <li>Routine matching: official releases in the pool (USAF / USAFE / PACAF public affairs) and a "known rotations" list you can edit.</li>
+      </ul>
+    </div></div>
+
+    <div class="phase"><div class="n">3</div><div>
+      <h3>The UI</h3>
+      <ul class="tight">
+        <li>"Early cues" on OSINT › Feeds: the precursor board and the cue rows (tab 2). Detector pages with the chain diagram, evidence timeline with highlighted tokens, sensor legs, what-would-change, ✓ / ✕ per post (tabs 3–4).</li>
+        <li>Template gallery and the three-slot editor with the live test, refusal reasons and near-miss one-tap fixes (tab 5). Phone layout (tab 7).</li>
+        <li>Keyword watches fold under the cues; nothing you set up is lost.</li>
+      </ul>
+    </div></div>
+
+    <div class="phase"><div class="n">4</div><div>
+      <h3>Wiring</h3>
+      <ul class="tight">
+        <li>I&amp;W indicators per template in the board's command (chatter caps at watching; sensor → active).</li>
+        <li>Right Now driver line, alerts / push per decision 3, the brief and Ask pack, a Crisis-map layer.</li>
+      </ul>
+    </div></div>
+
+    <div class="phase"><div class="n">5</div><div>
+      <h3>Sources and scoring</h3>
+      <ul class="tight">
+        <li>Sources view (tab 6): author tiers from each handle's history, blind spots by command and detector, suggested handles from people your sources already quote.</li>
+        <li>Scoring: did a lead become confirmed, did a precursor pattern precede a real event (posture escalation, I&amp;W level-up)? Hit rate per detector and per author, shown as a tally until enough cases exist. Nothing re-weights on its own.</li>
+        <li>The rest of the pack: ISR orbit, airspace / NOTAM, carrier move, drawdown.</li>
+      </ul>
+    </div></div>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <div class="k">Rules that carry over</div>
+      <ul class="tight">
+        <li>Your own sources alone cap at watching on the I&amp;W board. Confirmed needs a sensor or an official record.</li>
+        <li>Blind is never quiet. A command no source covers says so.</li>
+        <li>Phrases, never single words. "tanker" alone matches nothing; the aircraft must move somewhere.</li>
+        <li>Routine is shown, never counted. A cue earns colour by being unusual.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <div class="k">What this will not do</div>
+      <ul class="tight">
+        <li>Predict a strike. It shows the observable build-up (tankers, bombers, fighters, ISR, airspace, drawdown) and how many kinds appear together; the judgement stays yours.</li>
+        <li>See what nobody posts. Many movements fly dark and are never reported; the board names its blind spots instead of guessing.</li>
+        <li>Read X on its own. Posts still come from your capture lists, so the Sources work in phase 5 matters as much as the engine.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ========================================================= 9 DECISIONS -->
+<section class="pane" data-p="dec" hidden>
+  <div class="card">
+    <h2>Six decisions for you</h2>
+    <div class="dec"><span class="num">1</span><div><b>Keep the old themes?</b><p class="mute">Keep them as "keyword watches" folded under the cues, with a one-tap "convert to detector" where the words look like a cue. <span class="rec">Recommended.</span> Alternative: convert all and retire the word lists.</p></div></div>
+    <div class="dec"><span class="num">2</span><div><b>How early should a lead appear, and where?</b><p class="mute">A lead (one specific post) shows on the cue board at once. It reaches Glance and the I&amp;W board only when corroborated. <span class="rec">Recommended.</span> Alternative: leads on Glance too, for your AO only.</p></div></div>
+    <div class="dec"><span class="num">3</span><div><b>When to push to your phone</b><p class="mute">A new <b>confirmed</b> cue anywhere, or a <b>corroborated</b> cue in your declared AO; once per cue, again only if it climbs. <span class="rec">Recommended.</span> Alternative: confirmed only.</p></div></div>
+    <div class="dec"><span class="num">4</span><div><b>Adversary aircraft in the first pack?</b><p class="mute">Bomber movement covers U.S., Russian and Chinese bombers as separate rows from day one; tanker bridge stays U.S. and allied. <span class="rec">Recommended.</span> Alternative: U.S. only first, like lift chatter.</p></div></div>
+    <div class="dec"><span class="num">5</span><div><b>Which four templates first?</b><p class="mute">Tanker bridge, bomber movement, fighter drag, airlift flow (all air, all sharing one grammar and the ADS-B leg). ISR, airspace, carrier and drawdown in phase 5. <span class="rec">Recommended.</span> Alternative: swap fighter drag for airspace / NOTAM.</p></div></div>
+    <div class="dec"><span class="num">6</span><div><b>Source tiers: automatic or yours?</b><p class="mute">Suggested from each handle's own history, editable by you, and only your override is permanent. <span class="rec">Recommended.</span> Alternative: you tag every handle by hand.</p></div></div>
+  </div>
+  <div class="callout">Before phase 1, one thing that is yours to do and costs no code: add <b>two or three spotter lists</b> to the capture extension (people who post designators and callsigns for the Atlantic, the Gulf and the Pacific). Every detector on this page is only as good as that pool.</div>
+</section>
+
+</div>
+<script>
+  (function () {
+    var tabs = document.querySelectorAll(".tab"), panes = document.querySelectorAll(".pane");
+    function show(t) {
+      var found = false;
+      panes.forEach(function (p) { var on = p.getAttribute("data-p") === t; p.hidden = !on; if (on) found = true; });
+      if (!found) { t = "why"; panes.forEach(function (p) { p.hidden = p.getAttribute("data-p") !== "why"; }); }
+      tabs.forEach(function (b) { b.setAttribute("aria-selected", b.getAttribute("data-t") === t ? "true" : "false"); });
+    }
+    tabs.forEach(function (b) { b.addEventListener("click", function () { var t = b.getAttribute("data-t"); show(t); try { history.replaceState(null, "", "#" + t); } catch (e) {} }); });
+    show((location.hash || "#why").slice(1));
+    window.addEventListener("hashchange", function () { show((location.hash || "#why").slice(1)); });
+  })();
+</script>
+</body>
+</html>
