@@ -19,6 +19,9 @@ const CommandBoard = lazyClient(() => import("@/components/osint/CommandBoard"),
 const SourcesPane = lazyClient(() => import("@/components/osint/SourcesPane"), function SourcesLoading() {
   return <div className="px-4 py-6 text-[11px] font-mono uppercase tracking-wider text-slate-500 animate-pulse">Loading sources…</div>;
 });
+const EarlyCues = lazyClient(() => import("@/components/osint/EarlyCues"), function CuesLoading() {
+  return <div className="h-24 bg-slate-900/60 border border-slate-800 rounded-xl animate-pulse" aria-label="Loading early cues" />;
+});
 const ReactivationCard = lazyClient(() => import("@/components/osint/ReactivationCard"), function ReactivationLoading() { return null; });
 const ThemesCard = lazyClient(() => import("@/components/osint/ThemesCard"), function ThemesLoading() {
   return <div className="px-4 py-3 text-[11px] font-mono uppercase tracking-wider text-slate-500 animate-pulse">Loading your themes…</div>;
@@ -834,10 +837,14 @@ export default function OSINTTab({ active = true, previousSeen = 0, onSignalCoun
       {/* Feeds — the merged reporting list */}
       {pane === "feeds" && (
         <>
-          {/* Declared themes — what your own sources are saying about the
-              things you named (lib/themes). Reads the same pool the feed
-              below merges plus X / newsletters / captured articles. */}
-          <ThemesCard active={active && pane === "feeds"} />
+          {/* Early cues — aircraft + movement + place on a lead → corroborated
+              → confirmed ladder (lib/cueGrammar, lib/cueLadder, sensor legs
+              lib/cueSensors). The precursor board leads the pane. */}
+          <EarlyCues active={active && pane === "feeds"} />
+
+          {/* Keyword watches — the declared themes (lib/themes), kept as simple
+              word watches and folded under the cues. */}
+          <KeywordWatches active={active && pane === "feeds"} />
 
           {/* Back on the board — your saved items and docs that just became
               live again. Memory, not the current picture, so it reads beside
@@ -1027,6 +1034,23 @@ export default function OSINTTab({ active = true, previousSeen = 0, onSignalCoun
       <p className="text-[10px] text-slate-500 text-right">
         Maps via user-selectable community providers · feeds bridged via user-configured RSS endpoints
       </p>
+    </div>
+  );
+}
+
+
+/** The declared themes, kept as keyword watches under the cues; the fold is
+ *  remembered per browser. Mounted only once opened. */
+function KeywordWatches({ active }: { active: boolean }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => { try { if (localStorage.getItem("osint.keywordWatchesOpen") === "1") setOpen(true); } catch { /* private window */ } }, []);
+  const toggle = () => setOpen((v) => { const n = !v; try { localStorage.setItem("osint.keywordWatchesOpen", n ? "1" : "0"); } catch { /* private window */ } return n; });
+  return (
+    <div className="space-y-2" data-keyword-watches>
+      <button onClick={toggle} aria-expanded={open} className="text-[11px] uppercase tracking-wider text-slate-400 hover:text-slate-200">
+        Keyword watches <span className="normal-case tracking-normal text-slate-500">· your themes, kept as simple word watches</span> {open ? "▴" : "▾"}
+      </button>
+      {open && <ThemesCard active={active} />}
     </div>
   );
 }

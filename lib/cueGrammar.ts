@@ -29,6 +29,27 @@ export const CUE_TEMPLATE_LABEL: Record<CueTemplate, string> = {
   tanker_bridge: "Tanker bridge", bomber: "Bomber movement", fighter_drag: "Fighter drag", airlift: "Airlift flow",
 };
 
+/** What would change the call, per template — shown on the detector page
+ *  and carried as the falsifier of the I&W indicator (phase 4). */
+export const CUE_FALSIFIER: Record<CueTemplate, { dismiss: string; strengthen: string }> = {
+  tanker_bridge: {
+    dismiss: "the tankers are named in a published exercise, reported returning within 48 h, or ADS-B tanker counts at the waypoints fall back under normal for 24 h",
+    strengthen: "tankers reported or seen at the next waypoints toward the end of the chain; fighter drags or airlift flow on the same chain; an airspace change at the end of the chain",
+  },
+  bomber: {
+    dismiss: "the move matches an announced Bomber Task Force or exercise, or the bombers are reported departing home within 72 h",
+    strengthen: "a field with no announced rotation, a type change (B-2s where B-52s usually go), or bombers arriving while another cue is lit in the same command",
+  },
+  fighter_drag: {
+    dismiss: "the fighters are named in a published exercise or a delivery / ferry flight, or turn back",
+    strengthen: "the drag rides a lit tanker bridge, or several cells cross toward the same command inside 72 h",
+  },
+  airlift: {
+    dismiss: "the flow is a scheduled channel mission or an announced exercise, or ADS-B mobility counts stay at normal",
+    strengthen: "C-17 / C-5 flow into the command on consecutive days, with tankers or fighters arriving there too",
+  },
+};
+
 /** Posts older than this are not read at all (the pool's own window). */
 export const CUE_HISTORY_DAYS = 14;
 const DAY = 86_400_000;
