@@ -29,6 +29,10 @@ export const SENSOR_KEYS: readonly SensorKeyDef[] = [
   { prefix: "cpact",    policy: "peak", what: "1 on a day the chokepoint read holds a reported act, per chokepoint id" },
   { prefix: "chatter",  policy: "peak", what: "distinct own-source handles reporting U.S. tanker / airlift lift TOWARD a command in the trailing 72 h (lib/mobilityChatter), per AOR" },
   { prefix: "theme",    policy: "peak", what: "own-source items naming a declared theme in the trailing 24 h (lib/themes), per theme id — the theme's own normal; nothing written when the pool did not answer" },
+  // Cue detectors (lib/cueSensors, lib/cuesAssemble)
+  { prefix: "adsb",     policy: "peak", what: "military ADS-B aircraft of one class × side inside a command (adsb:<class>:<us|ally|adv>:<aor>) — the cue detectors' sensor leg" },
+  { prefix: "cuewp",    policy: "peak", what: "tankers on ADS-B inside a tanker-bridge waypoint area, per chain-waypoint" },
+  { prefix: "cue",      policy: "peak", what: "a cue detector's best state rank in a command (0 quiet · 1 routine · 2 lead · 3 corroborated · 4 confirmed), per detector:aor — written only when the pool answered" },
   // Phase B/D — base tempo
   { prefix: "fc",       policy: "peak", what: "observed METAR flight category ordinal (VFR 0 … LIFR 3), per ICAO" },
   { prefix: "taf",      policy: "peak", what: "worst TAF category ordinal forecast for the day, per ICAO" },

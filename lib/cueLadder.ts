@@ -22,6 +22,7 @@ import {
   readItemForCue, cuePlaces, authorTiers, CUE_TEMPLATES,
   type CueSpec, type CueHit, type CueTemplate, type AuthorTier,
 } from "./cueGrammar";
+import { legForGroup, applyRotations, type KnownRotation } from "./cueSensors";
 
 export const CUE_WINDOW_HOURS = 72;
 const HOUR = 3_600_000;
@@ -242,7 +243,7 @@ function placeGroups(spec: CueSpec, originals: CueHit[], copies: Map<string, Cue
   const out: CueGroup[] = [];
   for (const [key, hs] of by) {
     const b = baseGroup(spec, key, hs, copies, tiers);
-    const sensor = sensors[key] ?? null;
+    const sensor = sensors[key] ?? legForGroup(sensors, { template: spec.template, side: b.side, aor: b.aor, icao: b.icao });
     const state = groupState({ originals: hs, tiers, placed: b.aor !== "UNKNOWN", sensor });
     const assets = b.assets.filter((a) => !/^(?:tanker|bomber|airlifter|fighter jets)$/.test(a)).join(" / ") || b.assets.join(" / ");
     const label = `${sideLabel(b.side, b.actor)} · ${assets}${b.returning ? " · returning" : ""} ${b.place ? `→ ${b.place}` : b.aor !== "UNKNOWN" ? `→ ${b.aor}` : "· unplaced"}`.replace(/^ · /, "").trim();
@@ -329,6 +330,10 @@ export interface CueReadOpts {
   sensors?: Record<string, CueSensorLeg>;
   tiers?: Record<string, { tier: AuthorTier; posts: number; specific: number }>;
   chains?: CueChain[];
+  /** Known rotations (yours + official releases): matching posts read routine. */
+  rotations?: KnownRotation[];
+  /** Item ids the crew marked ✕ for this detector: not counted. */
+  rejected?: Set<string>;
 }
 
 export function readCueDetector(items: NewsItem[], spec: CueSpec, opts: CueReadOpts = {}): CueDetectorRead {
@@ -338,7 +343,9 @@ export function readCueDetector(items: NewsItem[], spec: CueSpec, opts: CueReadO
   if (!observed) return { ...base, state: "unknown", groups: [], hits72: 0, older: 0 };
   const places = cuePlaces(opts.ownPlaces);
   const tiers = opts.tiers ?? authorTiers(items);
-  const all = items.map((it) => readItemForCue(it, spec, now, places).hit).filter((h): h is CueHit => !!h);
+  const read = items.map((it) => readItemForCue(it, spec, now, places).hit).filter((h): h is CueHit => !!h);
+  const kept = opts.rejected?.size ? read.filter((h) => !opts.rejected!.has(h.itemId)) : read;
+  const all = opts.rotations?.length ? applyRotations(kept, opts.rotations, now) : kept;
   const inWindow = all.filter((h) => now - Date.parse(h.pubDate) <= CUE_WINDOW_HOURS * HOUR);
   const { originals, copies } = foldCopies(inWindow);
   const groups = spec.groupBy === "chain"

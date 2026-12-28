@@ -226,6 +226,36 @@ const SCHEMA_STATEMENTS = [
     PRIMARY KEY (id)
   ) ENGINE=InnoDB`,
 
+  // Cue detectors — known rotations (posts at the place read routine),
+  // author tier overrides (the app suggests, you decide) and ✓ / ✕ per post.
+  `CREATE TABLE IF NOT EXISTS cue_rotations (
+    id          VARCHAR(40)  NOT NULL,
+    label       VARCHAR(60)  NOT NULL,
+    place       VARCHAR(40)  NOT NULL,
+    assets      JSON         NULL,
+    until_day   DATE         NULL,
+    by_email    VARCHAR(255) NULL,
+    updated_at  DATETIME(3)  NOT NULL,
+    PRIMARY KEY (id)
+  ) ENGINE=InnoDB`,
+
+  `CREATE TABLE IF NOT EXISTS cue_author_tiers (
+    author      VARCHAR(80)  NOT NULL,
+    tier        VARCHAR(16)  NOT NULL,
+    by_email    VARCHAR(255) NULL,
+    updated_at  DATETIME(3)  NOT NULL,
+    PRIMARY KEY (author)
+  ) ENGINE=InnoDB`,
+
+  `CREATE TABLE IF NOT EXISTS cue_feedback (
+    detector_id VARCHAR(40)  NOT NULL,
+    item_id     VARCHAR(160) NOT NULL,
+    verdict     VARCHAR(8)   NOT NULL,
+    by_email    VARCHAR(255) NULL,
+    updated_at  DATETIME(3)  NOT NULL,
+    PRIMARY KEY (detector_id, item_id)
+  ) ENGINE=InnoDB`,
+
   // The crew's ✓ / ✕ on a theme's matched items (lib/themeStore,
   // lib/themeTuning): a phrase's precision, and the items a suggestion must
   // not learn from. One mark per theme per item; the phrase that matched it.

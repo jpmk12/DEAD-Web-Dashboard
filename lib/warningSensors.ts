@@ -180,6 +180,12 @@ async function fetchMilAircraft(): Promise<MilAc[] | null> {
   return milInflight;
 }
 
+/** The shared global mil ADS-B picture (one fetch a minute), for the cue
+ *  detectors' sensor legs. null = both mirrors failed this pass. */
+export async function getMilAircraft(): Promise<{ type: string; lat: number; lon: number }[] | null> {
+  return fetchMilAircraft();
+}
+
 async function fetchMilAircraftOnce(): Promise<MilAc[] | null> {
   for (const url of MIL_SOURCES) {
     try {
