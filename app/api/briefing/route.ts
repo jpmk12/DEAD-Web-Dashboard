@@ -16,6 +16,8 @@ import { getDayForecasts, forecastLine, type DayForecast } from "@/lib/forecast"
 import { getActiveTrip, tripProgress } from "@/lib/trips";
 import { getLatestSession } from "@/lib/threadHistory";
 import { getLineReads } from "@/lib/lineReadAssemble";
+import { getCueReads } from "@/lib/cuesAssemble";
+import { cueSummaryLines, cuePatterns } from "@/lib/cueWiring";
 import { lineReadLines } from "@/lib/lineRead";
 import { ensureTripTz } from "@/lib/timezoneLookup";
 import { resolveZone, DEFAULT_ZONE } from "@/lib/effectiveZone";
@@ -351,6 +353,17 @@ export async function POST(request: Request) {
     if (lr && lr.reads.length) lineBlock = lineReadLines(lr.reads, 8).join("\n");
     else if (lr && (lr.lines === null || (lr.pending && (lr.lines?.length ?? 0) > 0))) lineBlock = "(lines UNAVAILABLE this pass — the store did not answer; do not assume no flying)";
   } catch { /* lines are best-effort in the brief */ }
+  // Early cues — corroborated / confirmed only (a lead stays on the cue
+  // board, decision 2). Deterministic lines, best-effort and bounded.
+  let cueBlock = "";
+  try {
+    const cb = await Promise.race([getCueReads({ maxWaitMs: 4_000 }), new Promise<null>((r) => setTimeout(() => r(null), 5_000))]);
+    if (cb && cb.detectors.length && cb.pool.answered) {
+      const lines = cueSummaryLines(cb.detectors, 5);
+      const pats = cuePatterns(cb.detectors).map((p) => `${p.aor}: ${p.kinds.length} kinds of cue together (${p.kinds.join(", ")})`);
+      cueBlock = [...lines, ...pats].join("\n");
+    }
+  } catch { /* cues are best-effort in the brief */ }
   const assemblyStart = Date.now();
   // Week-over-week movers from the deterministic trend layer (P1) — cheap SQL,
   // no extra model call; the brief just narrates them. Best-effort.
@@ -433,6 +446,7 @@ export async function POST(request: Request) {
     forceLine && `FORCE PROTECTION (watched countries/bases — fused threat posture. Call out RED and newly-escalated locations prominently, e.g. in the headline or topStories; tie to where the user's forces operate):\n${forceLine}`,
     dayWeatherBlock && `DAY WEATHER (today's forecast — first line is your current base location, the rest are destinations from your calendar; use for the "weather" field):\n${dayWeatherBlock}`,
     threadLines && `RISING THREADS (the News tab's own synthesis of the recent feed — use to connect the stories; do not restate verbatim):\n${threadLines}`,
+    cueBlock && `EARLY CUES (aircraft + movement + place read from the user's OWN sources — spotter posts — on a ladder: CORROBORATED = two independent authors, CONFIRMED = military ADS-B agreed; routine rotations are already excluded. Name a cue in key developments only when it is CONFIRMED or several kinds appear in one command; say "reported", never "observed", for a corroborated cue; never invent a count, a callsign or a destination):\n${cueBlock}`,
     lineBlock && `YOUR LINES (the next 4 days of declared flying — a day, an airframe, the fields, planned|execution — each read against the fields' own LEDs / posture / closures / TAF / runway class; planning-grade; name a line in the focus ONLY when its read is AMBER, RED or UNKNOWN, and never invent a time, tail, callsign or load):\n${lineBlock}`,
     trendLines && `WEEK-OVER-WEEK SIGNAL (deterministic counts from the user's monitored feeds — use for the "trends" field):\n${trendLines}`,
     articleSummary && `TODAY'S ARTICLES:\n${articleSummary}`,

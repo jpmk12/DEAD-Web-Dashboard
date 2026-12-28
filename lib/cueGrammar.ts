@@ -144,7 +144,7 @@ const CUE_EXTRA_PLACES: PlaceDef[] = [
   makePlace("Olenya", "EUCOM", ["Olenya", "Olenegorsk"]), makePlace("Engels", "EUCOM", ["Engels"]),
   makePlace("Shaykovka", "EUCOM", ["Shaykovka", "Shaikovka"]), makePlace("Ukrainka", "EUCOM", ["Ukrainka"]),
   makePlace("Anadyr", "EUCOM", ["Anadyr"]), makePlace("Mozdok", "EUCOM", ["Mozdok"]),
-  makePlace("Diego Garcia", "INDOPACOM", ["DG"]),
+  makePlace("Diego Garcia", "INDOPACOM", ["DG"], "FJDG"),
 ];
 
 // ── The detector spec ───────────────────────────────────────────────────

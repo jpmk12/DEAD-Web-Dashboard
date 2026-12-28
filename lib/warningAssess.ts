@@ -9,6 +9,8 @@ import { gatherObservations, type SensorHealth, type DivergenceState } from "./w
 import { gatherSpectrumObservations } from "./spectrumSensors";
 import { getThemeReads } from "./themesAssemble";
 import { themeIndicator } from "./themes";
+import { getCueReads } from "./cuesAssemble";
+import { cueIndicator } from "./cueWiring";
 import { recordWarningDay, getWarningBaseline, getWarningAnomalyHistory, getMobilityBaseline, recordIndicatorDay, getIndicatorHistory, getLevelSeries } from "./warningStore";
 import { getSensorBaseline, recordSensorDay } from "./sensorStore";
 import { sensorKey } from "./sensorKeys";
@@ -88,9 +90,15 @@ async function assessWarningOnce(problemId: string): Promise<WarningAssessmentPl
   const themes = await getThemeReads({ maxWaitMs: 4_000 }).catch(() => null);
   const attached = (themes?.reads ?? []).filter((r) => r.boards.includes(problemId));
   const themeRows = attached.map((r) => themeIndicator(r, problemId, observedAt));
-  const boardDef = themeRows.length ? { ...def, indicators: [...def.indicators, ...themeRows.map((t) => t.def)] } : def;
-  const observations = [...classic.observations, ...spectrum.observations, ...themeRows.flatMap((t) => (t.obs ? [t.obs] : []))];
-  const health: SensorHealth[] = [...classic.health, ...spectrum.health, ...themeRows.map((t) => ({ indicatorId: t.def.id, live: t.live, note: t.note }))];
+  // Early cues into the board's command (lib/cueWiring): corroborated →
+  // watching, confirmed by a sensor → active; a lead stays on the cue board.
+  // Bounded like the themes: a cold cue read is simply absent this pass.
+  const cues = geo.aor && geo.aor !== "UNKNOWN" ? await getCueReads({ maxWaitMs: 4_000 }).catch(() => null) : null;
+  const cueRow = cues && cues.detectors.length ? cueIndicator(cues.detectors, geo.aor, problemId, observedAt, cues.pool.answered) : null;
+  const extraRows = [...themeRows, ...(cueRow ? [cueRow] : [])];
+  const boardDef = extraRows.length ? { ...def, indicators: [...def.indicators, ...extraRows.map((t) => t.def)] } : def;
+  const observations = [...classic.observations, ...spectrum.observations, ...extraRows.flatMap((t) => (t.obs ? [t.obs] : []))];
+  const health: SensorHealth[] = [...classic.health, ...spectrum.health, ...extraRows.map((t) => ({ indicatorId: t.def.id, live: t.live, note: t.note }))];
   const { divergence } = classic;
   const { baseline, samples } = await getWarningBaseline(problemId, day, 30).catch(() => ({ baseline: null as number | null, samples: 0 }));
   const priorAnomalies = await getWarningAnomalyHistory(problemId, day, 10).catch(() => [] as number[]);

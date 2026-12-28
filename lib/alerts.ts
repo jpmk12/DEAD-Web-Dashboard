@@ -31,11 +31,15 @@ import { getLineReads } from "./lineReadAssemble";
 import { getChokepointReads } from "./chokepointReads";
 import { noteAlertsSeen } from "./alertFirstSeen";
 import { todayZulu, addDaysYmd } from "./missionLines";
+import { getCueReads } from "./cuesAssemble";
+import { cueAlerts } from "./cueWiring";
+import { getOwnPlaces } from "./ownPlaces";
+import type { Aor } from "./aor";
 
 export interface AlertItem {
   id: string;                 // stable across polls while the condition holds
   severity: "red" | "amber";
-  kind: "force" | "weather" | "neo" | "warning" | "spectrum" | "line";
+  kind: "force" | "weather" | "neo" | "warning" | "spectrum" | "line" | "cue";
   title: string;
   sub: string;
   /** When the alerts pass first saw this id (ms; 0 = there before the store
@@ -305,6 +309,15 @@ async function build(): Promise<AlertCheck> {
       const lead = r.drivers[0];
       out.push({ id: `line-${r.id}-${r.day}`, severity: "amber", kind: "line", title: `Line RED — ${r.label} (${r.dayLabel})`, sub: lead ? `${lead.icao}: ${lead.text}` : r.summary });
     }
+  }),
+  // Early cues (decision 3): a CONFIRMED cue anywhere, or a CORROBORATED
+  // cue in the commands you declared — once per cue, again only on a climb
+  // (the state is in the id). Bounded: a cold cue read raises nothing.
+  stage(async (out) => {
+    const [cues, own, problems] = await Promise.all([within(getCueReads({ maxWaitMs: 6_000 }), 7_000), within(getOwnPlaces(), 3_000), activeWarningProblems().catch(() => [])]);
+    if (!cues || !cues.detectors.length || cues.pending) return;
+    const ao = [...new Set([...(own ?? []).map((p) => p.aor), ...problems.map((p) => p.geo.aor)].filter((a): a is Aor => !!a && a !== "UNKNOWN"))];
+    for (const a of cueAlerts(cues.detectors, ao, cues.pool.answered)) out.push({ ...a, kind: "cue" });
   }),
   ]);
   const alerts: AlertItem[] = parts.flat();

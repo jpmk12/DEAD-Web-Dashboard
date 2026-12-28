@@ -123,6 +123,9 @@ export interface RnInputs {
   /** What the access and spectrum blocks showed at the last look (this
    *  browser); null = no look recorded, so nothing claims to be new. */
   seen: SeenBaseline | null;
+  /** Corroborated / confirmed early cues (lib/cueWiring), worded, worst
+   *  first — named on the boards block; a lead never reaches Glance. */
+  cues?: string[] | null;
 }
 
 export interface RnResult {
@@ -184,6 +187,7 @@ function boardsBlock(i: RnInputs): RnBlock {
   for (const b of rest.filter((b) => b.level !== "calm").slice(0, 2)) also.push(`${b.label} ${upIds.has(b.problemId) ? "▲ " : ""}${b.level}`);
   const calm = rest.filter((b) => b.level === "calm").length;
   if (calm) also.push(`${calm} calm`);
+  if (i.cues?.length) also.unshift(`Early cue: ${i.cues[0]}${i.cues.length > 1 ? ` (+${i.cues.length - 1})` : ""}`);
   return { ...base, badge, headline, why, also, door: { kind: "board", id: top.problemId }, doorLabel: top.level === "calm" ? "Open the boards →" : `Open the ${top.label} board →` };
 }
 

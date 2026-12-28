@@ -4,6 +4,7 @@ import { normEmail, isOwner } from "@/lib/allowlist";
 import { getCue, upsertCue, deleteCue, isCustomCueId } from "@/lib/cueStore";
 import { getCueReads, resetCuesCache, diagnoseCues } from "@/lib/cuesAssemble";
 import { isCueTemplate, sanitizeCueConfig, CUE_TEMPLATE_LABEL } from "@/lib/cueGrammar";
+import { cueSummaryLines, cuePatterns } from "@/lib/cueWiring";
 
 export const dynamic = "force-dynamic";
 
@@ -13,6 +14,8 @@ export const dynamic = "force-dynamic";
 // attributed by email — the osint_themes model.
 //   GET              → register + detector reads + the precursor board (202 pending on a cold start)
 //   GET ?refresh=1   → re-read now
+//   GET ?map=1       → the reads without evidence, for the Crisis-map layer
+//   GET ?summary=1   → corroborated / confirmed lines only (Glance), bounded 3 s
 //   GET ?diag=1      → owner-only tuning read: fires, refusals by reason,
 //                      near misses, unknown places, author tiers
 //   POST {id?, template, name?, config?, enabled?} → create / update one
@@ -27,6 +30,22 @@ export async function GET(req: Request) {
   if (url.searchParams.get("diag") === "1") {
     if (!isOwner(session.user?.email)) return NextResponse.json({ error: "Owner only" }, { status: 403 });
     return NextResponse.json(await diagnoseCues());
+  }
+  if (url.searchParams.get("summary") === "1") {
+    const b = await getCueReads({ maxWaitMs: 3_000 });
+    const ready = b.detectors.length > 0;
+    return NextResponse.json({
+      lines: ready ? cueSummaryLines(b.detectors) : [],
+      patterns: ready ? cuePatterns(b.detectors).map((p) => `${p.aor}: ${p.kinds.length} kinds of cue`) : [],
+      observed: b.pool.answered, pending: !ready || !!b.pending, generatedAt: b.generatedAt,
+    }, { status: ready ? 200 : 202 });
+  }
+  if (url.searchParams.get("map") === "1") {
+    // The Crisis map's layer: the reads without the evidence (it draws
+    // groups, not posts).
+    const b = await getCueReads({ maxWaitMs: 4_000 });
+    const detectors = b.detectors.map((d) => ({ ...d, groups: d.groups.map((g) => ({ ...g, hits: [] })) }));
+    return NextResponse.json({ detectors, observed: b.pool.answered, pending: !b.detectors.length || !!b.pending, generatedAt: b.generatedAt }, { status: b.detectors.length ? 200 : 202 });
   }
   const body = await getCueReads({ maxWaitMs: 8_000, force: url.searchParams.get("refresh") === "1" });
   return NextResponse.json(body, { status: body.pending ? 202 : 200 });

@@ -24,21 +24,21 @@ import type { Place, PlaceLevel } from "./osintPlace";
 import { CHOKEPOINTS } from "./chokepoints";
 
 export type MapLayerKey =
-  | "commands" | "iwareas" | "straits" | "routes" | "sigmets" | "navwarn" | "czones"
+  | "commands" | "iwareas" | "straits" | "routes" | "cues" | "sigmets" | "navwarn" | "czones"
   | "disasters" | "hazards" | "tropical" | "cone" | "radar" | "neo" | "conflict" | "acled" | "maritime"
   | "gps" | "gpstests" | "overflight" | "outages" | "launches" | "informRisk" | "forces" | "milair" | "ships"
   | "enroute" | "crf" | "airfields" | "tracked" | "lines" | "rings" | "ar" | "bridges" | "labels";
 
 export const MAP_LAYER_KEYS: MapLayerKey[] = [
-  "commands", "iwareas", "straits", "routes", "sigmets", "navwarn", "czones",
+  "commands", "iwareas", "straits", "routes", "cues", "sigmets", "navwarn", "czones",
   "disasters", "hazards", "tropical", "cone", "radar", "neo", "conflict", "acled", "maritime",
   "gps", "gpstests", "overflight", "outages", "launches", "informRisk", "forces", "milair", "ships",
   "enroute", "crf", "airfields", "tracked", "lines", "rings", "ar", "bridges", "labels",
 ];
 
-const WORLD: MapLayerKey[] = ["commands", "straits", "iwareas", "neo", "forces", "labels"];
+const WORLD: MapLayerKey[] = ["commands", "straits", "iwareas", "cues", "neo", "forces", "labels"];
 const COMMAND: MapLayerKey[] = [
-  "commands", "forces", "iwareas", "straits", "routes", "conflict", "acled", "maritime",
+  "commands", "forces", "iwareas", "straits", "routes", "cues", "conflict", "acled", "maritime",
   "neo", "disasters", "tropical", "cone", "hazards", "enroute", "labels",
 ];
 const COUNTRY: MapLayerKey[] = [...COMMAND, "gps", "gpstests", "overflight", "czones", "airfields"];

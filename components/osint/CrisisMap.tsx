@@ -38,10 +38,12 @@ import { fetchUiState, patchUiState, UI_KEYS } from "@/lib/clientUiState";
 import { clientCache } from "@/lib/clientCache";
 import { openTrackPicker, type TrackPrefill } from "@/lib/trackClient";
 import {
-  featureAor, countryPostures, postureFor, countryStyle, commandTags, roughCentroid, COMMAND_HUE,
+  featureAor, countryPostures, postureFor, countryStyle, commandTags, roughCentroid, COMMAND_HUE, COMMAND_TAG_ANCHOR,
   type CountryFeatureProps, type CommandTag,
 } from "@/lib/commandOverlay";
 import type { CommandRow } from "@/lib/commandBoard";
+import type { CueDetectorRead } from "@/lib/cueLadder";
+import { cueMapFeatures } from "@/lib/cueWiring";
 import {
   straitTone, straitLabel, STRAIT_COLOR, boardAreas, lineRoutes, LINE_LED_COLOR,
   TIME_WINDOWS, windowHours, inWindow, windowTally, unwrapPath, type BoardAreaIn, type TimeWindowKey, type StraitReadLite,
@@ -259,6 +261,7 @@ interface Vessel { mmsi: number; name: string; shipType: number; lat: number; lo
 const LAYER_DESC: Record<LayerKey, string> = {
   iwareas: "I&W board areas — each warning problem's declared box, outlined in its level (grey calm · sky watch · amber warning · red alert); dashed while the board is still learning its baseline (its level is held). Click for the board's room.",
   straits: "Chokepoints — the Economy tab's graded read on the map: red = a reported act, amber = a declared threat (MARAD advisories count here), grey = reporting without either, dark = no reporting (absence of signal, not calm). The ring is the radius incidents are read within; the popup carries the lead headline and the AIS transit state. Fetched only while on.",
+  cues: "Early cues (OSINT › Feeds) — tanker bridges drawn along the waypoints spotters reported (solid = corroborated or confirmed, dashed = a lead), bomber / fighter / airlift groups at the field they named, else at the command's tag (said so in the popup). Red = confirmed by ADS-B, amber = corroborated, sky = a lead. Routine and returning groups are not drawn. Fetched only while on.",
   routes: "Your declared lines (Glance › Lines, next 4 days) drawn as routes — every leg coloured by the worse of its two fields' reads; a field the app cannot place is named in the popup and its legs left out. A line read never changes a level.",
   sigmets: "SIGMETs — NWS Aviation Weather Center: international SIGMETs for every FIR that issues them plus domestic U.S. SIGMETs (AIRMETs left out). Red = volcanic ash / tropical cyclone / radioactive cloud (they close airspace), amber = convection / severe turbulence / severe icing. A SIGMET with no readable area is counted, never drawn as a guessed box. Off by default; UNKNOWN when AWC does not answer.",
   czones: "Conflict-zone airspace — FAA KICZ NOTAMs / SFARs (binding on U.S. operators: red = prohibited, sky = advisory) and EASA Conflict Zone Information Bulletins (recommendations to EU operators: amber dashed = should not operate). Pinned at the FIR the text names, else the country's centroid — a pin, not the airspace boundary. A restriction whose area cannot be placed is counted, never drawn. Off by default; UNKNOWN when neither the FAA nor EASA answers.",
@@ -295,7 +298,7 @@ const LAYER_DESC: Record<LayerKey, string> = {
 
 // Layer toggles grouped for the collapsible "Layers" panel.
 const LAYER_GROUPS: { label: string; keys: { k: LayerKey; label: string; dot?: string }[] }[] = [
-  { label: "Commands", keys: [{ k: "commands", label: "Commands", dot: "#818cf8" }, { k: "iwareas", label: "I&W areas", dot: "#38bdf8" }, { k: "straits", label: "Straits", dot: "#f59e0b" }, { k: "routes", label: "My lines", dot: "#10b981" }] },
+  { label: "Commands", keys: [{ k: "commands", label: "Commands", dot: "#818cf8" }, { k: "iwareas", label: "I&W areas", dot: "#38bdf8" }, { k: "straits", label: "Straits", dot: "#f59e0b" }, { k: "routes", label: "My lines", dot: "#10b981" }, { k: "cues", label: "Early cues", dot: "#f97316" }] },
   { label: "Threats", keys: [
     { k: "disasters", label: "Disasters", dot: "#f87171" }, { k: "hazards", label: "Hub wx", dot: "#fbbf24" },
     { k: "tropical", label: "Tropical", dot: "#38bdf8" }, { k: "cone", label: "Cone" },
@@ -518,6 +521,7 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
   const [sigmetGaps, setSigmetGaps] = useState(0);
   const [navWarns, setNavWarns] = useState<NavWarning[]>([]);
   const [czones, setCzones] = useState<ConflictZone[]>([]);
+  const [cueReads, setCueReads] = useState<CueDetectorRead[]>([]);
   const [czMeta, setCzMeta] = useState<{ unplaced: number; faa: boolean; easa: boolean } | null>(null);
   const [lineReads, setLineReads] = useState<LineRead[] | null>(null);
   // The event time window — strikes, conflict and maritime incidents only;
@@ -635,7 +639,7 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
   const reach = reachOf(AF, payload);
   // The PINNED set — what a named preset (and the toggles made on it) draws.
   const [manual, setManual] = useState<Record<LayerKey, boolean>>(() => {
-    const base = { commands: true, iwareas: true, straits: true, routes: true, sigmets: false, navwarn: false, czones: false, disasters: true, hazards: true, tropical: true, cone: true, radar: false, neo: true, conflict: true, acled: true, maritime: true, gps: false, gpstests: false, overflight: false, outages: false, launches: false, informRisk: false, forces: true, milair: false, ships: false, enroute: true, crf: true, airfields: false, tracked: true, lines: true, rings: false, ar: false, bridges: false, labels: true };
+    const base = { commands: true, iwareas: true, straits: true, routes: true, cues: true, sigmets: false, navwarn: false, czones: false, disasters: true, hazards: true, tropical: true, cone: true, radar: false, neo: true, conflict: true, acled: true, maritime: true, gps: false, gpstests: false, overflight: false, outages: false, launches: false, informRisk: false, forces: true, milair: false, ships: false, enroute: true, crf: true, airfields: false, tracked: true, lines: true, rings: false, ar: false, bridges: false, labels: true };
     if (typeof window !== "undefined") { try { return { ...base, ...(JSON.parse(localStorage.getItem(TOGGLE_KEY) || "{}")) }; } catch { /* ignore */ } }
     return base;
   });
@@ -874,6 +878,10 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
   // door down is named in the layer's own note.
   useEffect(() => layerFetch<{ live?: boolean; zones?: ConflictZone[]; unplaced?: number; faa?: { live: boolean }; easa?: { live: boolean } }>("czones", "/api/osint/conflict-zones", "FAA/EASA zones",
     (d) => { if (Array.isArray(d.zones)) setCzones(d.zones); setCzMeta({ unplaced: d.unplaced ?? 0, faa: !!d.faa?.live, easa: !!d.easa?.live }); }, (d) => d.live === false), [on.czones, refreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Early cues (lib/cueWiring) — the reads without evidence; drawn as
+  // bridge lines along reached waypoints and group points at their field.
+  useEffect(() => layerFetch<{ detectors?: CueDetectorRead[]; observed?: boolean }>("cues", "/api/osint/cues?map=1", "Early cues",
+    (d) => { if (Array.isArray(d.detectors) && d.detectors.length) setCueReads(d.detectors); }, (d) => d.observed === false), [on.cues, refreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!on.routes) return;
     const ctrl = new AbortController();
@@ -1075,6 +1083,14 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
   const areas = useMemo(() => boardAreas(iwBoards).filter((a) => !worldAuto || a.level === "warning" || a.level === "alert"), [iwBoards, worldAuto]);
   const routes = useMemo(() => lineRoutes(lineReads ?? []), [lineReads]);
   const sigmetsShown = useMemo(() => sigmets.filter((x) => x.points.length && passAor(aorFromCoords(x.points[0][0], x.points[0][1]))), [sigmets, aorFilter]); // eslint-disable-line react-hooks/exhaustive-deps
+  const cueFeatures = useMemo(() => {
+    const fields = new Map<string, [number, number]>();
+    for (const h of HUBS) fields.set(h.icao.toUpperCase(), [h.lat, h.lon]);
+    for (const g of GATEWAYS) fields.set(g.icao.toUpperCase(), [g.lat, g.lon]);
+    for (const f of myFields) if (Number.isFinite(f.lat) && Number.isFinite(f.lon) && !(f.lat === 0 && f.lon === 0)) fields.set(f.icao.toUpperCase(), [f.lat, f.lon]);
+    const f = cueMapFeatures(cueReads, (icao) => fields.get(icao.toUpperCase()) ?? null, (aor) => { const a = (COMMAND_TAG_ANCHOR as Record<string, { lat: number; lon: number }>)[aor]; return a ? [a.lat - 3, a.lon + 4] : null; });
+    return { ...f, points: f.points.filter((p) => passAor(aorFromCoords(p.lat, p.lon))) };
+  }, [cueReads, myFields, aorFilter]); // eslint-disable-line react-hooks/exhaustive-deps
   const czShown = useMemo(() => czones.map((z) => ({ ...z, points: z.points.filter((p) => passAor(aorFromCoords(p.lat, p.lon))) })).filter((z) => z.points.length), [czones, aorFilter]); // eslint-disable-line react-hooks/exhaustive-deps
   const navShown = useMemo(() => navWarns.filter((w) => { const p = w.shapes[0]?.points[0]; return p && passAor(aorFromCoords(p[0], p[1])); }), [navWarns, aorFilter]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1706,6 +1722,34 @@ export default function CrisisMap({ boardAor = null, onPickAor, domain = null, s
 
             {/* Conflict-zone airspace — FAA KICZ / SFAR (solid) and EASA CZIBs
                 (dashed). A pin at the FIR / country centroid, never a boundary. */}
+            {/* Early cues — bridges along reached waypoints, groups at their field. */}
+            {on.cues && cueFeatures.lines.map((l) => {
+              const col = l.state === "confirmed" ? "#ef4444" : l.state === "corroborated" ? "#f59e0b" : "#38bdf8";
+              return (
+                <Polyline key={`cue-l-${l.key}`} positions={unwrapPath(l.path)} pathOptions={{ color: col, weight: 3, opacity: 0.85, dashArray: l.state === "lead" ? "6 6" : undefined }}>
+                  <Popup><div className="text-[12px] font-mono leading-tight max-w-[320px]">
+                    <div className="font-bold text-sm">{l.label}</div>
+                    <div style={{ color: col }}>{l.state.toUpperCase()}</div>
+                    <div className="text-slate-700">{l.why}</div>
+                    <div className="text-slate-500 mt-1">Drawn through the waypoint areas tankers were reported at — a schematic, not a flight path.</div>
+                  </div></Popup>
+                </Polyline>
+              );
+            })}
+            {on.cues && cueFeatures.points.map((p) => {
+              const col = p.state === "confirmed" ? "#ef4444" : p.state === "corroborated" ? "#f59e0b" : "#38bdf8";
+              return (
+                <CircleMarker key={`cue-p-${p.key}`} center={[p.lat, p.lon]} radius={9} pathOptions={{ color: col, weight: 2, fillColor: col, fillOpacity: p.state === "lead" ? 0.1 : 0.35, dashArray: p.placedBy === "command" ? "3 3" : undefined }}>
+                  <Popup><div className="text-[12px] font-mono leading-tight max-w-[320px]">
+                    <div className="font-bold text-sm">{p.label}</div>
+                    <div style={{ color: col }}>{p.state.toUpperCase()}</div>
+                    <div className="text-slate-700">{p.why}</div>
+                    {p.placedBy === "command" && <div className="text-slate-500 mt-1">Placed at the command — the field it names is not on the map's lists.</div>}
+                  </div></Popup>
+                </CircleMarker>
+              );
+            })}
+
             {on.czones && czShown.map((z) => {
               const col = z.level === "prohibited" ? "#ef4444" : z.level === "avoid" ? "#f59e0b" : z.level === "caution" ? "#38bdf8" : "#94a3b8";
               const word = z.level === "prohibited" ? "PROHIBITED" : z.level === "avoid" ? "SHOULD NOT OPERATE" : z.level === "caution" ? "CAUTION / ADVISORY" : "NOTICE — read the text";

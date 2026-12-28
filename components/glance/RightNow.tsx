@@ -138,6 +138,7 @@ export default function RightNow({
     const b = x as { alerts?: unknown; pending?: boolean };
     return Array.isArray(b.alerts) && !(b.pending && b.alerts.length === 0) ? (b.alerts as AlertLite[]) : null;
   }, active, { pendingRetryMs: 10_000 });
+  const cues = useFeed<{ lines: string[]; pending?: boolean }>("/api/osint/cues?summary=1", (x) => (x && Array.isArray((x as { lines?: unknown }).lines) ? (x as { lines: string[] }) : null), active, { pendingRetryMs: 15_000 });
   const family = useFeed<FamilyWeek>("/api/family/week", (x) => (x && typeof x === "object" ? (x as FamilyWeek) : null), active);
 
   const spectrum = useMemo(() => spectrumInput(spectrumRaw, boards), [spectrumRaw, boards]);
@@ -167,7 +168,8 @@ export default function RightNow({
     access,
     spectrum,
     seen,
-  }), [delta, boards, sitreps, sitrepsLoaded, forceWatch, forceLoaded, access, spectrum, seen]);
+    cues: cues?.lines ?? null,
+  }), [delta, boards, sitreps, sitrepsLoaded, forceWatch, forceLoaded, access, spectrum, seen, cues]);
 
   const [pagerOpen, setPagerOpen] = useState(false);
   const pagerRef = useRef<HTMLDivElement | null>(null);

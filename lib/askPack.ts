@@ -35,6 +35,8 @@ import { functionalText } from "./functionalCommands";
 import { getLineReads, getLineOutcomes } from "./lineReadAssemble";
 import { lineReadLines } from "./lineRead";
 import { getThemeReads } from "./themesAssemble";
+import { getCueReads } from "./cuesAssemble";
+import { cueSummaryLines, cuePatterns } from "./cueWiring";
 import { themeLines } from "./themes";
 
 export interface AskPack {
@@ -207,6 +209,20 @@ export async function buildAskPack(question: string, email: string, opts: { maxW
         if (tb?.themes === null || !tb) out.push({ surface, text: "", unavailable: true, door });
       } else if (tb.reads.length) {
         out.push({ surface, text: ["Declared themes read against the user's OWN sources (X captures, newsletters, captured articles, OSINT feeds) — volume vs each theme's own normal, distinct sources, framing by the act / threat / analysis / reversal grammar, and whether the base wire feeds also name it. NOT a sensor and never a level: own sources only caps at watching; a surge is a reason to look, not an observation.", ...themeLines(tb.reads)].join("\n"), door, asOf: tb.generatedAt });
+      }
+    }
+    // 3d. Early cues — corroborated / confirmed groups (a lead stays on the
+    //     cue board). Own-source chatter on a ladder, ADS-B as the sensor.
+    {
+      const cb = await within(getCueReads({ maxWaitMs: Math.min(wait, 8_000) }), wait + 500);
+      const surface = "OSINT › Feeds › Early cues";
+      const door = { event: "app:navigate", detail: "osint", then: { event: "osint:set-pane", detail: "feeds", delayMs: 120 } };
+      if (!cb || !cb.detectors.length) out.push({ surface, text: "", unavailable: true, door });
+      else if (!cb.pool.answered) out.push({ surface, text: "The user's sources did not answer — every cue detector reads UNKNOWN (not quiet).", door, asOf: cb.generatedAt });
+      else {
+        const lines = cueSummaryLines(cb.detectors, 8);
+        const pats = cuePatterns(cb.detectors).map((p) => `PATTERN ${p.aor}: ${p.kinds.join(", ")}`);
+        out.push({ surface, text: ["Early cues — aircraft + movement + place read from the user's OWN sources (spotter posts). CORROBORATED = two independent authors (copies folded); CONFIRMED = military ADS-B above its own normal agreed. A cue is the observable build-up, not a prediction; corroborated is reported, not observed. Routine rotations are excluded.", ...(lines.length ? lines : ["No corroborated or confirmed cue in the last 72 h (leads stay on the cue board) — absence of reporting, not evidence of calm."]), ...pats].join("\n"), door, asOf: cb.generatedAt });
       }
     }
     return out;
