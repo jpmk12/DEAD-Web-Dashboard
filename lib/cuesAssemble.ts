@@ -15,7 +15,9 @@ import { getOwnPlaces } from "./ownPlaces";
 import { listCues, listRotations, listTierOverrides, listCueFeedback, type CueVerdict } from "./cueStore";
 import { buildCueSpec, cueRegister, cuePlaces, authorTiers, explainCue, explainLines, type CueRow, type CueExplain, type AuthorTier } from "./cueGrammar";
 import { readCueDetector, precursorBoard, CUE_CHAINS, CUE_STATE_RANK, CUE_BOARD_AORS, type CueDetectorRead, type PrecursorRow, type CueSensorLeg } from "./cueLadder";
-import { adsbCounts, waypointCounts, buildSensorLegs, allAdsbKeys, officialRotations, type KnownRotation } from "./cueSensors";
+import { getConflictZones } from "./conflictZonesFetch";
+import { getAllStateAdvisories } from "./stateAdvisories";
+import { adsbCounts, waypointCounts, buildSensorLegs, allAdsbKeys, airspaceLegs, drawdownLegs, officialRotations, type KnownRotation } from "./cueSensors";
 import { recordSensorDay, getSensorSeriesMany } from "./sensorStore";
 import { bestBaseline, type Baseline } from "./series";
 import type { NewsItem } from "./types";
@@ -130,8 +132,16 @@ async function assemble(): Promise<CuesBody> {
   const suggested = authorTiers(items);
   const tiers: CuesBody["tiers"] = { ...suggested };
   for (const [a, t] of Object.entries(g.overrides ?? {})) tiers[a] = { ...(tiers[a] ?? { posts: 0, specific: 0 }), tier: t, overridden: true };
-  const { inputs, icaos } = await sensorInputs(g.mil, own, today);
-  const legs = buildSensorLegs(inputs, CUE_CHAINS, icaos);
+  const [{ inputs, icaos }, zones, advisories] = await Promise.all([
+    sensorInputs(g.mil, own, today),
+    withTimeout(getConflictZones(), 6_000),
+    withTimeout(getAllStateAdvisories(), 6_000),
+  ]);
+  const legs = {
+    ...buildSensorLegs(inputs, CUE_CHAINS, icaos),
+    ...airspaceLegs(zones && zones.live ? zones.zones : null, now),
+    ...drawdownLegs(advisories ?? null, now),
+  };
   const rotations = [...(g.rotations ?? []), ...officialRotations(items, cuePlaces(own), now)];
   const rejectedFor = (id: string) => new Set(Object.entries(g.feedback ?? {}).filter(([k, v]) => v === "wrong" && k.startsWith(`${id}|`)).map(([k]) => k.slice(id.length + 1)));
   const detectors = register.filter((r) => r.enabled).map((r) =>
@@ -155,7 +165,7 @@ async function assemble(): Promise<CuesBody> {
     sensors: { adsb: !!g.mil, aircraft: g.mil?.length ?? 0, legs, rotations, rotationsStore: g.rotations !== null },
     tiers,
     feedback: g.feedback,
-    note: stored === null ? "the detector register did not answer — running the four built-in detectors" : !answered ? "your sources did not answer — every detector reads UNKNOWN" : undefined,
+    note: stored === null ? "the detector register did not answer — running the built-in detectors" : !answered ? "your sources did not answer — every detector reads UNKNOWN" : undefined,
   };
 }
 

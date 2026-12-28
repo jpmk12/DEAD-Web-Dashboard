@@ -4995,6 +4995,110 @@ rest of the pack (ISR orbit, airspace / NOTAM, carrier, drawdown).
   few fires until spotter lists are in the capture targets.
 No new npm dep (esbuild `0`).
 
+### Cue detectors — phases 2–5: sensors, screens, wiring, sources (2026-12-28, "Proceed with the rest of the phases in sequence")
+Built on the phase-1 engine above, all six decisions as recommended. No
+model call anywhere in the detection path; no new npm dep (esbuild `0`).
+- **Phase 2 — sensor legs** (`lib/cueSensors.ts`, PURE, tested in
+  `tests/cueSensors.test.ts`): the shared global mil ADS-B picture
+  (`getMilAircraft()` in `lib/warningSensors.ts`, one fetch a minute) is
+  classed by type (`milClass`: tanker · bomber · airlift · fighter · isr) and
+  side (`milSide`) per command → **`adsb:<class>:<us|ally|adv>:<aor>`**
+  day-peak series, and tankers inside each bridge waypoint area
+  (`WAYPOINT_AREAS`, centre + radius) → **`cuewp:<chain>-<waypoint>`**. Every
+  key a leg reads is recorded each pass from a LIVE feed (an observed 0 is a
+  0; a dead feed writes nothing). `judgeCount`: learning below
+  `LEARNING_DAYS` 7; agrees at ≥ normal × `SURGE_FACTOR` 1.5 AND ≥ normal +
+  a per-class floor (bomber 1, rounded so a bomber where the normal is 0.2
+  counts). Legs: `adsbLeg` (dead → "UNKNOWN, not quiet"; not elevated →
+  "does not lower the cue"), `hubLeg` (`tanker:` / `mob:` hub series for a
+  group that named the field, read first), `bridgeLeg` (above normal at ≥ 2
+  waypoints of the chain), record legs for the templates with no ADS-B class
+  — `airspaceLegs` (a FAA / EASA conflict-zone notice issued ≤ 7 d placed in
+  the command) and `drawdownLegs` (an ordered / authorized departure ≤ 14 d)
+  — looked up by `legForGroup`. **A leg can raise a group to confirmed,
+  never lower it.** Routine: **known rotations** (`cue_rotations`, yours) and
+  **official releases** in the pool (`officialRotations`: a .mil / DVIDS /
+  MoD item announcing an arrival / BTF / deployment that names an asset and
+  a known place → a rotation for 21 d) mark matching posts routine
+  (`applyRotations`; generic "bombers" matches by class). Also stored:
+  `cue_author_tiers` (the crew's override), `cue_feedback` (✓ / ✕ per post;
+  a ✕ drops the post from that detector's read, `rejected`), and
+  **`cue:<detector>:<aor>`** — the detector's best state rank per command per
+  day, written only when the pool answered (the scoring series).
+  Routes: `/api/osint/cues/settings` (POST op rotation / tier / feedback,
+  any allowlisted member, attributed) and `/api/osint/cues/test` (the
+  editor's live test — explain + groups over the pool, read-only).
+- **Phase 3 — the screens** (`components/osint/EarlyCues.tsx`, lazy, at the
+  top of OSINT › Feeds; the themes fold under it as **Keyword watches**,
+  `localStorage osint.keywordWatchesOpen`): header (pool, spotters, ADS-B,
+  read time, ＋ Detector, ↻); the **precursor board** (command × detector,
+  C / 2 / 1 / R / ?, "N of 8" kinds — a ? is no data, never quiet; a cell opens
+  the detector at that command); the lit cue rows (confirmed first, routine /
+  returning behind a fold); the **detector page** (group table; a group opens
+  to the bridge chain diagram, the evidence with highlighted aircraft /
+  movement / place / count tokens, ✓ right / ✕ not this, ＋ callsign family
+  from a post, the sensor leg, what would change the call
+  — `CUE_FALSIFIER`; known rotations on the bomber page); the **template
+  gallery** and the slot editor (aircraft words, callsign families, movement
+  phrases, exclusions, routine phrases) with the live test (would fire /
+  refused by reason / near misses / unknown places). Verified in headless
+  Chromium with a fixture built from the real code (desktop + phone, no
+  overflow).
+- **Phase 4 — wiring** (`lib/cueWiring.ts`, PURE, tested in
+  `tests/cueWiring.test.ts`): `litCues` (corroborated+ by default — **a lead
+  stays on the cue board**, decision 2); `cueIndicator` → indicator
+  **`cue_precursors`** (weight 0.3) on every I&W board with a declared
+  command (`warningAssess`, bounded 4 s; absent when the cue read is cold):
+  corroborated → **watching** ("own sources only — capped at watching"),
+  confirmed by a sensor → **active**, a lead only → dormant, pool down →
+  unobserved. `cueAlerts` (decision 3) in `lib/alerts.ts` (kind `cue`): a
+  CONFIRMED cue anywhere (amber; red inside your declared commands) or a
+  CORROBORATED one in your commands (hub / spokes / ★ via `getOwnPlaces`, the
+  boards' commands) — the id carries the state, so a climb is new and a hold
+  is not. Right Now's boards block names the first cue (`RnInputs.cues`, from
+  `/api/osint/cues?summary=1`, bounded 3 s); the morning brief gets an EARLY
+  CUES block and Ask an "OSINT › Feeds › Early cues" section (deterministic
+  lines + `cuePatterns`: ≥ 2 kinds in one command). Crisis map layer
+  **`cues`** ("Early cues", Commands group, Auto at world + command):
+  `/api/osint/cues?map=1` (reads without evidence) → `cueMapFeatures` —
+  bridges as lines through reached waypoints (dashed = lead), groups at their
+  field (hubs / gateways / your fields) else at the command tag, said so.
+- **Phase 5 — the rest of the pack, sources, scoring.** Four more templates
+  in `lib/cueGrammar.ts` (all built-in, eight in all; tested in
+  `tests/cueTemplates.test.ts`): **ISR orbit** (`ISR_ASSETS` — RC-135 / JAKE /
+  HOMER, E-3, E-7, P-8, RQ-4 / FORTE, MQ-4C, MQ-9, U-2, EP-3, E-8; Il-20,
+  A-50, KJ-500 adversary; nicknames only beside a type word; ADS-B `isr`
+  leg), **Airspace / NOTAM** (airspace / NOTAM / FIR / flights + closed,
+  restricted, suspended, rerouted, no-fly; weather, labour action and
+  scheduled events refused; conflict-zone record leg), **Carrier / ARG
+  move** (carrier strike group, CVN, ARG / MEU, LHA / LHD, "USS <Name>",
+  Liaoning / Shandong / Fujian, Kuznetsov + transited, sailed, departed,
+  entered; strait / sea places `NAVAL_PLACES`; port visit / homecoming /
+  scheduled deployment routine; no open sensor, said), **Drawdown**
+  (ordered / authorized departure, embassy, non-emergency staff, nationals,
+  airlines + depart, leave, evacuate, suspend, close; holiday closures and
+  visa services refused; placed by the country named, "from" included;
+  State Department record leg). `lib/cueSources.ts` (PURE, tested in
+  `tests/cueSources.test.ts`) → `/api/osint/cues/sources` →
+  `components/osint/CueSourcesCard.tsx` at the top of OSINT › Sources:
+  `sourceRows` (tier with the override select — "yours ↺" restores the
+  suggestion —, posts, specific share, first on a cue now on the board,
+  detectors fed, commands covered — from `CueDetectorRead.coverage`, the
+  14-day authors per command); `blindSpots` (commands no author fed per
+  detector — "blind, not quiet"; nothing said when the pool is down);
+  `suggestHandles` (handles your X authors quote or credit — h/t, via, per —
+  ≥ 2 mentions, not in the pool; copy, never follow); `scoreCues` over the
+  `cue:` series — episodes (consecutive lit days), leads that climbed, and
+  `precedes` against I&W level-up days per command (`levelUpDays` from
+  `getWarningLevelHistory`) within `CUE_EVENT_LAG_DAYS` 7; tallies below
+  `CUE_MIN_SCORED` 5; nothing re-weights on its own.
+- **Not built**: a one-tap "convert this keyword watch to a detector"; the
+  per-author hit rate over time (first-on counts are for cues on the board
+  now); NOTAM / altitude-reservation legs for bridges (no open source);
+  GPSJam as an airspace leg. **Not verified**: anything against the real
+  pool or real ADS-B in production — run `/api/osint/cues?diag=1` (it now
+  prints the ADS-B classes and rotations too) and paste it back.
+
 ### Glance date carries the Julian date (2026-10-27, "Tuesday, October 27 (JD)")
 `lib/date.ts` `dayOfYear(d, tz?)` / `julianDayLabel` (PURE, tested in
 `tests/dayOfYear.test.ts`): the ordinal day of the year on the LOCAL

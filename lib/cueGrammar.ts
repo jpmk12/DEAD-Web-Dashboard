@@ -15,7 +15,7 @@
 // fighters, callsign families, exclusions and the four templates.
 
 import type { NewsItem } from "./types";
-import type { Aor } from "./aor";
+import { aorFromName, type Aor } from "./aor";
 import type { ActorSide } from "./postureMoves";
 import {
   AIRFRAMES, AVIATION_CONTEXT, STRONG_AVIATION, VESSEL_CONTEXT, MARITIME_CONTEXT, MOVEMENT, MOVEMENT_NEAR_CHARS,
@@ -23,10 +23,11 @@ import {
   type OwnPlace, type PlaceDef,
 } from "./mobilityChatter";
 
-export type CueTemplate = "tanker_bridge" | "bomber" | "fighter_drag" | "airlift";
-export const CUE_TEMPLATES: readonly CueTemplate[] = ["tanker_bridge", "bomber", "fighter_drag", "airlift"];
+export type CueTemplate = "tanker_bridge" | "bomber" | "fighter_drag" | "airlift" | "isr" | "airspace" | "carrier" | "drawdown";
+export const CUE_TEMPLATES: readonly CueTemplate[] = ["tanker_bridge", "bomber", "fighter_drag", "airlift", "isr", "airspace", "carrier", "drawdown"];
 export const CUE_TEMPLATE_LABEL: Record<CueTemplate, string> = {
   tanker_bridge: "Tanker bridge", bomber: "Bomber movement", fighter_drag: "Fighter drag", airlift: "Airlift flow",
+  isr: "ISR orbit", airspace: "Airspace / NOTAM", carrier: "Carrier / ARG move", drawdown: "Drawdown",
 };
 
 /** What would change the call, per template — shown on the detector page
@@ -48,13 +49,29 @@ export const CUE_FALSIFIER: Record<CueTemplate, { dismiss: string; strengthen: s
     dismiss: "the flow is a scheduled channel mission or an announced exercise, or ADS-B mobility counts stay at normal",
     strengthen: "C-17 / C-5 flow into the command on consecutive days, with tankers or fighters arriving there too",
   },
+  isr: {
+    dismiss: "the orbit is a standing, routine track (the same area on most days), or the aircraft is named in an exercise",
+    strengthen: "a NEW orbit area, several ISR types over the same country inside 72 h, or ISR alongside a tanker bridge into the command",
+  },
+  airspace: {
+    dismiss: "the closure is weather, a labour action or a scheduled event, or it lifts inside 24 h",
+    strengthen: "a conflict-zone notice for the same area, airlines rerouting around it, or GPS interference new there",
+  },
+  carrier: {
+    dismiss: "a scheduled deployment, a port visit or a homecoming; or the group is reported turning back",
+    strengthen: "an early departure, a transit toward the command (Suez, Gibraltar, Malacca, Hormuz), or two groups in the same command",
+  },
+  drawdown: {
+    dismiss: "a routine staffing change or a holiday closure, or the advisory is lifted",
+    strengthen: "an ordered departure in effect (State Department), several embassies drawing down, or airlines suspending flights to the country",
+  },
 };
 
 /** Posts older than this are not read at all (the pool's own window). */
 export const CUE_HISTORY_DAYS = 14;
 const DAY = 86_400_000;
 
-export type AssetClass = "tanker" | "airlift" | "bomber" | "fighter";
+export type AssetClass = "tanker" | "airlift" | "bomber" | "fighter" | "isr" | "airspace" | "naval" | "drawdown";
 export interface CueAsset { id: string; cls: AssetClass; side: ActorSide; actor: string; rx: RegExp; generic?: boolean; callsign?: boolean }
 
 const US = { side: "us" as ActorSide, actor: "United States" };
@@ -96,8 +113,91 @@ export const FIGHTER_ASSETS: CueAsset[] = [
   { id: "fighter jets", cls: "fighter", ...US, generic: true, rx: /\bfighter (?:jets?|aircraft|squadrons?)\b|\bstrike fighters?\b/i },
 ];
 
+/** ISR aircraft — U.S., allied and adversary. Nicknames only with a type
+ *  word nearby; the Global Hawk callsign FORTE and RC-135 HOMER / JAKE in
+ *  capitals. */
+export const ISR_ASSETS: CueAsset[] = [
+  { id: "RC-135", cls: "isr", ...US, rx: /\bRC-?135[VWSU]?s?\b|\bRivet Joints?\b|\bCobra Ball\b|\bCombat Sent\b/i },
+  { id: "RC-135", cls: "isr", ...US, rx: /\b(?:HOMER|JAKE)\s?\d{2}\b/ },
+  { id: "E-3", cls: "isr", ...US, rx: /\bE-?3[ABCDFG]?s?\b(?=[^.]{0,60}\b(?:AWACS|Sentry|orbit|station|airborne|over|off|near))|\bAWACS\b|\bE-?3 Sentry\b/i },
+  { id: "E-7", cls: "isr", ...US, rx: /\bE-?7A?s?\b(?=[^.]{0,40}\b(?:Wedgetail|AEW|orbit|station|airborne|over|off|near))|\bWedgetails?\b/i },
+  { id: "P-8", cls: "isr", ...US, rx: /\bP-?8[AI]?s?\b|\bPoseidons?\b(?=[^.]{0,40}\b(?:aircraft|patrol|orbit|station|over|off|near))/i },
+  { id: "RQ-4", cls: "isr", ...US, rx: /\bRQ-?4[AB]?s?\b|\bGlobal Hawks?\b|\bFORTE\s?\d{2}\b/i },
+  { id: "MQ-4C", cls: "isr", ...US, rx: /\bMQ-?4C?s?\b|\bTritons?\b(?=[^.]{0,40}\b(?:drone|UAV|orbit|station|over|off))/i },
+  { id: "MQ-9", cls: "isr", ...US, rx: /\bMQ-?9[AB]?s?\b|\bReapers?\b(?=[^.]{0,40}\b(?:drone|UAV|orbit|over|shot|lost|station))/i },
+  { id: "U-2", cls: "isr", ...US, rx: /\bU-?2S?\b(?=[^.]{0,40}\b(?:Dragon Lady|spy plane|orbit|over|airborne|recon))|\bDragon Lady\b/i },
+  { id: "EP-3", cls: "isr", ...US, rx: /\bEP-?3E?s?\b/i },
+  { id: "E-8", cls: "isr", ...US, rx: /\bE-?8C?s?\b(?=[^.]{0,40}\bJSTARS\b)|\bJSTARS\b/i },
+  { id: "Il-20", cls: "isr", side: "adversary", actor: "Russia", rx: /\bIl-?20M?s?\b/i },
+  { id: "A-50", cls: "isr", side: "adversary", actor: "Russia", rx: /\bA-?50U?s?\b(?=[^.]{0,60}\b(?:AWACS|Beriev|radar|aircraft|shot|orbit))|\bBeriev A-?50\b/i },
+  { id: "KJ-500", cls: "isr", side: "adversary", actor: "China", rx: /\bKJ-?(?:500|2000|200)s?\b|\bY-?[89] ?(?:ELINT|ASW)\b/i },
+  { id: "spy plane", cls: "isr", ...US, generic: true, rx: /\b(?:spy|reconnaissance|surveillance|recon|ISR) (?:planes?|aircraft|flights?|drones?)\b/i },
+];
+
+/** Airspace — not an aircraft: the thing that closes or reroutes. */
+export const AIRSPACE_ASSETS: CueAsset[] = [
+  { id: "airspace", cls: "airspace", side: "other", actor: "Airspace", rx: /\bairspace\b/i },
+  { id: "NOTAM", cls: "airspace", side: "other", actor: "Airspace", rx: /\bNOTAMs?\b/ },
+  { id: "FIR", cls: "airspace", side: "other", actor: "Airspace", rx: /\b(?:FIR|flight information region)\b/ },
+  { id: "flights", cls: "airspace", side: "other", actor: "Airspace", generic: true, rx: /\b(?:commercial |civil(?:ian)? |passenger )?(?:flights|airlines|air traffic|carriers)\b/i },
+];
+const AIRSPACE_MOVES: RegExp[] = [
+  /\bclos(?:ed|es|ing|ure|ures)\b/i, /\bshut(?:s| down)?\b/i, /\brestrict(?:ed|ion|ions|s)\b/i, /\bsuspend(?:ed|s|ing)?\b/i, /\bsuspension\b/i,
+  /\breroute(?:d|s)?\b|\brerouting\b/i, /\bdivert(?:ed|ing|s)?\b/i, /\bavoid(?:ing|ed|s)?\b/i, /\bno-?fly\b/i, /\bhalt(?:ed|s)?\b/i, /\bgrounded\b/i, /\bcancell?ed\b/i,
+];
+const AIRSPACE_NOT: LabeledRx[] = [
+  { label: "weather", rx: /\b(?:storm|snow|fog|hurricane|typhoon|blizzard|volcan(?:o|ic)|ash cloud|weather)\b/i },
+  { label: "labour action", rx: /\b(?:walkout|industrial action|controllers'? strike|pilots'? strike|staff strike|strike action|union)\b/i },
+  { label: "scheduled event", rx: /\b(?:air ?show|parade|summit|olympics|world cup|state visit|inauguration|rocket launch|space launch)\b/i },
+];
+
+/** Naval groups — carriers, amphibious groups, named U.S. hulls. */
+export const NAVAL_ASSETS: CueAsset[] = [
+  { id: "carrier", cls: "naval", ...US, rx: /\b(?:aircraft )?carrier strike group\b|\bCSG(?:-| )?\d{1,2}\b|\bCVN-?\d{2}\b|\b(?:supercarrier|aircraft carrier)s?\b/i },
+  { id: "ARG / MEU", cls: "naval", ...US, rx: /\bamphibious ready group\b|\bARG\b|\b\d{2}(?:st|nd|rd|th) MEU\b|\bMEU\b|\bLH[AD]-?\d{1,2}\b/ },
+  { id: "USS", cls: "naval", ...US, rx: /\bUSS [A-Z][A-Za-z.]+(?: [A-Z][A-Za-z.]+){0,2}/ },
+  { id: "PLAN carrier", cls: "naval", side: "adversary", actor: "China", rx: /\b(?:Liaoning|Shandong|Fujian)\b(?=[^.]{0,60}\b(?:carrier|group|strait|sailed|transit))/ },
+  { id: "Kuznetsov", cls: "naval", side: "adversary", actor: "Russia", rx: /\bAdmiral Kuznetsov\b/ },
+];
+const NAVAL_MOVES: RegExp[] = [
+  /\btransit(?:ed|ing|s)?\b/i, /\bpassed through\b/i, /\bentered\b/i, /\bsail(?:ed|s|ing)\b/i, /\bsteam(?:ed|ing|s)\b/i, /\bunderway\b/i,
+  /\bdepart(?:ed|ing|s)\b/i, /\barriv(?:ed|es|ing)\b/i, /\bdeploy(?:ed|ing|s)?\b/i, /\bheading (?:to|for|toward|towards|east|west|north|south)\b/i, /\bmoved? (?:to|into)\b/i,
+  /\bleft (?:port|Norfolk|San Diego|Yokosuka|Rota|Bremerton|Mayport|Pearl Harbor)\b/i, /\bearly\b(?=[^.]{0,30}\b(?:departure|deploy))/i, /\breposition(?:ed|ing|s)?\b/i, /\bsurge[sd]?\b/i,
+];
+const NAVAL_ROUTINE: LabeledRx[] = [
+  { label: "port visit", rx: /\bport (?:visit|call)\b|\bliberty\b/i },
+  { label: "homecoming", rx: /\bhomecoming\b|\breturn(?:s|ed)? home\b|\bback (?:in|to) (?:Norfolk|San Diego|homeport)\b/i },
+  { label: "scheduled deployment", rx: /\bscheduled (?:deployment|deploy)\b|\bregularly scheduled\b|\bplanned deployment\b/i },
+];
+const NAVAL_PLACES: PlaceDef[] = [
+  makePlace("Suez Canal", "CENTCOM", ["Suez", "Suez Canal"]), makePlace("Strait of Gibraltar", "EUCOM", ["Gibraltar"]),
+  makePlace("Strait of Malacca", "INDOPACOM", ["Malacca"]), makePlace("Strait of Hormuz", "CENTCOM", ["Hormuz"]),
+  makePlace("Bab-el-Mandeb", "CENTCOM", ["Bab el Mandeb", "Bab-el-Mandeb", "Bab al-Mandab"]), makePlace("Red Sea", "CENTCOM", ["Red Sea"]),
+  makePlace("Arabian Sea", "CENTCOM", ["Arabian Sea", "North Arabian Sea"]), makePlace("Eastern Mediterranean", "EUCOM", ["Eastern Mediterranean", "East Med"]),
+  makePlace("South China Sea", "INDOPACOM", ["South China Sea"]), makePlace("Taiwan Strait", "INDOPACOM", ["Taiwan Strait"]),
+  makePlace("Philippine Sea", "INDOPACOM", ["Philippine Sea"]), makePlace("Norfolk", "NORTHCOM", ["Norfolk"]), makePlace("San Diego", "NORTHCOM", ["San Diego"]),
+  makePlace("Yokosuka", "INDOPACOM", ["Yokosuka"]), makePlace("Souda Bay", "EUCOM", ["Souda Bay"]), makePlace("Bahrain", "CENTCOM", ["Bahrain", "Manama"]),
+];
+
+/** Drawdown — staff, embassies, nationals, airlines leaving a country. */
+export const DRAWDOWN_ASSETS: CueAsset[] = [
+  { id: "ordered departure", cls: "drawdown", side: "other", actor: "Diplomatic", rx: /\b(?:ordered|authori[sz]ed) departure\b/i },
+  { id: "embassy", cls: "drawdown", side: "other", actor: "Diplomatic", rx: /\bembass(?:y|ies)\b|\bconsulates?\b/i },
+  { id: "staff", cls: "drawdown", side: "other", actor: "Diplomatic", rx: /\bnon-?(?:emergency|essential) (?:personnel|staff|employees|government employees)\b|\bdiplomats?\b|\bdependents?\b|\bfamily members\b/i },
+  { id: "nationals", cls: "drawdown", side: "other", actor: "Diplomatic", rx: /\b(?:citizens|nationals|expats|expatriates)\b/i },
+  { id: "airlines", cls: "drawdown", side: "other", actor: "Diplomatic", generic: true, rx: /\bairlines?\b|\bflights to\b/i },
+];
+const DRAWDOWN_MOVES: RegExp[] = [
+  /\bdepart(?:ure|ed|ing)?\b/i, /\bleav(?:e|ing)\b/i, /\bevacuat(?:e|ed|es|ing|ion)\b/i, /\bwithdr(?:aw|ew|awn|awal)\b/i, /\bpull(?:ed|s|ing)? out\b/i,
+  /\bsuspend(?:ed|s|ing)?\b/i, /\bclos(?:e|ed|es|ing|ure)\b/i, /\brelocat(?:e|ed|ing|ion)\b/i, /\b(?:told|urged|advised|ordered) to (?:leave|depart|shelter)\b/i, /\breduc(?:e|ed|ing) (?:staff|presence)\b/i,
+];
+const DRAWDOWN_NOT: LabeledRx[] = [
+  { label: "holiday / routine closure", rx: /\b(?:holiday|weekend|public holiday|for the day|until (?:monday|tuesday|wednesday|thursday|friday)|routine)\b/i },
+  { label: "visa / consular service", rx: /\bvisa (?:services?|appointments?)\b|\bpassport services?\b/i },
+];
+
 /** Every non-generic asset any template reads — the author-tier specificity test. */
-export const ALL_SPECIFIC_ASSETS: CueAsset[] = [...LIFT_ASSETS, ...BOMBER_ASSETS, ...FIGHTER_ASSETS].filter((a) => !a.generic);
+export const ALL_SPECIFIC_ASSETS: CueAsset[] = [...LIFT_ASSETS, ...BOMBER_ASSETS, ...FIGHTER_ASSETS, ...ISR_ASSETS, ...NAVAL_ASSETS.filter((a) => a.id !== "USS")].filter((a) => !a.generic);
 
 // ── Phrases ─────────────────────────────────────────────────────────────
 
@@ -214,7 +314,7 @@ export function callsignRx(family: string): RegExp {
   return new RegExp(`\\b${escapeRx(family)}\\s?\\d{2}(?:\\s?[-–]\\s?\\d{2})?\\b`);
 }
 
-const MAIN_CLASS: Record<CueTemplate, AssetClass> = { tanker_bridge: "tanker", bomber: "bomber", fighter_drag: "fighter", airlift: "airlift" };
+const MAIN_CLASS: Record<CueTemplate, AssetClass> = { tanker_bridge: "tanker", bomber: "bomber", fighter_drag: "fighter", airlift: "airlift", isr: "isr", airspace: "airspace", carrier: "naval", drawdown: "drawdown" };
 
 /** A template plus a register row's additions → the spec the reader runs. */
 export function buildCueSpec(template: CueTemplate, cfg: CueConfig = EMPTY_CUE_CONFIG, id: string = template, name?: string): CueSpec {
@@ -237,13 +337,25 @@ export function buildCueSpec(template: CueTemplate, cfg: CueConfig = EMPTY_CUE_C
         not: [...COMMON_NOT, ...userNot], routine: [...FIGHTER_ROUTINE, ...COMMON_ROUTINE, ...userRoutine], sides: ["us", "ally"], groupBy: "aor" };
     case "airlift":
       return { ...base, assets: [...LIFT_ASSETS.filter((a) => a.cls === "airlift"), ...own], moves, not: [...COMMON_NOT, ...userNot], routine: [...COMMON_ROUTINE, ...userRoutine], sides: ["us"], groupBy: "aor" };
+    case "isr":
+      return { ...base, assets: [...ISR_ASSETS, ...own], moves, not: [...COMMON_NOT, ...userNot], routine: [...COMMON_ROUTINE, ...userRoutine], sides: ["us", "ally", "adversary"], groupBy: "aor" };
+    case "airspace": {
+      const ownA = own.map((a) => ({ ...a, side: "other" as ActorSide, actor: "Airspace" }));
+      return { ...base, assets: [...AIRSPACE_ASSETS, ...ownA], moves: [...AIRSPACE_MOVES, ...cfg.moves.map(phraseRx)], not: [...COMMON_NOT.filter((n) => n.label !== "airshow / flyover"), ...AIRSPACE_NOT, ...userNot], routine: [...COMMON_ROUTINE, ...userRoutine], sides: ["other"], groupBy: "aor" };
+    }
+    case "carrier":
+      return { ...base, assets: [...NAVAL_ASSETS, ...own], moves: [...NAVAL_MOVES, ...cfg.moves.map(phraseRx)], not: [...COMMON_NOT, ...userNot], routine: [...NAVAL_ROUTINE, ...COMMON_ROUTINE, ...userRoutine], sides: ["us", "adversary", "ally"], groupBy: "aor" };
+    case "drawdown": {
+      const ownD = own.map((a) => ({ ...a, side: "other" as ActorSide, actor: "Diplomatic" }));
+      return { ...base, assets: [...DRAWDOWN_ASSETS, ...ownD], moves: [...DRAWDOWN_MOVES, ...cfg.moves.map(phraseRx)], not: [...COMMON_NOT.filter((n) => n.label !== "retirement"), ...DRAWDOWN_NOT, ...userNot], routine: [...COMMON_ROUTINE, ...userRoutine], sides: ["other"], groupBy: "aor" };
+    }
   }
 }
 
 /** The places a detector reads: your tracked fields first (they carry
  *  `mine`), the catalogue, then the cue extras. */
 export function cuePlaces(own?: OwnPlace[]): PlaceDef[] {
-  return [...placesWithOwn(own), ...CUE_EXTRA_PLACES];
+  return [...placesWithOwn(own), ...CUE_EXTRA_PLACES, ...NAVAL_PLACES];
 }
 
 // ── The register ────────────────────────────────────────────────────────
@@ -391,7 +503,10 @@ function matchText(text: string, spec: CueSpec, places: PlaceDef[]): { ok: true;
 
   const { dest, origin } = placesIn(text, places);
   const away = AWAY.test(text);
-  const aor = away && !dest && origin ? origin.aor : resolveChatterAor(text, dest, origin, lead.actor);
+  let aor = away && !dest && origin ? origin.aor : resolveChatterAor(text, dest, origin, lead.actor);
+  // A drawdown or an airspace closure is ABOUT the country it names, "from"
+  // included ("staff ordered to depart from Lebanon"): no origin stripping.
+  if (aor === "UNKNOWN" && (spec.template === "drawdown" || spec.template === "airspace")) aor = aorFromName(text.replace(/\b(?:U\.?S\.?|American|United States|State Department)\b/g, " "));
   const field = away && !dest && origin ? origin : dest;
   const direction: CueHit["direction"] = away ? "away" : dest || aor !== "UNKNOWN" ? "toward" : "unclear";
   const count = statedCount(text, found);

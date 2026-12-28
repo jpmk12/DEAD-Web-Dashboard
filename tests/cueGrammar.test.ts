@@ -190,15 +190,15 @@ describe("the tuning read", () => {
 });
 
 describe("the register", () => {
-  it("the four built-ins run with no stored row; a stored row replaces its built-in; your own follow", () => {
-    expect(cueRegister([]).map((r) => [r.id, r.builtIn, r.enabled])).toEqual([["tanker_bridge", true, true], ["bomber", true, true], ["fighter_drag", true, true], ["airlift", true, true]]);
+  it("the eight built-ins run with no stored row; a stored row replaces its built-in; your own follow", () => {
+    expect(cueRegister([]).map((r) => [r.id, r.builtIn, r.enabled])).toEqual(["tanker_bridge", "bomber", "fighter_drag", "airlift", "isr", "airspace", "carrier", "drawdown"].map((t) => [t, true, true]));
     const stored = [
       { id: "bomber", template: "bomber" as const, name: "Bombers", config: EMPTY_CUE_CONFIG, enabled: false, builtIn: false, by: "a", updatedAt: "" },
       { id: "cue-00000000-0000-0000-0000-000000000001", template: "airlift" as const, name: "Gulf C-17s", config: EMPTY_CUE_CONFIG, enabled: true, builtIn: false, by: "a", updatedAt: "" },
     ];
     const reg = cueRegister(stored);
-    expect(reg).toHaveLength(5);
+    expect(reg).toHaveLength(9);
     expect(reg[1]).toMatchObject({ id: "bomber", enabled: false, builtIn: false });
-    expect(reg[4].name).toBe("Gulf C-17s");
+    expect(reg[8].name).toBe("Gulf C-17s");
   });
 });

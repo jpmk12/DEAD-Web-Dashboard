@@ -4,6 +4,9 @@ import { useEffect, useMemo, useState } from "react";
 import XImportCard from "@/components/osint/XImportCard";
 import CaptureStatusCard from "@/components/osint/CaptureStatusCard";
 import WatchlistSuggestionsCard from "@/components/osint/WatchlistSuggestions";
+import { lazyClient } from "@/lib/lazyClient";
+
+const CueSourcesCard = lazyClient(() => import("@/components/osint/CueSourcesCard"), function CueSourcesLoading() { return null; });
 import { suggestionGroupsForAors } from "@/lib/osintSuggestions";
 import type { OsintFeed } from "@/lib/types";
 
@@ -18,7 +21,7 @@ const KIND_BADGE: Record<string, string> = {
   news: "text-emerald-300 border-emerald-500/40", other: "text-slate-300 border-slate-600",
 };
 
-export default function SourcesPane({ feeds, onChanged }: { active: boolean; feeds: FeedSummary[]; onChanged: () => void }) {
+export default function SourcesPane({ active, feeds, onChanged }: { active: boolean; feeds: FeedSummary[]; onChanged: () => void }) {
   const health = useMemo(() => {
     const m = new Map<string, FeedSummary>();
     for (const f of feeds) if (!CAPTURE_FEED_IDS.has(f.id)) m.set(f.id, f);
@@ -31,6 +34,10 @@ export default function SourcesPane({ feeds, onChanged }: { active: boolean; fee
         <h2 className="text-[13px] font-extrabold uppercase tracking-[0.14em] text-slate-100">⇪ Sources</h2>
         <span className="text-[11px] text-slate-500">everything you ingest — browser captures feed the whole tab (Social, News, and I&amp;W corroboration).</span>
       </div>
+
+      {/* Who feeds the early-cue detectors — tiers, blind spots, handles your
+          sources quote, how each detector has done (lib/cueSources). */}
+      <CueSourcesCard active={active} />
 
       {/* What you're watching, judged against what your feeds actually carried. */}
       <WatchlistSuggestionsCard />

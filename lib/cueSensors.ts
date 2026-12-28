@@ -66,7 +66,7 @@ export function milSide(type: string): ActorSide {
 
 /** The ADS-B class a detector's groups are judged by. */
 export const TEMPLATE_CLASS: Partial<Record<CueTemplate, MilClass>> = {
-  tanker_bridge: "tanker", bomber: "bomber", fighter_drag: "fighter", airlift: "airlift",
+  tanker_bridge: "tanker", bomber: "bomber", fighter_drag: "fighter", airlift: "airlift", isr: "isr",
 };
 
 export interface MilAircraft { type: string; lat: number; lon: number }
@@ -214,8 +214,10 @@ export function buildSensorLegs(inp: CueSensorInputs, chains: CueChain[], icaos:
 
 /** The leg a placed group reads: its hub first (a named field), then the command. */
 export function legForGroup(legs: Record<string, CueSensorLeg>, g: { template: CueTemplate; side: ActorSide; aor: Aor; icao: string | null }): CueSensorLeg | null {
+  if (g.aor === "UNKNOWN") return null;
   const cls = TEMPLATE_CLASS[g.template];
-  if (!cls || g.aor === "UNKNOWN") return null;
+  // Templates with no ADS-B class read a record leg keyed by template + command.
+  if (!cls) return legs[`${g.template}:${g.aor.toLowerCase()}`] ?? null;
   if (g.icao) { const h = legs[`hub:${cls}:${g.icao.toUpperCase()}`]; if (h) return h; }
   return legs[adsbKey(cls, g.side, g.aor)] ?? null;
 }
@@ -304,4 +306,46 @@ export function applyRotations(hits: CueHit[], rotations: KnownRotation[], nowMs
     });
     return r ? { ...h, routine: r.source === "official" ? r.label : `known rotation: ${r.label}` } : h;
   });
+}
+
+
+// ── Record legs (no ADS-B class): conflict zones, State Dept departures ──
+
+export const RECORD_RECENT_DAYS = { airspace: 7, drawdown: 14 } as const;
+
+/** A new FAA / EASA conflict-zone notice placed in a command agrees with an
+ *  airspace cue there (issued inside RECORD_RECENT_DAYS.airspace). `live`
+ *  false → every command reads UNKNOWN. */
+export function airspaceLegs(zones: { id: string; issued: string | null; points: { lat: number; lon: number }[] }[] | null, nowMs: number): Record<string, CueSensorLeg> {
+  const out: Record<string, CueSensorLeg> = {};
+  for (const aor of LEG_AORS) {
+    const key = `airspace:${aor.toLowerCase()}`;
+    if (zones == null) { out[key] = { key, agree: false, text: "FAA / EASA conflict-zone feeds did not answer — UNKNOWN, not quiet" }; continue; }
+    const fresh = zones.filter((z) => {
+      const t = z.issued ? Date.parse(z.issued) : NaN;
+      return Number.isFinite(t) && nowMs - t <= RECORD_RECENT_DAYS.airspace * 86_400_000 && z.points.some((p) => aorFromCoords(p.lat, p.lon) === aor);
+    });
+    out[key] = fresh.length
+      ? { key, agree: true, text: `Record agrees: new conflict-zone notice${fresh.length === 1 ? "" : "s"} in ${aor} (${fresh.slice(0, 3).map((z) => z.id).join(", ")})` }
+      : { key, agree: false, text: `No new FAA / EASA conflict-zone notice in ${aor} this week (does not lower the cue)` };
+  }
+  return out;
+}
+
+/** An ordered / authorized departure issued inside RECORD_RECENT_DAYS.drawdown
+ *  in a command agrees with a drawdown cue there. */
+export function drawdownLegs(adv: { country: string; aor: string; orderedDeparture: boolean; authorizedDeparture: boolean; pubDate: string }[] | null, nowMs: number): Record<string, CueSensorLeg> {
+  const out: Record<string, CueSensorLeg> = {};
+  for (const aor of LEG_AORS) {
+    const key = `drawdown:${aor.toLowerCase()}`;
+    if (adv == null) { out[key] = { key, agree: false, text: "State Department advisories did not answer — UNKNOWN, not quiet" }; continue; }
+    const fresh = adv.filter((a) => {
+      const t = Date.parse(a.pubDate);
+      return (a.orderedDeparture || a.authorizedDeparture) && Number.isFinite(t) && nowMs - t <= RECORD_RECENT_DAYS.drawdown * 86_400_000 && String(a.aor).toUpperCase().includes(aor);
+    });
+    out[key] = fresh.length
+      ? { key, agree: true, text: `Record agrees: ${fresh.slice(0, 3).map((a) => `${a.orderedDeparture ? "ordered" : "authorized"} departure, ${a.country}`).join("; ")}` }
+      : { key, agree: false, text: `No new ordered or authorized departure in ${aor} in ${RECORD_RECENT_DAYS.drawdown} d (does not lower the cue)` };
+  }
+  return out;
 }

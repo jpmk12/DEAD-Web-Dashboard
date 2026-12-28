@@ -173,6 +173,9 @@ export interface CueDetectorRead {
   /** Hits older than the state window, inside the 14-day history. */
   older: number;
   observed: boolean;
+  /** Command → authors whose posts matched in the 14-day history (any
+   *  state) — the coverage the Sources view reads (blind ≠ quiet). */
+  coverage?: Partial<Record<Aor, string[]>>;
 }
 
 const SIDE_WORD: Record<ActorSide, string> = { us: "U.S.", ally: "Ally", adversary: "", other: "" };
@@ -340,7 +343,7 @@ export function readCueDetector(items: NewsItem[], spec: CueSpec, opts: CueReadO
   const now = opts.nowMs ?? Date.now();
   const observed = opts.observed !== false;
   const base = { id: spec.id, template: spec.template, name: spec.name, observed };
-  if (!observed) return { ...base, state: "unknown", groups: [], hits72: 0, older: 0 };
+  if (!observed) return { ...base, state: "unknown", groups: [], hits72: 0, older: 0, coverage: {} };
   const places = cuePlaces(opts.ownPlaces);
   const tiers = opts.tiers ?? authorTiers(items);
   const read = items.map((it) => readItemForCue(it, spec, now, places).hit).filter((h): h is CueHit => !!h);
@@ -355,7 +358,9 @@ export function readCueDetector(items: NewsItem[], spec: CueSpec, opts: CueReadO
   const counting = groups.filter((g) => !g.returning && g.state !== "routine");
   const best = counting.reduce<CueState>((s, g) => (CUE_STATE_RANK[g.state] > CUE_STATE_RANK[s] ? g.state : s), "quiet");
   const state: CueState = best !== "quiet" ? best : groups.some((g) => g.state === "routine") ? "routine" : "quiet";
-  return { ...base, state, groups, hits72: inWindow.length, older: all.length - inWindow.length };
+  const coverage: Partial<Record<Aor, string[]>> = {};
+  for (const h of all) { const l = (coverage[h.aor] ||= []); if (!l.includes(h.author)) l.push(h.author); }
+  return { ...base, state, groups, hits72: inWindow.length, older: all.length - inWindow.length, coverage };
 }
 
 export const CUE_BOARD_AORS: readonly Aor[] = ["CENTCOM", "EUCOM", "INDOPACOM", "AFRICOM", "NORTHCOM", "SOUTHCOM"];
