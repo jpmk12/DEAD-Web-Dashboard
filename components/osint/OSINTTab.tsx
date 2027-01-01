@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { openAppend } from "@/lib/appendClient";
 import { relTime } from "@/lib/relTime";
 import { Crosshair } from "@/lib/icons";
+import WorldClocks from "@/components/glance/WorldClocks";
 import { fetchUiState, patchUiState, UI_KEYS } from "@/lib/clientUiState";
 import { lazyClient } from "@/lib/lazyClient";
 // The command board (boards, SITREPs, rooms, the map) arrives as its own
@@ -714,6 +715,9 @@ export default function OSINTTab({ active = true, previousSeen = 0, onSignalCoun
 
   return (
     <div className="space-y-4">
+      {/* The clock wall from Glance, by request — the same tiles, the same
+          list (edit on either tab, both follow). */}
+      <WorldClocks />
       {/* Header */}
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">

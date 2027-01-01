@@ -6080,6 +6080,16 @@ together. "edit" adds/removes zones (datalist of common IANA ids, validated
 via `isValidTz`) and persists per browser in `localStorage["glance.clocks"]`
 — not cross-device on purpose (trivial, and the default set is the point).
 
+### The clock wall on OSINT too (2027-01-01, "I want the clock wall from the glance page to be at the top of the OSINT page too")
+`WorldClocks` is mounted at the top of the OSINT tab, above its header, as
+well as on Glance — the same tiles, YOU / HOME tags and auto TDY tile, and
+the same per-browser list (`localStorage glance.clocks`). Both tabs stay
+mounted, so a `persist` / auto-TDY toggle fires a window `clocks:changed`
+event and every mounted wall re-reads the list (an edit on OSINT shows on
+Glance at once). The zone datalist id comes from `useId()` so two walls
+never share one. Verified in headless Chromium (desktop + phone, above the
+OSINT header, no overflow, an add on OSINT visible on Glance).
+
 ### Glance clocks carry the part of the day (`phaseForHour` · `DAY_PHASE_ICONS`)
 Each clock tile shows where in the local day that place is, two ways: a
 lucide glyph in the top-right corner (Sun / Moon / Sunrise / Sunset from

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { renderClocks, DEFAULT_CLOCKS, isValidTz, clocksWithContext, clockTagText, type ClockDef, type DayPhase, type TaggedClockDef } from "@/lib/worldClocks";
 import { useEffectiveZone } from "@/lib/zoneClient";
 import { DAY_PHASE_ICONS } from "@/lib/icons";
@@ -28,6 +28,9 @@ import { DAY_PHASE_ICONS } from "@/lib/icons";
 
 const KEY = "glance.clocks";
 const AUTO_KEY = "glance.clocks.autoTdy";
+// The wall is mounted on Glance AND at the top of OSINT, and both tabs stay
+// mounted — an edit on one announces itself so the other follows at once.
+const CHANGED = "clocks:changed";
 
 function loadClocks(): ClockDef[] {
   try {
@@ -58,6 +61,16 @@ export default function WorldClocks() {
   const [deviceTz, setDeviceTz] = useState("UTC");
   const [autoTdy, setAutoTdy] = useState(true);
   const zone = useEffectiveZone();
+  const zonesListId = `clock-zones-${useId().replace(/:/g, "")}`;
+
+  useEffect(() => {
+    const reload = () => {
+      setClocks(loadClocks());
+      try { setAutoTdy(localStorage.getItem(AUTO_KEY) !== "0"); } catch { /* ignore */ }
+    };
+    window.addEventListener(CHANGED, reload);
+    return () => window.removeEventListener(CHANGED, reload);
+  }, []);
 
   useEffect(() => {
     setClocks(loadClocks());
@@ -75,11 +88,13 @@ export default function WorldClocks() {
   const persist = (next: ClockDef[]) => {
     setClocks(next);
     try { localStorage.setItem(KEY, JSON.stringify(next)); } catch { /* ignore */ }
+    window.dispatchEvent(new Event(CHANGED));
   };
 
   const toggleAuto = (on: boolean) => {
     setAutoTdy(on);
     try { localStorage.setItem(AUTO_KEY, on ? "1" : "0"); } catch { /* ignore */ }
+    window.dispatchEvent(new Event(CHANGED));
   };
 
   if (now === null) return null;
@@ -189,9 +204,9 @@ export default function WorldClocks() {
           >
             <input value={draft.label} onChange={(e) => setDraft({ ...draft, label: e.target.value })} placeholder="Label" maxLength={20}
               className="w-[90px] bg-slate-800/70 border border-slate-700 rounded px-1.5 py-1 text-[11px] text-slate-100" />
-            <input value={draft.tz} onChange={(e) => setDraft({ ...draft, tz: e.target.value })} placeholder="Asia/Riyadh" maxLength={40} list="glance-clock-zones"
+            <input value={draft.tz} onChange={(e) => setDraft({ ...draft, tz: e.target.value })} placeholder="Asia/Riyadh" maxLength={40} list={zonesListId}
               className={`w-[130px] bg-slate-800/70 border rounded px-1.5 py-1 text-[11px] text-slate-100 font-mono ${draft.tz && !isValidTz(draft.tz) ? "border-red-500/60" : "border-slate-700"}`} />
-            <datalist id="glance-clock-zones">{ZONES.map((z) => <option key={z} value={z} />)}</datalist>
+            <datalist id={zonesListId}>{ZONES.map((z) => <option key={z} value={z} />)}</datalist>
             <button type="submit" className="text-[11px] font-bold uppercase tracking-wider bg-emerald-500 hover:bg-emerald-400 text-slate-950 px-3 py-1.5 rounded-md">＋ Add</button>
             <button type="button" onClick={() => persist(DEFAULT_CLOCKS)} className="text-[10px] text-slate-500 hover:text-slate-300 px-1">reset</button>
             <button type="button" onClick={() => { setEditing(false); setDraft({ label: "", tz: "" }); }} className="text-[11px] px-2 py-1 rounded bg-slate-800 border border-slate-700 text-slate-300">Done</button>
